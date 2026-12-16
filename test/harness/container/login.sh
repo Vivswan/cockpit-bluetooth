@@ -1,7 +1,7 @@
 #!/bin/sh
-# The login session's setup, run by entrypoint.sh under HARNESS_SESSION=login before it execs cockpit-ws: the user
-# HARNESS_LOGIN names (user:password), its admin group unless HARNESS_USER=limited, the page where a login session
-# finds it, and the cockpit-session socket a newer cockpit-ws needs.
+# The login session's setup, sourced by entrypoint.sh under HARNESS_SESSION=login, which reads `user` afterwards: the
+# account HARNESS_LOGIN names (user:password), its admin group unless HARNESS_USER=limited, the page where a login
+# session finds it, and the cockpit-session socket a newer cockpit-ws needs.
 set -eu
 
 login="${HARNESS_LOGIN:-demo:bluetooth-demo}"

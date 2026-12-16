@@ -1,6 +1,6 @@
 #!/bin/sh
-# One system bus, a fake bluetoothd and a fake systemd, the harness scripts in name order (world.sh), then Cockpit
-# serving the page. HARNESS_SESSION:
+# One system bus, a fake bluetoothd and a fake systemd, the harness scripts in name order (world.sh), a session bus
+# for the session's user, then Cockpit serving the page. HARNESS_SESSION:
 #   local (the default)  one --local-session as HARNESS_USER: root has administrative access, limited is a plain user without it
 #   login                cockpit-ws's login page, so several tabs work, as the user HARNESS_LOGIN names (user:password,
 #                        default demo:bluetooth-demo), set up by login.sh; HARNESS_USER=limited keeps it out of the admin group
@@ -32,13 +32,39 @@ python3 -m dbusmock --system --template systemd &
 
 sh /world.sh
 
+# The session's user; login.sh sets `user` to the account it sets up.
+user="${HARNESS_USER:-root}"
 if [ "${HARNESS_SESSION:-local}" = login ]
 then
-    sh /login.sh
+    . /login.sh
+fi
+
+# The session's user bus, at $XDG_RUNTIME_DIR/bus as on a host with logind. cockpit-system's Services preload opens
+# a session-bus channel on every shell load, and cockpit-bridge 314, 337 and 374 die on the second one when they have
+# no session bus (https://github.com/cockpit-project/cockpit/issues/24026). A session bus admits its own user alone,
+# hence the daemon runs as that user.
+runtime_dir=/run/user/$(id -u "$user")
+install -d -m 700 -o "$user" -g "$user" "$runtime_dir"
+mkfifo "$fifo"
+setpriv --reuid="$user" --regid="$user" --init-groups \
+    dbus-daemon --session --address="unix:path=$runtime_dir/bus" --nofork --nosyslog --print-address=3 3>"$fifo" &
+if ! read -r address < "$fifo"
+then
+    echo "entrypoint: the session dbus-daemon left without printing its address" >&2
+    exit 1
+fi
+rm "$fifo"
+
+if [ "${HARNESS_SESSION:-local}" = login ]
+then
+    # cockpit-session hands the bridge PAM's environment, never its own. pam_env reads /etc/environment in every
+    # image's cockpit stack (measured: a COCKPIT_DEBUG line there reached the bridge), so this line stands in for
+    # pam_systemd.
+    echo "XDG_RUNTIME_DIR=$runtime_dir" >> /etc/environment
     exec "$COCKPIT_WS" --no-tls -p "${HARNESS_PORT:-9090}" -a 0.0.0.0
 fi
 
 # --reset-env gives the session a login's environment for that user: its HOME, SHELL, USER, LOGNAME and PATH.
-exec setpriv --reuid="${HARNESS_USER:-root}" --regid="${HARNESS_USER:-root}" --init-groups --reset-env \
-    env XDG_DATA_DIRS=/src/dist-root:/usr/local/share:/usr/share \
+exec setpriv --reuid="$user" --regid="$user" --init-groups --reset-env \
+    env XDG_DATA_DIRS=/src/dist-root:/usr/local/share:/usr/share XDG_RUNTIME_DIR="$runtime_dir" \
     "$COCKPIT_WS" --no-tls -p "${HARNESS_PORT:-9090}" -a 0.0.0.0 --local-session=cockpit-bridge
