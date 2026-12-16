@@ -1,0 +1,312 @@
+// The device list against the fake BlueZ. AddFixtureSet's five devices (the audio, input, phone, wearable and other
+// badges) join 00_adapter.py's two; the tests share one page and run in order, and nothing arrives on its own: the one
+// test that wants nearby devices arms them itself.
+import type { FrameLocator, Locator } from "@playwright/test";
+import { expect, expectAccessible, pageFrame, test, toggleOf } from "./fixtures";
+
+const ADAPTER = "hci0";
+const ADAPTER_PATH = "/org/bluez/hci0";
+const DEVICE_IFACE = "org.bluez.Device1";
+// AddFixtureSet's devices, by what they are to the page
+const SPEAKER = "AA:BB:CC:DD:EE:01";
+const KEYBOARD = "CA:BB:CC:DD:EE:02";
+const PHONE = "AA:BB:CC:DD:EE:03";
+const WATCH = "CA:BB:CC:DD:EE:04";
+const GADGET = "AA:BB:CC:DD:EE:05";
+// A device bluetoothd knows by address alone, added where a test wants an unnamed one
+const NAMELESS = "AA:BB:CC:DD:EE:06";
+// The fixture set plus 00_adapter.py's Example Keyboard and Example Headset
+const FIXTURE_ROWS = 7;
+const NEARBY = 3;
+
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(async ({ sharedPage }) => {
+    await sharedPage.goto("/bluetooth");
+});
+
+function devicePath(address: string): string {
+    return `${ADAPTER_PATH}/dev_${address.replaceAll(":", "_")}`;
+}
+
+/** The row of the device at `address`. */
+function row(frame: FrameLocator, address: string): Locator {
+    return frame.locator(`[data-testid="device-row"][data-address="${address}"]`);
+}
+
+/** The table of one group: paired or unpaired. */
+function group(frame: FrameLocator, name: "paired" | "unpaired"): Locator {
+    return frame.locator(`[data-testid="device-group"][data-group="${name}"]`);
+}
+
+/** Opens the row's menu and picks the item with `action`; the menu renders in a portal, outside the row. */
+async function pickMenuItem(frame: FrameLocator, device: Locator, action: string): Promise<void> {
+    await device.locator('[data-action="menu"]').click();
+    await frame.locator(`[data-action="${action}"]`).click();
+}
+
+test("the fixture set fills both groups with five badges, connected first then by name", async ({ page, mock }) => {
+    const frame = pageFrame(page);
+    await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
+
+    mock.harness("AddFixtureSet", "s", ADAPTER);
+    await expect(frame.getByTestId("device-row")).toHaveCount(FIXTURE_ROWS);
+    await expect(group(frame, "paired").getByTestId("group-count")).toHaveAttribute("data-count", "3");
+    await expect(group(frame, "unpaired").getByTestId("group-count")).toHaveAttribute("data-count", "4");
+
+    const kinds: readonly (readonly [address: string, kind: string])[] = [
+        [SPEAKER, "audio"],
+        [KEYBOARD, "input"],
+        [PHONE, "phone"],
+        [WATCH, "wearable"],
+        [GADGET, "other"],
+    ];
+    for (const [address, kind] of kinds) {
+        await expect(row(frame, address).getByTestId("kind-badge")).toHaveAttribute("data-kind", kind);
+    }
+
+    // the connected keyboard leads its group; the rest follow by name
+    const paired = group(frame, "paired").getByTestId("device-row");
+    await expect(paired.nth(0)).toHaveAttribute("data-address", KEYBOARD);
+    await expect(paired.nth(1)).toHaveAttribute("data-address", PHONE);
+    await expect(paired.nth(2)).toHaveAttribute("data-address", SPEAKER);
+});
+
+test("a row says what its device is doing and offers the next step", async ({ page }) => {
+    const frame = pageFrame(page);
+
+    const keyboard = row(frame, KEYBOARD);
+    await expect(keyboard.getByTestId("device-status")).toContainText("Connected");
+    await expect(keyboard.getByTestId("device-status")).toContainText("Trusted");
+    await expect(keyboard.locator('[data-action="disconnect"]')).toBeVisible();
+
+    const speaker = row(frame, SPEAKER);
+    await expect(speaker.getByTestId("device-status")).toContainText("Disconnected");
+    await expect(speaker.locator('[data-action="connect"]')).toBeVisible();
+
+    await expect(row(frame, WATCH).locator('[data-action="pair"]')).toBeVisible();
+});
+
+test("Connect and Disconnect call the device; the row follows", async ({ page, mock }) => {
+    const speaker = row(pageFrame(page), SPEAKER);
+
+    await speaker.locator('[data-action="connect"]').click();
+    await expect(speaker).toHaveAttribute("data-connected", "true");
+    await expect.poll(() => mock.property(devicePath(SPEAKER), DEVICE_IFACE, "Connected")).toBe("b true");
+
+    await speaker.locator('[data-action="disconnect"]').click();
+    await expect(speaker).toHaveAttribute("data-connected", "false");
+    await expect.poll(() => mock.property(devicePath(SPEAKER), DEVICE_IFACE, "Connected")).toBe("b false");
+});
+
+test("a refused connect shows its tier under the row; Try again repeats the attempt", async ({ page, mock }) => {
+    const frame = pageFrame(page);
+    const speaker = row(frame, SPEAKER);
+    // the failure shows in a second row of the device's own table body
+    const alert = speaker.locator("..").getByTestId("action-alert");
+
+    const path = devicePath(SPEAKER);
+    mock.harness("FailNext", "ssss", path, "Connect", "org.bluez.Error.Failed", "br-connection-profile-unavailable");
+    await speaker.locator('[data-action="connect"]').click();
+    await expect(alert).toContainText(
+        "Connect Kitchen speaker: This device offers no service this system can connect to.",
+    );
+    await expect(alert.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await expect(speaker).toHaveAttribute("data-connected", "false");
+    await alert.getByRole("button", { name: /^Close/ }).click();
+    await expect(alert).toHaveCount(0);
+
+    mock.harness("FailNext", "ssss", path, "Connect", "org.bluez.Error.Busy", "Busy");
+    await speaker.locator('[data-action="connect"]').click();
+    await expect(alert).toContainText("Connect Kitchen speaker: Bluetooth is busy.");
+    await alert.getByRole("button", { name: "Try again" }).click();
+    await expect(speaker).toHaveAttribute("data-connected", "true");
+    await expect(alert).toHaveCount(0);
+
+    await speaker.locator('[data-action="disconnect"]').click();
+    await expect(speaker).toHaveAttribute("data-connected", "false");
+});
+
+test("a battery reading brings the column; its removal takes it away", async ({ page, mock }) => {
+    const frame = pageFrame(page);
+    const keyboard = row(frame, KEYBOARD);
+
+    mock.harness("AddBattery", "sys", devicePath(KEYBOARD), "77", "");
+    await expect(keyboard.getByTestId("device-battery")).toHaveText("77%");
+    mock.harness("AddBattery", "sys", devicePath(KEYBOARD), "12", "");
+    await expect(keyboard.getByTestId("device-battery")).toHaveText("12%");
+
+    mock.harness("RemoveBattery", "s", devicePath(KEYBOARD));
+    await expect(frame.getByTestId("device-battery")).toHaveCount(0);
+});
+
+test("signal readings show during the page's own scan only, and go with it", async ({ page, mock }) => {
+    const frame = pageFrame(page);
+    const bar = frame.getByTestId("scan-bar");
+    const watch = row(frame, WATCH);
+    const path = devicePath(WATCH);
+
+    await bar.locator('[data-action="scan"]').click();
+    await expect(bar).toHaveAttribute("data-status", "scanning");
+    mock.harness("SetRSSI", "sn", path, "-60");
+    await expect(watch.getByTestId("device-signal")).toHaveText("-60 dBm");
+
+    await bar.locator('[data-action="stop-scan"]').click();
+    await expect(bar).toHaveAttribute("data-status", "idle");
+    await expect(frame.getByTestId("device-signal")).toHaveCount(0);
+
+    // a scan another application runs reports readings too; the column stays away. The Trusted change after the
+    // report shows the page has taken in everything up to it.
+    mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "true");
+    await expect(bar).toHaveAttribute("data-ours", "false");
+    mock.harness("SetRSSI", "sn", path, "-55");
+    mock.call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", DEVICE_IFACE, "Trusted", "b", "true");
+    await expect(watch).toHaveAttribute("data-trusted", "true");
+    await expect.poll(() => mock.property(path, DEVICE_IFACE, "RSSI")).toBe("n -55");
+    await expect(frame.getByTestId("device-signal")).toHaveCount(0);
+
+    mock.call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", DEVICE_IFACE, "Trusted", "b", "false");
+    mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "false");
+    await expect(bar).toHaveAttribute("data-status", "idle");
+    await expect(watch).toHaveAttribute("data-trusted", "false");
+});
+
+test("nearby devices come with a scan and go after it", async ({ page, mock }) => {
+    const frame = pageFrame(page);
+    const bar = frame.getByTestId("scan-bar");
+    const rows = frame.getByTestId("device-row");
+
+    mock.harness("ArmNearby", "uuu", String(NEARBY), "100", "400");
+    await bar.locator('[data-action="scan"]').click();
+    await expect(rows).toHaveCount(FIXTURE_ROWS + NEARBY);
+    await expect(frame.getByTestId("device-name").filter({ hasText: "Nearby speaker" })).toBeVisible();
+
+    await bar.locator('[data-action="stop-scan"]').click();
+    await expect(rows).toHaveCount(FIXTURE_ROWS);
+    mock.harness("DisarmNearby", "");
+});
+
+test("Trust and Block through the menu; Block asks first; Unblock is the main action", async ({ page, mock }) => {
+    const frame = pageFrame(page);
+    const phone = row(frame, PHONE);
+    const path = devicePath(PHONE);
+
+    await pickMenuItem(frame, phone, "trust");
+    await expect(phone).toHaveAttribute("data-trusted", "true");
+    await expect(phone.getByTestId("device-status")).toContainText("Trusted");
+    await expect.poll(() => mock.property(path, DEVICE_IFACE, "Trusted")).toBe("b true");
+
+    const confirm = frame.getByTestId("confirm-dialog");
+    await pickMenuItem(frame, phone, "block");
+    await expect(confirm).toContainText("Block Example phone?");
+    await expect(confirm).toContainText(PHONE);
+    await confirm.locator('[data-action="cancel"]').click();
+    await expect(confirm).toHaveCount(0);
+    await expect(phone).toHaveAttribute("data-blocked", "false");
+
+    await pickMenuItem(frame, phone, "block");
+    await confirm.locator('[data-action="confirm"]').click();
+    await expect(phone).toHaveAttribute("data-blocked", "true");
+    await expect(phone.getByTestId("device-status")).toContainText("Blocked");
+    await expect.poll(() => mock.property(path, DEVICE_IFACE, "Blocked")).toBe("b true");
+
+    await phone.locator('[data-action="unblock"]').click();
+    await expect(phone).toHaveAttribute("data-blocked", "false");
+    await expect.poll(() => mock.property(path, DEVICE_IFACE, "Blocked")).toBe("b false");
+});
+
+test("Rename through the menu; the reset returns the device's own name", async ({ page, mock }) => {
+    const frame = pageFrame(page);
+    const watch = row(frame, WATCH);
+
+    await pickMenuItem(frame, watch, "rename");
+    const dialog = frame.getByTestId("name-dialog");
+    await dialog.locator("#name-dialog-field").fill("Bedside watch");
+    await dialog.locator('[data-action="save"]').click();
+    await expect(watch.getByTestId("device-name")).toHaveText("Bedside watch");
+    await expect.poll(() => mock.property(devicePath(WATCH), DEVICE_IFACE, "Alias")).toBe('s "Bedside watch"');
+
+    await pickMenuItem(frame, watch, "rename");
+    await frame.getByTestId("name-dialog").locator('[data-action="reset"]').click();
+    await expect(watch.getByTestId("device-name")).toHaveText("Round watch");
+    await expect.poll(() => mock.property(devicePath(WATCH), DEVICE_IFACE, "Alias")).toBe('s "Round watch"');
+});
+
+test("search matches names and addresses whatever the case or separators", async ({ page }) => {
+    const frame = pageFrame(page);
+    const rows = frame.getByTestId("device-row");
+    const search = frame.getByTestId("device-search");
+
+    await search.fill("WATCH");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toHaveAttribute("data-address", WATCH);
+    await search.fill("ee-03");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toHaveAttribute("data-address", PHONE);
+    await search.fill("example");
+    await expect(rows).toHaveCount(3);
+    await search.fill("");
+    await expect(rows).toHaveCount(FIXTURE_ROWS);
+});
+
+test("a device known by address alone hides behind Hide unnamed devices", async ({ page, mock }) => {
+    const frame = pageFrame(page);
+    const rows = frame.getByTestId("device-row");
+    const hide = frame.getByTestId("hide-unnamed");
+
+    mock.harness("AddDeviceFull", "sssa{sv}", ADAPTER, NAMELESS, "", "0");
+    await expect(frame.getByText("Hide unnamed devices (1 hidden)")).toBeVisible();
+    await expect(rows).toHaveCount(FIXTURE_ROWS);
+
+    await toggleOf(hide).click();
+    await expect(hide).not.toBeChecked();
+    await expect(row(frame, NAMELESS).getByTestId("device-name")).toHaveText("Unnamed device");
+    await expect(rows).toHaveCount(FIXTURE_ROWS + 1);
+
+    await toggleOf(hide).click();
+    await expect(rows).toHaveCount(FIXTURE_ROWS);
+});
+
+test("powering off reports the connected-device count and leaves every row with Details", async ({ page }) => {
+    const frame = pageFrame(page);
+    const card = frame.getByTestId("adapter-card");
+    const power = card.locator('[data-action="power"]');
+    const keyboard = row(frame, KEYBOARD);
+
+    await toggleOf(power).click();
+    const confirm = frame.getByTestId("confirm-dialog");
+    await expect(confirm).toContainText("1 connected device will disconnect.");
+    await confirm.locator('[data-action="confirm"]').click();
+    await expect(card).toHaveAttribute("data-powered", "false");
+    await expect(frame.locator('[data-testid="device-row"] [data-action="details"]')).toHaveCount(FIXTURE_ROWS);
+    await expect(keyboard).toHaveAttribute("data-connected", "false");
+
+    await toggleOf(power).click();
+    await expect(card).toHaveAttribute("data-powered", "true");
+    await expect(keyboard.locator('[data-action="connect"]')).toBeVisible();
+});
+
+test("Forget asks with the address, Cancel focused, then removes the device; an expired one leaves alone", async ({
+    page,
+    mock,
+}) => {
+    const frame = pageFrame(page);
+    const rows = frame.getByTestId("device-row");
+
+    await pickMenuItem(frame, row(frame, GADGET), "forget");
+    const confirm = frame.getByTestId("confirm-dialog");
+    await expect(confirm).toContainText("Forget Unknown gadget?");
+    await expect(confirm).toContainText(GADGET);
+    await expect(confirm.locator('[data-action="cancel"]')).toBeFocused();
+    await confirm.locator('[data-action="confirm"]').click();
+    await expect(row(frame, GADGET)).toHaveCount(0);
+    await expect(rows).toHaveCount(FIXTURE_ROWS - 1);
+
+    mock.harness("ExpireDevice", "s", devicePath(WATCH));
+    await expect(row(frame, WATCH)).toHaveCount(0);
+    await expect(rows).toHaveCount(FIXTURE_ROWS - 2);
+});
+
+test("the list has no serious or critical axe violations", async ({ page }) => {
+    await expectAccessible(page);
+});

@@ -2,8 +2,8 @@
 // adapter, and with nobody owning org.bluez: stopped, running but not answering, not installed, then the recovery
 // to ready. Zero serious or critical violations is the bar, with axe shown to have scanned the page frame; every
 // exposed control has an accessible name; Tab reaches the adapter card's controls and the scan button. The smoke
-// spec holds the first paint to no violation at all. The device list and the details drawer join this file once
-// the page has them.
+// spec checks the first paint for serious and critical violations. The device list and the details drawer join this
+// file once the page has them.
 import AxeBuilder from "@axe-core/playwright";
 import type { FrameLocator, Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
