@@ -12,7 +12,8 @@ test("the Bluetooth card renders in Cockpit's shell with no axe violations", asy
     await page.goto("/bluetooth");
 
     const frame = page.frameLocator(PAGE_FRAME);
-    await expect(frame.getByRole("heading", { name: "Bluetooth" })).toBeVisible();
+    // exact: the loading panel's "Loading Bluetooth..." heading also matches the name during the first paint
+    await expect(frame.getByRole("heading", { name: "Bluetooth", exact: true })).toBeVisible();
 
     const scan = await new AxeBuilder({ page }).include(PAGE_FRAME).analyze();
     expect(scan.violations).toEqual([]);
