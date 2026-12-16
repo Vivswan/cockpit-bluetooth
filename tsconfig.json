@@ -1,17 +1,22 @@
 {
-  "compilerOptions": {
-    "target": "es2022",
-    "lib": ["dom", "dom.iterable", "es2022"],
-    "jsx": "react-jsx",
-    "module": "esnext",
-    "moduleResolution": "bundler",
-    "strict": true,
-    "exactOptionalPropertyTypes": true,
-    "noUncheckedIndexedAccess": true,
-    "isolatedModules": true,
-    "skipLibCheck": true,
-    "noEmit": true,
-    "types": []
-  },
-  "include": ["src"]
+    "compilerOptions": {
+        "target": "es2022",
+        "lib": ["dom", "dom.iterable", "es2022"],
+        "jsx": "react-jsx",
+        "module": "esnext",
+        "moduleResolution": "bundler",
+        "allowJs": true,
+        // noUncheckedIndexedAccess stays off: the vendored pkg/lib does not compile under it.
+        "strict": true,
+        "exactOptionalPropertyTypes": true,
+        "noUncheckedSideEffectImports": false,
+        "isolatedModules": true,
+        "skipLibCheck": true,
+        "noEmit": true,
+        "types": [],
+        "paths": {
+            "*": ["./pkg/lib/*"]
+        }
+    },
+    "include": ["src", "test", "build.js", "playwright.config.ts", ".githooks"]
 }

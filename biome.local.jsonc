@@ -1,4 +1,32 @@
-// The repository's own biome layer: exclusions, the formatter, extra rules, and per-path overrides with their
-// reasons. The managed biome.json extends this file and applies last, so the floor cannot be lowered here; the one
-// relaxation is a per-path `overrides` entry below with its reason beside it (docs/modules/typescript.md).
-{}
+// The repository's own biome layer. The managed biome.json extends this file and applies the fleet floor last.
+{
+    "files": {
+        "includes": ["**", "!pkg/**", "!dist/**", "!node_modules/**"]
+    },
+    "formatter": {
+        "indentStyle": "space",
+        "indentWidth": 4,
+        "lineWidth": 120
+    },
+    "javascript": {
+        "formatter": {
+            "quoteStyle": "double",
+            "semicolons": "always"
+        },
+        "jsxRuntime": "transparent"
+    },
+    "overrides": [
+        {
+            // Playwright reads a fixture's dependencies from its first parameter, which must be an object pattern,
+            // empty when the fixture needs nothing.
+            "includes": ["test/e2e/fixtures.ts"],
+            "linter": {
+                "rules": {
+                    "correctness": {
+                        "noEmptyPattern": "off"
+                    }
+                }
+            }
+        }
+    ]
+}

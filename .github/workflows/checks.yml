@@ -20,19 +20,33 @@ permissions:
   contents: read
 
 jobs:
-  checks:
+  # The static gates, as `bun run check` runs them locally: biome, stylelint, tsc, knip, bun unit tests.
+  check:
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun run check
 
-      # Example bun checks; replace the placeholder below with real ones.
-      # - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      #   with:
-      #     bun-version-file: .bun-version
-      # - run: bun install --frozen-lockfile
-      # - run: bun run lint
-      # - run: bun test
-
-      - name: Repository-specific checks go here
-        run: echo "add this repository's own test and lint jobs to checks.yml"
+  # The browser suite against a real Cockpit: one container per distro and per spec file (test/harness/container).
+  e2e:
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ubuntu, debian, fedora]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun node_modules/.bin/playwright install --with-deps chromium
+      - run: bun run e2e
+        env:
+          HARNESS_IMAGE: ${{ matrix.image }}

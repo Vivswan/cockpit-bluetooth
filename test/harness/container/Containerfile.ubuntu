@@ -1,0 +1,11 @@
+FROM docker.io/library/ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends cockpit-ws cockpit-bridge cockpit-system python3-dbusmock bluez dbus python3-gi gir1.2-glib-2.0 util-linux systemd && rm -rf /var/lib/apt/lists/*
+
+ENV COCKPIT_WS=/usr/lib/cockpit/cockpit-ws
+COPY harness/container/entrypoint.sh /entrypoint.sh
+COPY fake-bluez/ /harness/
+
+EXPOSE 9090
+ENTRYPOINT ["/bin/sh", "/entrypoint.sh"]

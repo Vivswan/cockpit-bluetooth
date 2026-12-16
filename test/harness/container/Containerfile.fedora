@@ -1,0 +1,10 @@
+FROM registry.fedoraproject.org/fedora:latest
+
+RUN dnf install -y --setopt=install_weak_deps=False cockpit-ws cockpit-bridge cockpit-system python3-dbusmock bluez dbus-daemon python3-gobject-base util-linux systemd && dnf clean all
+
+ENV COCKPIT_WS=/usr/libexec/cockpit-ws
+COPY harness/container/entrypoint.sh /entrypoint.sh
+COPY fake-bluez/ /harness/
+
+EXPOSE 9090
+ENTRYPOINT ["/bin/sh", "/entrypoint.sh"]

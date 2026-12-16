@@ -1,4 +1,10 @@
 {
-  "entry": ["src/index.tsx"],
-  "project": ["src/**/*.{ts,tsx}"]
+    "entry": ["src/index.tsx", ".githooks/pre-commit.mts"],
+    "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,mts}", ".githooks/*.mts"],
+    // pkg/lib is vendored and gitignored, so knip never reads the files that use these:
+    //   @patternfly/patternfly  <- @use "@patternfly/patternfly/base" in pkg/lib/page.scss
+    //   gettext-parser          <- import in pkg/lib/cockpit-po-plugin.js
+    "ignoreDependencies": ["@patternfly/patternfly", "gettext-parser"],
+    // make vendors pkg/lib at install time (package.json postinstall); podman runs the e2e harness (run.mts)
+    "ignoreBinaries": ["make", "podman"]
 }

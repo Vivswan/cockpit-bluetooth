@@ -32,3 +32,14 @@ Cockpit Bluetooth: Manage Bluetooth from Cockpit: scan, pair, trust, connect, bl
 
 <!-- Add project-specific instructions below the END marker; they are this repository's own and survive every sync. -->
 <!-- END REPO-PLATFORM MANAGED -->
+
+- `bun run bootstrap`: points git at `.githooks` and runs a frozen install; `bun install` also vendors cockpit's `pkg/lib` through the Makefile.
+- `bun run check`: the static gates; the pre-commit hook runs the same five on the staged tree.
+- `bun run e2e`: the browser suite, one harness container per `test/e2e/*.spec.ts` (`HARNESS_IMAGE`: ubuntu, debian, fedora).
+- `make devel-install`: symlinks `dist/` into `~/.local/share/cockpit/bluetooth` for a local Cockpit.
+
+Decisions a reader would otherwise reverse:
+
+- `cockpit.init()` is not called: cockpit 314 (Ubuntu 24.04, the manifest's floor) has no `info` channel and the page would never render there.
+- `cockpit-ws --local-session` serves one browser session per container start (measured on cockpit 314 and 337), so every spec file gets a fresh container and its tests share one page (`test/e2e/fixtures.ts`), in serial mode.
+- Cockpit's shared code (`pkg/lib`, `tools/build-debian-copyright`) is vendored from the commit `COCKPIT_REPO_COMMIT` in the Makefile pins, never edited in place.
