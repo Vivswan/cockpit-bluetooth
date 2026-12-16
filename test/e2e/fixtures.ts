@@ -4,9 +4,17 @@
 import { spawnSync } from "node:child_process";
 import { type BrowserContext, type Page, test as base, expect } from "@playwright/test";
 
+import { type SessionUser, parseSessionUser } from "../harness/container/session-user";
+
 /** Calls into the fake BlueZ of the harness container: busctl on its system bus, against org.bluez. */
 interface Mock {
     call(path: string, iface: string, method: string, signature: string, ...args: string[]): string;
+}
+
+/** The per-test fixtures: the fake BlueZ, and who the Cockpit session under test runs as. */
+interface TestFixtures {
+    mock: Mock;
+    sessionUser: SessionUser;
 }
 
 interface WorkerFixtures {
@@ -48,7 +56,7 @@ function busctlCall(path: string, iface: string, method: string, signature: stri
     return result.stdout.trim();
 }
 
-export const test = base.extend<{ mock: Mock }, WorkerFixtures>({
+export const test = base.extend<TestFixtures, WorkerFixtures>({
     sharedContext: [
         async ({ browser }, use) => {
             const context = await browser.newContext();
@@ -71,6 +79,9 @@ export const test = base.extend<{ mock: Mock }, WorkerFixtures>({
     },
     mock: async ({}, use) => {
         await use({ call: busctlCall });
+    },
+    sessionUser: async ({}, use) => {
+        await use(parseSessionUser(process.env.HARNESS_USER));
     },
 });
 

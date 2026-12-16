@@ -2,6 +2,10 @@ FROM registry.fedoraproject.org/fedora:latest
 
 RUN dnf install -y --setopt=install_weak_deps=False cockpit-ws cockpit-bridge cockpit-system python3-dbusmock bluez dbus-daemon python3-gobject-base util-linux systemd && dnf clean all
 
+# The plain user a HARNESS_USER=limited session runs as. It reaches org.bluez only through the bus policy the bluez
+# package installs, as on a real host, so the build fails here when that file is gone.
+RUN useradd --create-home limited && test -f /usr/share/dbus-1/system.d/bluetooth.conf
+
 ENV COCKPIT_WS=/usr/libexec/cockpit-ws
 COPY harness/container/entrypoint.sh /entrypoint.sh
 COPY fake-bluez/ /harness/
