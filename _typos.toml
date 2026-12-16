@@ -1,0 +1,6 @@
+# This repository's own typos allowlist; the fleet allowlist in
+# repo-platform's actions/typos/_typos.toml is merged with it.
+
+[default.extend-words]
+# Debian names its GObject Introspection packages gir1.2-<namespace>, so gir is a word here, not git.
+gir = "gir"
