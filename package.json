@@ -1,0 +1,21 @@
+{
+  "name": "bluetooth",
+  "private": true,
+  "description": "Manage Bluetooth from Cockpit, the Linux web console",
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "repository": "github:Vivswan/cockpit-bluetooth",
+  "scripts": {
+    "typecheck": "bun node_modules/.bin/tsc",
+    "check": "bun run typecheck"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.13",
+    "@types/react-dom": "18.3.1",
+    "typescript": "6.0.3"
+  }
+}

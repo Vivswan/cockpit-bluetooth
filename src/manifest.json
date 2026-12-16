@@ -1,0 +1,16 @@
+{
+  "requires": {
+    "cockpit": "314"
+  },
+  "menu": {
+    "index": {
+      "label": "Bluetooth",
+      "order": 35,
+      "keywords": [
+        {
+          "matches": ["bluetooth", "bluez", "pair", "pairing", "adapter", "headset", "keyboard"]
+        }
+      ]
+    }
+  }
+}

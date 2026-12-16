@@ -1,0 +1,5 @@
+modules: [bun, release-please, pr-title, nightly, fuzzer]
+project:
+  name: Cockpit Bluetooth
+  slug: cockpit-bluetooth
+  description: "Manage Bluetooth from Cockpit: scan, pair, trust, connect, block and forget devices from the browser."
