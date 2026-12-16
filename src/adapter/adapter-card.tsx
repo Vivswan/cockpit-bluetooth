@@ -325,17 +325,21 @@ export function AdapterCard({
                     ),
                 }}
             >
-                <CardTitle>
-                    <AdapterPicker adapters={adapters} selected={selected} onSelect={onSelect} />
-                </CardTitle>
-                <span className="pf-v6-u-font-family-monospace" data-testid="adapter-address">
-                    {adapter.Address}
-                </span>
+                {/* The address sits under the name, as a device row shows its address under the device's name. */}
+                <div>
+                    <CardTitle>
+                        <AdapterPicker adapters={adapters} selected={selected} onSelect={onSelect} />
+                    </CardTitle>
+                    <div className="pf-v6-u-font-family-monospace pf-v6-u-text-color-subtle" data-testid="adapter-address">
+                        {adapter.Address}
+                    </div>
+                </div>
             </CardHeader>
             <CardBody>
+                {/* Baseline: the link lines up with the toggle's text, however tall the expanded settings get. */}
                 <Flex
                     justifyContent={{ default: "justifyContentSpaceBetween" }}
-                    alignItems={{ default: "alignItemsFlexStart" }}
+                    alignItems={{ default: "alignItemsBaseline" }}
                 >
                     <FlexItem grow={{ default: "grow" }}>
                         <AdapterSettings

@@ -202,7 +202,7 @@ function RowView({
                 data-blocked={String(device.Blocked)}
             >
                 <Td dataLabel={_("Device")}>
-                    <Flex alignItems={{ default: "alignItemsCenter" }} spaceItems={{ default: "spaceItemsSm" }}>
+                    <Flex alignItems={{ default: "alignItemsCenter" }} className="device-title">
                         <FlexItem>
                             <Button
                                 variant="link"
@@ -239,7 +239,7 @@ function RowView({
                     </Td>
                 )}
                 <Td isActionCell>
-                    <Flex spaceItems={{ default: "spaceItemsSm" }} flexWrap={{ default: "nowrap" }}>
+                    <Flex flexWrap={{ default: "nowrap" }}>
                         <FlexItem>
                             <Button variant="secondary" isDisabled={busy} onClick={onMain} data-action={main}>
                                 {MAIN_ACTION_LABELS[main]}

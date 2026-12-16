@@ -4,6 +4,12 @@
 @use "@patternfly/patternfly/utilities/Spacing/spacing";
 @use "@patternfly/patternfly/utilities/Text/text";
 
+/* The kind badge sits one small spacer from its device's name. Cockpit's PatternFly overrides give a Flex without a
+   space-items modifier the medium gap. With one, the effective column gap is zero. The gap is set here instead. */
+.bluetooth-page .device-title {
+    gap: var(--pf-t--global--spacer--sm);
+}
+
 /* An address is selectable as one token. */
 .bluetooth-page [data-testid="device-address"],
 .bluetooth-page [data-testid="adapter-address"] {

@@ -177,7 +177,7 @@ function ProfileActions({ path, service, actionable, call }: ProfileActionsProps
 function ServiceRow({ path, service, connectable, actionable, call }: ServiceRowProps): JSX.Element {
     return (
         <ListItem>
-            <Flex alignItems={{ default: "alignItemsCenter" }} spaceItems={{ default: "spaceItemsSm" }}>
+            <Flex alignItems={{ default: "alignItemsCenter" }}>
                 <FlexItem grow={{ default: "grow" }}>
                     {service.name ?? <Truncate content={service.uuid} maxCharsDisplayed={8} />}
                 </FlexItem>
