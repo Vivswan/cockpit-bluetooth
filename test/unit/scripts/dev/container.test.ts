@@ -1530,7 +1530,7 @@ test("a failing model run fails its test and writes the runner's report, whose r
     // which a replay renders relative to itself
     const control = (env: { readonly [name: string]: string }): { exitCode: number | null; recipe: string; counterexample: string | undefined } => {
         rmSync(reportDir, { recursive: true, force: true });
-        const knobs = { ...process.env, SEED: "", ITERATIONS: "", FUZZ_PATH: "", FUZZ_REPLAY_PATH: "", ...env };
+        const knobs = { ...process.env, SEED: "", ITERATIONS: "", FUZZ_PATH: "", FUZZ_REPLAY_PATH: "", FUZZ_SHARD: "", ...env };
         const run = Bun.spawnSync([process.execPath, "test", spec], { cwd: root, env: knobs, stdout: "pipe", stderr: "pipe" });
         const lines = existsSync(report) ? readFileSync(report, "utf8").split("\n") : [];
         const counterexample = lines.find((line) => line.startsWith("- counterexample: "))?.replace(/ \/\*replayPath="[^"]*"\*\//, "");

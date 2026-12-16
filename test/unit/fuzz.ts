@@ -16,6 +16,9 @@ import fc from "fast-check";
 
 const ROOT = join(import.meta.dir, "..", "..");
 const FAILURES = join(ROOT, ".fuzz-failures");
+// A sharded nightly merges every shard's and every attempt's artifacts into one directory. So a failure's directory
+// and its heading carry the shard and the attempt the workflow passes (FUZZ_SHARD, "<shard>.<attempt>").
+const SHARD = process.env.FUZZ_SHARD;
 // The replay command passes the name to `bun test -t`, a regex, inside single quotes.
 const PLAIN_NAME = /^[A-Za-z0-9 ,:/-]+$/;
 
@@ -128,7 +131,7 @@ export function fuzz(testFile: string): PropertyTest & { readonly asyncProperty:
     }
 
     const file = relative(ROOT, testFile);
-    const target = stem.slice(0, -".test.ts".length).replaceAll("/", "-");
+    const target = stem.slice(0, -".test.ts".length).replaceAll("/", "-") + (SHARD ? `-shard${SHARD}` : "");
 
     const property: PropertyTest = (name, arbitrary, predicate) => {
         plainName(name);

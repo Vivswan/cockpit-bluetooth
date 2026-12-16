@@ -2,9 +2,9 @@
 # by a later sync.
 #
 # The fuzz steps run the fast-check properties of the unit suite (test/unit/fuzz.ts) and the hypothesis targets under
-# pytest's fuzz marker, with the dispatch inputs' seed and iteration count; the cron passes none, so each target draws
-# its own seed. A failure writes .fuzz-failures/<target>/report.md with its replay command, in the shape the report job
-# files as an issue (repo-platform's docs/modules/fuzzer.md).
+# pytest's fuzz marker, in four shards. A dispatched seed gets the shard appended, so each shard reproduces on its own.
+# A failure writes .fuzz-failures/<target>-shard<shard>.<attempt>/report.md with its replay command, in the shape the
+# report job files as an issue (repo-platform's docs/modules/fuzzer.md, Sharding).
 name: Nightly Fuzz
 
 on:
@@ -30,24 +30,42 @@ permissions:
   contents: read
 
 jobs:
+  # A shard appends one digit to the dispatched seed. test/unit/fuzz.ts refuses a seed past the safe-integer range of
+  # 16 digits. So the dispatch seed is at most 14 digits, as one whole string. The check is its own job. A wrong seed
+  # fails the run here. The report job then files no fuzz issue for it.
+  seed:
+    if: inputs.seed != ''
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    env:
+      DISPATCH_SEED: ${{ inputs.seed }}
+    steps:
+      - name: Check the dispatch seed
+        run: |
+          [[ "$DISPATCH_SEED" =~ ^[0123456789]{1,14}$ ]] && exit 0
+          echo "::error::seed must be 1 to 14 digits, got $DISPATCH_SEED"
+          exit 1
+
   fuzz:
+    needs: [seed]
+    # The cron skips the seed job, and the shards still run.
+    if: ${{ !cancelled() && needs.seed.result != 'failure' }}
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 60
-    # Sharding multiplies coverage: uncomment the matrix and suffix the
-    # artifact name below with the shard (docs/modules/fuzzer.md).
-    # strategy:
-    #   fail-fast: false
-    #   matrix:
-    #     shard: [1, 2, 3]
-    # The attempt this job last ran in. A re-run of the report job alone leaves this job and its artifact in the
-    # earlier attempt.
-    outputs:
-      attempt: ${{ github.run_attempt }}
-    # test/unit/fuzz.ts and the pytest fuzz profile read both; the cron passes no inputs, so SEED arrives empty, each
-    # fast-check property draws its own seed and the Python step draws one; a failure report names the seed it ran with.
+    # Four shards run in parallel as runners allow. The report job merges their artifacts (docs/modules/fuzzer.md,
+    # Sharding).
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    # test/unit/fuzz.ts reads SEED and ITERATIONS. The Python step passes SEED to --hypothesis-seed. The pytest fuzz
+    # profile reads ITERATIONS. The cron passes no inputs. SEED then arrives empty. Each fast-check property draws its
+    # own seed. The Python step draws one too. FUZZ_SHARD names the shard and the attempt. A target failing in two
+    # attempts of one shard keeps both reports in the merged artifact.
     env:
-      SEED: ${{ inputs.seed }}
+      SEED: ${{ inputs.seed != '' && format('{0}{1}', inputs.seed, matrix.shard) || '' }}
       ITERATIONS: ${{ inputs.iterations || '1000' }}
+      FUZZ_SHARD: ${{ format('{0}.{1}', matrix.shard, github.run_attempt) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,10 +105,10 @@ jobs:
       - name: Report the Python failures
         if: failure() && steps.python-fuzz.outcome == 'failure'
         run: |
-          mkdir -p .fuzz-failures/python
-          printf '%s\n' '# python: fuzz run failed' '' '```sh' "SEED=$PYTHON_SEED ITERATIONS=$ITERATIONS uv run pytest -m fuzz --hypothesis-seed=$PYTHON_SEED" '```' '' > .fuzz-failures/python/report.md
-          grep -E 'Failing test case|Falsifying example|reproduce_failure|hypothesis-seed|^(FAILED|ERROR) ' "$RUNNER_TEMP/pytest.log" >> .fuzz-failures/python/report.md || true
-          sed -n '/^=* \(FAILURES\|ERRORS\) =*$/,$p' "$RUNNER_TEMP/pytest.log" >> .fuzz-failures/python/report.md
+          mkdir -p ".fuzz-failures/python-shard$FUZZ_SHARD"
+          printf '%s\n' "# python shard $FUZZ_SHARD: fuzz run failed" '' '```sh' "SEED=$PYTHON_SEED ITERATIONS=$ITERATIONS uv run pytest -m fuzz --hypothesis-seed=$PYTHON_SEED" '```' '' > ".fuzz-failures/python-shard$FUZZ_SHARD/report.md"
+          grep -E 'Failing test case|Falsifying example|reproduce_failure|hypothesis-seed|^(FAILED|ERROR) ' "$RUNNER_TEMP/pytest.log" >> ".fuzz-failures/python-shard$FUZZ_SHARD/report.md" || true
+          sed -n '/^=* \(FAILURES\|ERRORS\) =*$/,$p' "$RUNNER_TEMP/pytest.log" >> ".fuzz-failures/python-shard$FUZZ_SHARD/report.md"
 
       # A job that hits timeout-minutes is cancelled, not failed, and its
       # later steps still run under this condition.
@@ -98,7 +116,7 @@ jobs:
         if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-failures-${{ github.run_attempt }}
+          name: fuzz-failures-${{ github.run_attempt }}-${{ matrix.shard }}
           # Point this at your failure-report directory.
           path: .fuzz-failures/
           # Hidden paths are skipped by default since upload-artifact v4.4.
@@ -118,13 +136,13 @@ jobs:
       issues: write
     steps:
       # A pattern download of nothing succeeds, so a night that wrote no artifact still files the bare notice.
-      # A run keeps every attempt's artifacts, so the pattern names the attempt the fuzz job last ran in.
-      # A fuzz job that recorded no attempt is read as running in this one.
+      # The pattern covers every shard and every attempt. A re-run of one shard leaves the other shards' artifacts in
+      # the earlier attempt. The report carries them too (docs/modules/fuzzer.md, Sharding).
       - name: Download the failure artifacts
         if: needs.fuzz.result == 'failure' || needs.fuzz.result == 'cancelled'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: fuzz-failures-${{ needs.fuzz.outputs.attempt || github.run_attempt }}
+          pattern: fuzz-failures-*
           path: .fuzz-failures
           merge-multiple: true
 
@@ -138,7 +156,7 @@ jobs:
           label: "fuzz-nightly"
           title: Nightly fuzz failures
           artifacts-dir: .fuzz-failures
-          artifact-name: fuzz-failures-${{ needs.fuzz.outputs.attempt || github.run_attempt }}
+          artifact-name: fuzz-failures-*
           label-color: "B60205"
           label-description: "Automated nightly fuzz failure"
           stream: fuzz
