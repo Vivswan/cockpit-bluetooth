@@ -8,7 +8,18 @@
 set -eu
 
 mkdir -p /run/dbus
-dbus-daemon --system --fork
+# --nofork keeps the daemon's messages on its stderr, in the container log (--nosyslog: the container has no syslog),
+# and --print-address writes the bus address once the bus listens, which is the ready signal here; a daemon that left
+# before writing it ends the container, its reason in the log above.
+fifo=/run/dbus/address
+mkfifo "$fifo"
+dbus-daemon --system --nofork --nosyslog --print-address=3 3>"$fifo" &
+if ! read -r address < "$fifo"
+then
+    echo "entrypoint: dbus-daemon left without printing its address" >&2
+    exit 1
+fi
+rm "$fifo"
 
 # Login mode keeps the BlueZ mock's call log in a file of its own, which the dev panel tails; local mode leaves it on stdout.
 if [ "${HARNESS_SESSION:-local}" = login ]
