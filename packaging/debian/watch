@@ -1,0 +1,10 @@
+version=4
+opts="searchmode=plain, \
+filenamemangle=s/.+\/cockpit-bluetooth-@ANY_VERSION@\.tar\.xz/cockpit-bluetooth-$1.tar.xz/" \
+https://api.github.com/repos/Vivswan/cockpit-bluetooth/releases \
+https://github.com/Vivswan/cockpit-bluetooth/releases/download/v\d[\.\d]*/cockpit-bluetooth-@ANY_VERSION@\.tar\.xz
+
+opts="searchmode=plain, component=node, \
+filenamemangle=s/.+\/cockpit-bluetooth-node-@ANY_VERSION@\.tar\.xz/cockpit-bluetooth-node-$1.tar.xz/" \
+https://api.github.com/repos/Vivswan/cockpit-bluetooth/releases \
+https://github.com/Vivswan/cockpit-bluetooth/releases/download/v\d[\.\d]*/cockpit-bluetooth-node-@ANY_VERSION@\.tar\.xz

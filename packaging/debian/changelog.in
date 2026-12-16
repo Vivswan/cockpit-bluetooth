@@ -1,0 +1,5 @@
+cockpit-bluetooth (${DEB_VERSION}) ${DEB_DISTRIBUTION}; urgency=medium
+
+  * New upstream release.
+
+ -- ${PACKAGER_IDENTITY}  ${DEB_DATE}

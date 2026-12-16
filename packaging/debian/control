@@ -1,0 +1,28 @@
+Source: cockpit-bluetooth
+Section: admin
+Priority: optional
+Maintainer: example-user <example-user@example.com>
+Build-Depends: debhelper-compat (= 13),
+               appstream,
+               esbuild,
+               gettext,
+               nodejs,
+Standards-Version: 4.7.3
+Rules-Requires-Root: no
+Homepage: https://github.com/Vivswan/cockpit-bluetooth
+
+Package: cockpit-bluetooth
+Architecture: all
+Multi-Arch: foreign
+Depends: ${misc:Depends},
+         bluez (>= 5.50),
+         cockpit-bridge (>= 314),
+         python3-gi,
+         rfkill,
+Description: Cockpit page for Bluetooth
+ The Cockpit Web Console enables users to administer GNU/Linux servers using a
+ web browser.
+ .
+ This package adds a page that manages Bluetooth through BlueZ: adapter power,
+ name, discoverability and pairability, and scanning, pairing, trusting,
+ connecting, blocking, renaming and forgetting devices.

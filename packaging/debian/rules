@@ -1,0 +1,18 @@
+#!/usr/bin/make -f
+
+export PREFIX=/usr
+
+%:
+	dh $@
+
+# The release tarball ships a prebuilt dist/; Debian rebuilds it with the distro esbuild and the modules of the
+# orig-node tarball (unpacked as node/). build.js empties dist/ itself.
+override_dh_auto_build:
+	ln -fs node node_modules
+	NODE_ENV=production ./build.js
+
+execute_after_dh_auto_clean:
+	rm -f po/LINGUAS node_modules
+
+# The browser tests need a running Cockpit; they run in CI, not in the package build.
+override_dh_auto_test:

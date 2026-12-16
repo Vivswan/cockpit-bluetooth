@@ -1,0 +1,76 @@
+Name: cockpit-bluetooth
+Version: ${VERSION}
+Release: 1%{?dist}
+Summary: Cockpit page for Bluetooth: adapters, scanning, pairing and connections
+License: LicenseRef-Individual-and-Small-Organization-License-1.1.0
+URL: https://github.com/Vivswan/cockpit-bluetooth
+
+# distributions which ship nodejs-esbuild rebuild the bundle during the package build
+%if 0%{?fedora} >= 42
+%define rebuild_bundle 1
+%endif
+
+Source0: https://github.com/Vivswan/cockpit-bluetooth/releases/download/v%{version}/%{name}-%{version}.tar.xz
+Source1: https://github.com/Vivswan/cockpit-bluetooth/releases/download/v%{version}/%{name}-node-%{version}.tar.xz
+
+BuildArch: noarch
+%if ! 0%{?suse_version}
+ExclusiveArch: %{nodejs_arches} noarch
+%endif
+BuildRequires: make
+%if 0%{?suse_version}
+BuildRequires: appstream-glib
+%else
+BuildRequires: libappstream-glib
+%endif
+BuildRequires: gettext
+%if %{defined rebuild_bundle}
+BuildRequires: nodejs
+BuildRequires: nodejs-esbuild
+%endif
+
+Requires: cockpit-bridge >= 314
+Requires: bluez >= 5.50
+Requires: python3-gobject-base
+Requires: util-linux
+
+${NPM_PROVIDES}
+
+%description
+Manage Bluetooth from Cockpit, the Linux web console: adapter power, name,
+discoverability and pairability, and scanning, pairing, trusting, connecting,
+blocking, renaming and forgetting devices, all through BlueZ's D-Bus API.
+
+%prep
+%autosetup -n %{name}
+%if %{defined rebuild_bundle}
+%setup -q -D -T -a 1 -n %{name}
+%endif
+
+%build
+%if %{defined rebuild_bundle}
+# build.js empties dist/ itself; Fedora keeps esbuild under /usr/lib/node_modules_<major>/ as well as
+# /usr/lib/node_modules/
+NODE_ENV=production NODE_PATH=/usr/lib/node_modules:$(echo /usr/lib/node_modules_*) ./build.js
+%else
+# the prebuilt dist/ of the tarball is installed as is
+%endif
+
+%install
+%make_install PREFIX=/usr
+
+# drop source maps, they are large and just for debugging
+find %{buildroot}%{_datadir}/cockpit/ -name '*.map' | xargs --no-run-if-empty rm --verbose
+
+%check
+appstream-util validate-relax --nonet %{buildroot}/%{_datadir}/metainfo/*
+
+%files
+%doc README.md
+%license LICENSE.md dist/index.js.LEGAL.txt
+%{_datadir}/cockpit/*
+%{_datadir}/metainfo/*
+
+%changelog
+* ${CHANGELOG_DATE} ${PACKAGER_IDENTITY} - ${VERSION}-1
+- New upstream release

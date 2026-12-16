@@ -1,0 +1,27 @@
+# Maintainer: ${PACKAGER_IDENTITY}
+pkgname=cockpit-bluetooth
+pkgver=${VERSION}
+pkgrel=1
+pkgdesc='Cockpit page for Bluetooth: adapters, scanning, pairing and connections'
+arch=('any')
+url='https://github.com/Vivswan/cockpit-bluetooth'
+license=('LicenseRef-Individual-and-Small-Organization-License-1.1.0')
+depends=('cockpit>=314' 'bluez>=5.50' python-gobject util-linux)
+makedepends=(nodejs esbuild gettext)
+source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.xz"
+        "$url/releases/download/v$pkgver/$pkgname-node-$pkgver.tar.xz")
+sha256sums=('${SOURCE_SHA256}'
+            '${NODE_CACHE_SHA256}')
+
+build() {
+  cd "$pkgname"
+  # the bundle is rebuilt from the sources with the distro esbuild and the node tarball's modules
+  ln -sf ../node_modules
+  NODE_ENV=production NODE_PATH=/usr/lib/node_modules ./build.js
+}
+
+package() {
+  cd "$pkgname"
+  make DESTDIR="$pkgdir" install PREFIX=/usr
+  install -Dm644 LICENSE.md -t "$pkgdir/usr/share/licenses/$pkgname/"
+}
