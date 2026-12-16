@@ -79,3 +79,41 @@ jobs:
       # checkout is the tracked tree.
       - if: hashFiles('test/unit/**/test_*.py', 'test/unit/**/*_test.py') != ''
         run: uv run pytest
+
+  # The two fixed-output hashes in packaging/nix/package-nixpkgs.nix (the bun dependencies and cockpit's pkg/lib) go
+  # stale silently: a build with the old hash exits 0 in seconds from the cache and feeds a stale tree. nix-update
+  # prefetches each dependency and writes the real hash back, so a diff under packaging/nix is the failure and names the
+  # correct hash. The prefetch is about 1.8 GB, so it runs when a hash input changed or the base cannot be compared.
+  nix-deps:
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # bash with pipefail: a base git cannot read yields unknown, never a 0 that would skip the check.
+      - name: Count the hash inputs changed against the base
+        id: changed
+        shell: bash
+        env:
+          # The PR's base, or the push's previous tip; a dispatch has neither, and a base git cannot fetch counts as unknown.
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE" || echo "::notice::no base commit to compare against, so the hash check runs"
+          count=$(git diff --name-only "$BASE" HEAD -- bun.lock Makefile flake.nix flake.lock packaging/nix | tee /dev/stderr | wc -l) || count=unknown
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        if: steps.changed.outputs.count != '0'
+        with:
+          github_access_token: ${{ github.token }}
+      # The flake's own update script, with its nixpkgs: a correct hash prints "No changes detected" and leaves the tree clean.
+      - name: Rewrite the hashes nix-update finds stale
+        if: steps.changed.outputs.count != '0'
+        run: nix run --inputs-from . nixpkgs#nix-update -- --flake --version=skip --custom-dep bunDeps --custom-dep cockpitLib cockpit-bluetooth
+      - name: Fail on a rewritten hash
+        if: steps.changed.outputs.count != '0'
+        run: |
+          if ! git diff --exit-code -- packaging/nix; then
+            echo "::error::a fixed-output hash under packaging/nix is stale; the diff above carries the correct one"
+            exit 1
+          fi
