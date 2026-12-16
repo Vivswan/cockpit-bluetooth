@@ -18,5 +18,5 @@
             "*": ["./pkg/lib/*"]
         }
     },
-    "include": ["src", "test", "build.js", "playwright.config.ts", ".githooks"]
+    "include": ["src", "scripts", "test", "build.js", "playwright.config.ts", ".githooks"]
 }

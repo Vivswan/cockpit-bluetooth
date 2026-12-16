@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>cockpit-bluetooth dev</title>
+    <style>
+        body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto 1fr; font: 14px/1.4 system-ui, sans-serif; }
+        header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; padding: 0.5rem 1rem; border-bottom: 1px solid #ccc; }
+        main { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+        #controls { overflow: auto; padding: 0 1rem 1rem; }
+        section h2 { margin: 0.75rem 0 0.25rem; font-size: 14px; }
+        #logs { display: grid; grid-template-rows: auto 1fr auto 1fr; min-height: 0; border-left: 1px solid #ccc; }
+        #logs h2 { margin: 0; padding: 0.25rem 1rem; font-size: 14px; background: #eee; }
+        #logs pre { margin: 0; padding: 0.25rem 1rem; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+        .row { display: flex; gap: 0.5rem; align-items: center; margin: 0.25rem 0; }
+        .row small { color: #666; }
+        button[disabled] { opacity: 0.5; }
+        .call { color: #555; }
+        .error { color: #b00; }
+    </style>
+</head>
+<body>
+    <header>
+        <button type="button" id="open" disabled>Open Cockpit</button>
+        <span id="login"></span>
+        <span id="session"></span>
+        <label>Device <select id="device"></select></label>
+    </header>
+    <main>
+        <div id="controls"></div>
+        <div id="logs">
+            <h2>Fake BlueZ: every call it receives, and this panel's own</h2>
+            <pre id="mock"></pre>
+            <h2>Container output: cockpit-ws, the bridge, the pairing helper</h2>
+            <pre id="container"></pre>
+        </div>
+    </main>
+    <script type="module" src="/panel.js"></script>
+</body>
+</html>

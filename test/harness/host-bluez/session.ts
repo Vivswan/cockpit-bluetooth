@@ -7,7 +7,8 @@
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
-import { type Check, describe, failedRow, ok, pending, type Reading, verdict } from "../reading";
+import { describe } from "../describe";
+import { type Check, failedRow, ok, pending, type Reading, verdict } from "../reading";
 
 /** How a child process ended, read once the event loop has seen its exit; Bun keeps a numeric signal as its number. */
 export interface Exit {

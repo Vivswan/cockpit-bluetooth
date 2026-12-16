@@ -17,21 +17,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import {
-    type Check,
-    describe,
-    failed,
-    failedRow,
-    flatten,
-    ok,
-    parse,
-    pending,
-    type Reading,
-    report,
-    run,
-    settle,
-    verdict,
-} from "../reading";
+import { describe } from "../describe";
+import { type Check, failed, failedRow, flatten, ok, parse, pending, type Reading, report, run, settle, verdict } from "../reading";
 import { HELPER_SOURCE, helperStart, probeCommand, PYINVOKE, PYTHON_VERSION } from "./helper-start";
 
 const REPO = resolve(import.meta.dirname, "../../..");

@@ -2,8 +2,6 @@
 // order. Each spec declares `test.describe.configure({ mode: "serial" })` itself: a failure then skips the rest of
 // that spec, whose page may be left in any state (Playwright restarts the worker after a failure).
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import {
     type BrowserContext,
@@ -15,6 +13,7 @@ import {
 } from "@playwright/test";
 
 import { parseSessionUser, type SessionUser } from "../harness/container/session-user";
+import { rfkillBits, setRfkill, switchDirectory } from "../harness/container/sysfs";
 
 // Cockpit names each page frame cockpit1:<host>/<package>; the shell keeps other frames mounted beside it.
 const FRAME_NAME = "cockpit1:localhost/bluetooth";
@@ -151,15 +150,11 @@ function bluezMock(): BluezMock {
 
 /** The switch files on the host side of the bind mount, which the container's root alone may write. */
 function rfkillSwitch(): Rfkill {
-    const entry = harnessVariable("HARNESS_RFKILL_SWITCH");
-    const bit = (name: "soft" | "hard"): boolean => readFileSync(join(entry, name), "utf8").trim() === "1";
+    const entry = switchDirectory(harnessVariable("HARNESS_RFKILL_SWITCH"));
 
     return {
-        set({ soft, hard }) {
-            writeFileSync(join(entry, "soft"), soft ? "1\n" : "0\n");
-            writeFileSync(join(entry, "hard"), hard ? "1\n" : "0\n");
-        },
-        read: () => ({ soft: bit("soft"), hard: bit("hard") }),
+        set: (bits) => setRfkill(entry, bits),
+        read: () => rfkillBits(entry),
     };
 }
 

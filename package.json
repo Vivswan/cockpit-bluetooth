@@ -14,6 +14,7 @@
         "postinstall": "make -s pkg/lib/cockpit-po-plugin.js",
         "build": "bun ./build.js",
         "watch": "bun ./build.js --watch",
+        "dev": "bun scripts/dev.mts",
         "lint": "bun node_modules/.bin/biome lint",
         "stylelint": "bun node_modules/.bin/stylelint \"src/**/*.scss\"",
         "lint:py": ".venv/bin/ruff check . && .venv/bin/ruff format --check .",

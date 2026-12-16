@@ -12,74 +12,49 @@
 //                     a fresh /proc for the container (podman inside another container or a sandbox, say) takes
 //                     "-v /proc:/proc" here and BUILDAH_ISOLATION=chroot, which podman build reads itself.
 import { spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import {
-    chmodSync,
-    existsSync,
-    mkdirSync,
-    mkdtempDisposableSync,
-    readdirSync,
-    symlinkSync,
-    writeFileSync,
-} from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdtempDisposableSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 
-import { describe, run } from "../reading";
+import { describe } from "../describe";
+import { run } from "../reading";
 import { CONTAINER_LOG, keepLog, LOG_TAIL_LINES, logTail, startCaptured } from "./capture";
+import {
+    BASE_URL,
+    buildImage,
+    type Engine,
+    engineOnPath,
+    type HarnessImage,
+    harnessImage,
+    READY_TIMEOUT_MS,
+    READY_URL,
+    ROOT,
+    runArgs,
+    step,
+    USER,
+} from "./engine";
 import { stopContainer, waitForReady } from "./lifecycle";
-import { parseSessionUser } from "./session-user";
+import { fillSysfsClass, SYSFS_CLASS_IN_CONTAINER } from "./sysfs";
 
-const ROOT = join(import.meta.dirname, "..", "..", "..");
-const CONTAINER_DIR = join(ROOT, "test", "harness", "container");
 const SPEC_DIR = join(ROOT, "test", "e2e");
-const BUILD_CONTEXT = join(ROOT, "test");
 const DIST = join(ROOT, "dist");
 
 // Where cockpit-ws finds the page: the first entry of XDG_DATA_DIRS in entrypoint.sh, plus cockpit/<package name>.
 const DIST_IN_CONTAINER = "/src/dist-root/cockpit/bluetooth";
-// The page reads the adapter's rfkill switch under /sys/class/bluetooth; the container has no Bluetooth hardware, and
-// a host without the module has no such class to mount over, so a scratch tree stands in for the whole of /sys/class,
-// with one switch for hci0 that starts on. The spec flips it through HARNESS_RFKILL_SWITCH; the fake rfkill clears it.
-const SYSFS_CLASS_IN_CONTAINER = "/sys/class";
-const RFKILL_SWITCH = ["bluetooth", "hci0", "rfkill0"];
 
 const RESULTS_DIR = join(ROOT, "test-results");
 const IMAGE = process.env.HARNESS_IMAGE ?? "ubuntu";
-// One image per checkout: two checkouts on one host would otherwise build over each other's tag.
-const IMAGE_TAG = `localhost/cockpit-bluetooth-harness:${IMAGE}-${createHash("sha256").update(ROOT).digest("hex").slice(0, 8)}`;
-const USER = parseSessionUser(process.env.HARNESS_USER);
-const RUN_ARGS = (process.env.PODMAN_RUN_ARGS ?? "").split(/\s+/).filter((arg) => arg !== "");
-const PORT = Number(process.env.HARNESS_PORT ?? 9090);
 const SPEC_NAMES = (process.env.HARNESS_SPEC ?? "")
     .split(",")
     .map((name) => name.trim())
     .filter((name) => name !== "");
-const BASE_URL = `http://127.0.0.1:${PORT}`;
-const READY_URL = `${BASE_URL}/`;
-const READY_TIMEOUT_MS = 120_000;
 const STOP_TIMEOUT_MS = 30_000;
 // The container runs attached, both output streams in a file of the run's: a container that dies mid-spec takes its
 // log with it (cockpit-ws leaves with its bridge under --local-session, as this harness saw on cockpit 314 and 337),
 // and `podman logs` after the fact finds nothing. The engine's cidfile holds the id once the container exists; docker
 // creates the file empty before that.
 const CIDFILE = "container.cid";
-
-type Engine = "podman" | "docker";
-
-function engineOnPath(): Engine {
-    const podman = spawnSync("podman", ["--version"], { stdio: "ignore" });
-    return podman.status === 0 ? "podman" : "docker";
-}
-
-/** Runs a build step with the caller's terminal and throws on a non-zero exit. */
-function step(command: string, args: string[]): void {
-    const result = spawnSync(command, args, { cwd: ROOT, stdio: "inherit" });
-
-    if (result.status !== 0) {
-        throw new Error(`${command} ${args.join(" ")} exited with ${result.status ?? result.signal}`);
-    }
-}
 
 /** Prints the log's tail for the failure row, then keeps the whole file beside the spec's artifacts; a failed copy is its own line. */
 function reportLog(log: string, artifacts: string): void {
@@ -93,32 +68,6 @@ function reportLog(log: string, artifacts: string): void {
     }
 }
 
-/**
- * Fill a fresh sysfs class tree: the switch under bluetooth/hci0 and the rfkill class's link to it, as the kernel lays
- * them out. Every directory and file is chmod'ed after creation, since the umask trims a creation mode: the container's
- * limited user must read the switch, and its root alone (the fake rfkill) writes it.
- *
- * @returns the switch's directory
- */
-function fillSysfsClass(tree: string): string {
-    const entry = join(tree, ...RFKILL_SWITCH);
-    const directories = [
-        tree,
-        ...RFKILL_SWITCH.map((_name, depth) => join(tree, ...RFKILL_SWITCH.slice(0, depth + 1))),
-        join(tree, "rfkill"),
-    ];
-    const files = [join(entry, "soft"), join(entry, "hard")];
-
-    mkdirSync(entry, { recursive: true });
-    mkdirSync(join(tree, "rfkill"));
-    for (const file of files) writeFileSync(file, "0\n");
-    for (const directory of directories) chmodSync(directory, 0o755);
-    for (const file of files) chmodSync(file, 0o644);
-    symlinkSync(join("..", ...RFKILL_SWITCH), join(tree, "rfkill", "rfkill0"));
-
-    return entry;
-}
-
 /** What one spec's run left: Playwright's exit status, and the teardown's problems. */
 interface SpecRun {
     readonly status: number;
@@ -126,7 +75,7 @@ interface SpecRun {
 }
 
 /** Runs one spec against a container of its own; the engine, the container, the session user and the switch reach the spec as HARNESS_*. */
-async function runSpec(engine: Engine, spec: string): Promise<SpecRun> {
+async function runSpec(engine: Engine, image: HarnessImage, spec: string): Promise<SpecRun> {
     const container = `cockpit-bluetooth-harness-${randomBytes(4).toString("hex")}`;
     using scratch = mkdtempDisposableSync(join(tmpdir(), "cockpit-bluetooth-run-"));
     const sysfsClass = join(scratch.path, "class");
@@ -134,32 +83,8 @@ async function runSpec(engine: Engine, spec: string): Promise<SpecRun> {
     const log = join(scratch.path, CONTAINER_LOG);
     const cidfile = join(scratch.path, CIDFILE);
     const artifacts = join(RESULTS_DIR, basename(spec, ".spec.ts"));
-    // The harness's own flags come after PODMAN_RUN_ARGS: the engine takes the last --rm, --name, --cidfile and --env
-    // of a name, so a user value never overrides them; --publish and --volume accumulate.
-    const child = startCaptured(
-        [
-            engine,
-            "run",
-            ...RUN_ARGS,
-            "--rm",
-            "--name",
-            container,
-            "--cidfile",
-            cidfile,
-            "--publish",
-            `127.0.0.1:${PORT}:${PORT}`,
-            "--volume",
-            `${DIST}:${DIST_IN_CONTAINER}:ro,z`,
-            "--volume",
-            `${sysfsClass}:${SYSFS_CLASS_IN_CONTAINER}:rw,z`,
-            "--env",
-            `HARNESS_USER=${USER}`,
-            "--env",
-            `HARNESS_PORT=${PORT}`,
-            IMAGE_TAG,
-        ],
-        log,
-    );
+    const volumes = [`${DIST}:${DIST_IN_CONTAINER}:ro,z`, `${sysfsClass}:${SYSFS_CLASS_IN_CONTAINER}:rw,z`];
+    const child = startCaptured([engine, "run", ...runArgs({ name: container, cidfile, user: USER, volumes }, image)], log);
 
     let status = 1;
     let problems = 0;
@@ -213,10 +138,7 @@ function selectSpecs(specs: readonly string[], names: readonly string[]): readon
 }
 
 async function main(): Promise<number> {
-    const containerfile = join(CONTAINER_DIR, `Containerfile.${IMAGE}`);
-    if (!existsSync(containerfile)) {
-        throw new Error(`no ${containerfile}: HARNESS_IMAGE names a Containerfile suffix under ${CONTAINER_DIR}`);
-    }
+    const image = harnessImage(IMAGE);
 
     const found = readdirSync(SPEC_DIR)
         .filter((name) => name.endsWith(".spec.ts"))
@@ -228,12 +150,12 @@ async function main(): Promise<number> {
 
     const engine = engineOnPath();
     step(process.execPath, [join(ROOT, "build.js")]);
-    step(engine, ["build", "-t", IMAGE_TAG, "-f", containerfile, BUILD_CONTEXT]);
+    buildImage(engine, image);
 
     const failures: number[] = [];
     let problems = 0;
     for (const spec of specs) {
-        const ran = await runSpec(engine, join(SPEC_DIR, spec));
+        const ran = await runSpec(engine, image, join(SPEC_DIR, spec));
         problems += ran.problems;
 
         if (ran.status !== 0) {

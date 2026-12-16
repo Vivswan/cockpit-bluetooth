@@ -21,6 +21,7 @@ import {
     settle,
     verdict,
 } from "../reading";
+import { inventoryOf } from "../busctl";
 import { type Exit, expectedShutdown, ScanClient, sessionVerdict, showExit } from "./session";
 
 const CONTROLLERS = 2;
@@ -40,11 +41,6 @@ const PROC_CONFIG = "/proc/config.gz";
 const BLUETOOTH_BUILT = /^CONFIG_BT=[ym]$/;
 const NO_BLUETOOTH_KERNEL = "skipped: runner kernel without Bluetooth (AWS-backed runner)";
 const BLUETOOTH_ABSENT = "CONFIG_BT absent from the kernel config";
-
-/** busctl --json=short: each value is {type, data}; GetManagedObjects' data holds one object dict. */
-interface ManagedObjects {
-    data: [Record<string, Record<string, Record<string, { data: unknown }>>>];
-}
 
 function sudo(args: string[], timeoutMs = COMMAND_TIMEOUT_MS): Reading<string> {
     return parse(run("sudo", args, timeoutMs), (output) => output.stdout);
@@ -103,7 +99,7 @@ function knownToHci0(): Reading<string[]> {
     const call = ["busctl", "--json=short", "call", "org.bluez", "/", "org.freedesktop.DBus.ObjectManager"];
     call.push("GetManagedObjects");
     return parse(sudo(call), (json) => {
-        const objects = (JSON.parse(json) as ManagedObjects).data[0];
+        const objects = inventoryOf(json);
         return Object.entries(objects)
             .filter(([path, interfaces]) => path.startsWith(`${HCI0}/dev_`) && "org.bluez.Device1" in interfaces)
             .map(([, interfaces]) => String(interfaces["org.bluez.Device1"]?.Address?.data));

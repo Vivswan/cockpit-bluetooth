@@ -8,6 +8,8 @@
 // there yet. The classes keep their fields private, so only this module builds a reading or a row.
 import { expect } from "@playwright/test";
 
+import { describe } from "./describe";
+
 class OkReading<T> {
     readonly ok = true;
     readonly #value: T;
@@ -112,19 +114,6 @@ function discard(value: unknown): void {
 /** One line for a table cell: newlines become " / ". */
 export function flatten(text: string): string {
     return text.trim().replaceAll("\n", " / ");
-}
-
-/** Any value as diagnostic text; never throws (a thrown null, a BigInt, a null-prototype object, a revoked proxy). */
-export function describe(value: unknown): string {
-    if (typeof value === "string") return value;
-
-    try {
-        if (value instanceof Error) return value.message === "" ? value.name : `${value.name}: ${value.message}`;
-
-        return Bun.inspect(value);
-    } catch {
-        return "<unprintable>";
-    }
 }
 
 function describeReading<T>(reading: Reading<T>): string {

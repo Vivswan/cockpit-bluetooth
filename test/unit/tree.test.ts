@@ -1,7 +1,8 @@
 /// <reference types="bun" />
 // Guards the layout nothing else enforces. Without it, a unit test with no source behind it, an e2e spec named
 // after no src/ folder, and a src/ subfolder past eight children would all pass CI silently.
-// A unit test under test/unit/harness/ mirrors test/harness/, the test tooling; every other one mirrors src/.
+// A unit test under test/unit/harness/ mirrors test/harness/, the test tooling; one under test/unit/scripts/ mirrors
+// scripts/, the developer tooling; every other one mirrors src/.
 
 import { expect, test } from "bun:test";
 import { type Dirent, existsSync, mkdirSync, mkdtempDisposableSync, readdirSync, writeFileSync } from "node:fs";
@@ -21,6 +22,7 @@ const MAX_CHILDREN = 8;
 const SOURCE_EXTENSIONS = [".ts", ".tsx"];
 // the harness has no components, so a .tsx there mirrors nothing
 const HARNESS_EXTENSIONS = [".ts"];
+const SCRIPT_EXTENSIONS = [".ts", ".mts"];
 
 function ignored(path: string): boolean {
     return path.split(sep).some((segment) => IGNORED.has(segment));
@@ -41,10 +43,14 @@ function sourceFolders(root: string): Set<string> {
     return new Set(folders.map((entry) => entry.name).filter((name) => !IGNORED.has(name)));
 }
 
-/** The source a unit test's stem mirrors: test/harness/ under harness/, src/ otherwise. */
+/** The source a unit test's stem mirrors: test/harness/ under harness/, scripts/ under scripts/, src/ otherwise. */
 function hasSource(root: string, stem: string): boolean {
     if (stem.startsWith("harness/")) {
         return HARNESS_EXTENSIONS.some((extension) => existsSync(join(root, "test", `${stem}${extension}`)));
+    }
+
+    if (stem.startsWith("scripts/")) {
+        return SCRIPT_EXTENSIONS.some((extension) => existsSync(join(root, `${stem}${extension}`)));
     }
 
     return SOURCE_EXTENSIONS.some((extension) => existsSync(join(root, "src", `${stem}${extension}`)));
@@ -73,7 +79,7 @@ function wideFolders(root: string): { folder: string; children: number }[] {
         .filter(({ children }) => children > MAX_CHILDREN);
 }
 
-test("every test/unit/<path>.test.ts mirrors src/<path>.ts or .tsx; test/unit/harness/<path>.test.ts mirrors test/harness/<path>.ts", () => {
+test("every test/unit/<path>.test.ts mirrors src/<path>.ts or .tsx; harness/ mirrors test/harness/, scripts/ mirrors scripts/", () => {
     expect(orphanTests(ROOT)).toEqual([]);
 });
 

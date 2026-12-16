@@ -1,6 +1,7 @@
 {
-    "entry": ["src/index.tsx", ".githooks/pre-commit.mts"],
-    "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,mts}", ".githooks/*.mts"],
+    // scripts/dev/panel.ts is the browser side dev.mts bundles at start, so no import names it
+    "entry": ["src/index.tsx", "scripts/dev/panel.ts", ".githooks/pre-commit.mts"],
+    "project": ["src/**/*.{ts,tsx}", "scripts/**/*.{ts,mts}", "test/**/*.{ts,mts}", ".githooks/*.mts"],
     // pkg/lib is vendored and gitignored, so knip never reads the files that use these:
     //   @patternfly/patternfly   <- @use "@patternfly/patternfly/base" in pkg/lib/page.scss
     //   gettext-parser           <- import in pkg/lib/cockpit-po-plugin.js

@@ -64,10 +64,11 @@ function notifyEndPlugin() {
                 startTime = new Date();
             });
 
-            build.onEnd(() => {
+            build.onEnd((result) => {
                 const endTime = new Date();
                 const timeStamp = endTime.toTimeString().split(" ")[0];
-                console.log(`${timeStamp}: Build finished in ${endTime.getTime() - startTime.getTime()} ms`);
+                const outcome = result.errors.length === 0 ? "finished" : "failed";
+                console.log(`${timeStamp}: Build ${outcome} in ${endTime.getTime() - startTime.getTime()} ms`);
             });
         },
     };

@@ -6,7 +6,8 @@
 
 import { readFileSync } from "node:fs";
 
-import { describe, type Output, type Reading } from "../reading";
+import { describe } from "../describe";
+import type { Output, Reading } from "../reading";
 import { type Attached, exitOf } from "./capture";
 
 /** reading.ts's `run`: a command to completion as a reading. */
@@ -86,7 +87,7 @@ export async function waitForReady(readiness: Readiness): Promise<void> {
 }
 
 /** The container's id from the cidfile: empty while the file is absent or unwritten, a problem when it cannot be read. */
-function containerId(cidfile: string): { readonly id: string; readonly problem: string | null } {
+export function containerId(cidfile: string): { readonly id: string; readonly problem: string | null } {
     try {
         return { id: readFileSync(cidfile, "utf8").trim(), problem: null };
     } catch (error) {
@@ -97,7 +98,7 @@ function containerId(cidfile: string): { readonly id: string; readonly problem: 
 }
 
 /** Whether the engine's error says it has no container by the id; podman and docker both say "no such container". */
-function unknownContainer(error: string): boolean {
+export function unknownContainer(error: string): boolean {
     return /no such container/i.test(error);
 }
 

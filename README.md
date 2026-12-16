@@ -50,6 +50,7 @@ Then reload Cockpit and open "Bluetooth" in the menu.
 - **`uv sync`** installs the Python test environment alone; building it needs `build-essential`, `pkg-config`, `libdbus-1-dev`, `libgirepository-2.0-dev` and `libcairo2-dev`
 - **`uv run pytest`** runs the Python unit tests
 - **`bun run e2e`** builds the page and runs the browser tests against a real Cockpit in a container with a fake BlueZ
+- **`bun run dev`** keeps the page built on every source change, runs that container behind Cockpit's login page and serves a control panel for the fake world on the loopback (reach it by port forward from another machine), printing both URLs and the login, with Ctrl-C removing the container; verified on Linux podman, unverified on macOS podman machine and Docker, which publish the container's port
 - **`make devel-install`** links the built page into `~/.local/share/cockpit` for a running Cockpit
 
 ## Licence
