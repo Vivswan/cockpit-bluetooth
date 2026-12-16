@@ -1,10 +1,10 @@
 # Runs the nightly fuzzing, as the starter written once by Vivswan/repo-platform and never overwritten
 # by a later sync.
 #
-# The fuzz step runs the fast-check properties of the unit suite (test/unit/fuzz.ts) with the dispatch inputs' seed
-# and iteration count; the cron passes none, so each property draws its own seed. A failing property writes
-# .fuzz-failures/<target>/report.md with its replay command, in the shape the report job files as an issue
-# (repo-platform's docs/modules/fuzzer.md).
+# The fuzz steps run the fast-check properties of the unit suite (test/unit/fuzz.ts) and the hypothesis targets under
+# pytest's fuzz marker, with the dispatch inputs' seed and iteration count; the cron passes none, so each target draws
+# its own seed. A failure writes .fuzz-failures/<target>/report.md with its replay command, in the shape the report job
+# files as an issue (repo-platform's docs/modules/fuzzer.md).
 name: Nightly Fuzz
 
 on:
@@ -43,6 +43,11 @@ jobs:
     # earlier attempt.
     outputs:
       attempt: ${{ github.run_attempt }}
+    # test/unit/fuzz.ts and the pytest fuzz profile read both; the cron passes no inputs, so SEED arrives empty, each
+    # fast-check property draws its own seed and the Python step draws one; a failure report names the seed it ran with.
+    env:
+      SEED: ${{ inputs.seed }}
+      ITERATIONS: ${{ inputs.iterations || '1000' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,13 +57,40 @@ jobs:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
 
-      # The cron passes no inputs, so SEED arrives empty and fast-check draws a seed per property; the failure
-      # report names it either way.
-      - name: Fuzz
-        env:
-          SEED: ${{ inputs.seed }}
-          ITERATIONS: ${{ inputs.iterations || '1000' }}
+      - name: Fuzz the fast-check properties
         run: bun test
+
+      # dbus-python and PyGObject build from source against the apt packages' headers, as in checks.yml.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y build-essential pkg-config libdbus-1-dev libgirepository-2.0-dev libcairo2-dev
+      - run: uv sync --locked
+
+      # pytest exits 5 when -m fuzz selects nothing, so a tree with Python tests but no fuzz target yet skips the run
+      # instead of failing it; hashFiles reads the workspace, which on a fresh checkout is the tracked tree. The seed is
+      # drawn here when the cron left SEED empty, since hypothesis prints no seed of its own on an ordinary failure.
+      # `shell: bash` turns pipefail on, so the tee keeps pytest's exit code.
+      - name: Fuzz the Python targets
+        id: python-fuzz
+        if: hashFiles('test/unit/**/test_*.py', 'test/unit/**/*_test.py') != ''
+        shell: bash
+        run: |
+          SEED="${SEED:-$RANDOM$RANDOM}"
+          echo "PYTHON_SEED=$SEED" >> "$GITHUB_ENV"
+          uv run pytest -m fuzz --hypothesis-seed="$SEED" 2>&1 | tee "$RUNNER_TEMP/pytest.log" || test $? -eq 5
+
+      # The report job shows a report's first 60 lines, so the replay command comes first, then hypothesis's own
+      # lines (the failing test case, its reproduce_failure blob) and pytest's summary, then the whole failure section
+      # for the artifact (repo-platform's docs/modules/fuzzer.md).
+      - name: Report the Python failures
+        if: failure() && steps.python-fuzz.outcome == 'failure'
+        run: |
+          mkdir -p .fuzz-failures/python
+          printf '%s\n' '# python: fuzz run failed' '' '```sh' "SEED=$PYTHON_SEED ITERATIONS=$ITERATIONS uv run pytest -m fuzz --hypothesis-seed=$PYTHON_SEED" '```' '' > .fuzz-failures/python/report.md
+          grep -E 'Failing test case|Falsifying example|reproduce_failure|hypothesis-seed|^(FAILED|ERROR) ' "$RUNNER_TEMP/pytest.log" >> .fuzz-failures/python/report.md || true
+          sed -n '/^=* \(FAILURES\|ERRORS\) =*$/,$p' "$RUNNER_TEMP/pytest.log" >> .fuzz-failures/python/report.md
 
       # A job that hits timeout-minutes is cancelled, not failed, and its
       # later steps still run under this condition.
