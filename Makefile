@@ -57,16 +57,15 @@ COCKPIT_REPO_FILES = \
 	tools/build-debian-copyright \
 	$(NULL)
 
-COCKPIT_REPO_URL = https://github.com/cockpit-project/cockpit.git
 COCKPIT_REPO_COMMIT = 755d9b71e39fdfafa50e6535efe349740dfc5974 # 374 + 8 commits
+COCKPIT_REPO_TARBALL = https://codeload.github.com/cockpit-project/cockpit/tar.gz/$(strip $(COCKPIT_REPO_COMMIT))
 
 $(COCKPIT_REPO_FILES): $(COCKPIT_REPO_STAMP)
-COCKPIT_REPO_TREE = '$(strip $(COCKPIT_REPO_COMMIT))^{tree}'
-# tar -m stamps the checkout with the current time, so the stamp stays newer than this Makefile until the pin moves
+# The tarball keeps the vendoring out of this repository's git: a `git fetch --depth=1` of the pin from here marks
+# the whole repository shallow. tar -m stamps the checkout with the current time, so the stamp stays newer than
+# this Makefile until the Makefile changes.
 $(COCKPIT_REPO_STAMP): Makefile
-	@git rev-list --quiet --objects $(COCKPIT_REPO_TREE) -- 2>/dev/null || \
-	    git fetch --no-tags --no-write-fetch-head --depth=1 $(COCKPIT_REPO_URL) $(COCKPIT_REPO_COMMIT)
-	git archive $(COCKPIT_REPO_TREE) -- $(COCKPIT_REPO_FILES) | tar xm
+	curl -fsSL $(COCKPIT_REPO_TARBALL) | tar xzm --strip-components=1 $(addprefix cockpit-$(strip $(COCKPIT_REPO_COMMIT))/,$(COCKPIT_REPO_FILES))
 
 #
 # i18n
