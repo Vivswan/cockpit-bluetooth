@@ -5,6 +5,7 @@
 //   HARNESS_IMAGE     the Containerfile.<image> to build: ubuntu (default), debian or fedora
 //   HARNESS_USER      who the Cockpit session runs as: root (default), or limited, a plain user without administrative access
 //   HARNESS_PORT      the host port Cockpit answers on (default 9090); set a different port for each concurrent run
+//   HARNESS_SPEC      the spec files to run, by name without .spec.ts, comma-separated (default: every one under test/e2e)
 //   PODMAN_RUN_ARGS   extra arguments for the engine's run command, whitespace-split; the packaging harness reads the same
 //                     knob. A rootless podman without CAP_SYS_ADMIN needs "-v /proc:/proc" here and BUILDAH_ISOLATION=chroot,
 //                     which podman build reads itself; the CI runner needs neither.
@@ -46,6 +47,10 @@ const IMAGE_TAG = `localhost/cockpit-bluetooth-harness:${IMAGE}-${createHash("sh
 const USER = parseSessionUser(process.env.HARNESS_USER);
 const RUN_ARGS = (process.env.PODMAN_RUN_ARGS ?? "").split(/\s+/).filter((arg) => arg !== "");
 const PORT = Number(process.env.HARNESS_PORT ?? 9090);
+const SPEC_NAMES = (process.env.HARNESS_SPEC ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name !== "");
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 const READY_URL = `${BASE_URL}/`;
 const READY_TIMEOUT_MS = 120_000;
@@ -181,18 +186,36 @@ async function runSpec(engine: Engine, spec: string): Promise<number> {
     }
 }
 
+/** Returns matching specs in discovery order, or all specs when no names are given. Throws on unknown names. */
+function selectSpecs(specs: readonly string[], names: readonly string[]): readonly string[] {
+    if (names.length === 0) {
+        return specs;
+    }
+
+    const known = specs.map((spec) => basename(spec, ".spec.ts"));
+    const unknown = names.filter((name) => !known.includes(name));
+    if (unknown.length > 0) {
+        throw new Error(
+            `HARNESS_SPEC names ${unknown.join(", ")}; the spec files under ${SPEC_DIR} are ${known.join(", ")}`,
+        );
+    }
+
+    return specs.filter((spec) => names.includes(basename(spec, ".spec.ts")));
+}
+
 async function main(): Promise<number> {
     const containerfile = join(CONTAINER_DIR, `Containerfile.${IMAGE}`);
     if (!existsSync(containerfile)) {
         throw new Error(`no ${containerfile}: HARNESS_IMAGE names a Containerfile suffix under ${CONTAINER_DIR}`);
     }
 
-    const specs = readdirSync(SPEC_DIR)
+    const found = readdirSync(SPEC_DIR)
         .filter((name) => name.endsWith(".spec.ts"))
         .sort();
-    if (specs.length === 0) {
+    if (found.length === 0) {
         throw new Error(`no *.spec.ts under ${SPEC_DIR}: nothing would run`);
     }
+    const specs = selectSpecs(found, SPEC_NAMES);
 
     const engine = engineOnPath();
     run(process.execPath, [join(ROOT, "build.js")]);
