@@ -231,7 +231,7 @@ export const CONTROLS: readonly Row[] = [
     {
         id: "arm-pin",
         group: "Pairing",
-        label: "Next pair asks for a PIN; any PIN pairs",
+        label: "Next pair asks for a PIN; 0000 pairs",
         device: true,
         run: bluezMock("/org/bluez", "ArmNextPair", "sss", "$device", "RequestPinCode", "0000"),
     },

@@ -6,6 +6,7 @@ to drive the page's pairing agent the way bluetoothd would:
 
     org.bluez.Mock on /org/bluez          what it does
     ArmNextPair(sss device, prompt, value) the next Pair on the device asks the agent that prompt, then pairs or fails as the agent answered;
+                                           for RequestPinCode a non-empty value is the PIN that pairs, any other answer fails the Pair;
                                            a Display* prompt is shown and the Pair then waits for FinishPair or CancelPairing
     MarkPaired(s device)                   Device1.Paired turns true on a device whose Pair waits, as it does once the bond is stored
     FinishPair(s device)                   the waiting Pair on the device ends as paired
@@ -535,7 +536,9 @@ def install(bluez: DBusMockObject, objects: dict[str, DBusMockObject]) -> None:
         if prompt == "DisplayPasskey":
             args = [dbus.UInt32(int(value)), dbus.UInt16(0)]
 
-        state["next_pair"][device_path_of(device_path)] = ("prompt", prompt, "o" + extra, args, None)
+        # an empty value leaves the PIN unchecked, as a PIN prompt armed before this fake held one did
+        expected = str(value) if prompt == "RequestPinCode" and str(value) else None
+        state["next_pair"][device_path_of(device_path)] = ("prompt", prompt, "o" + extra, args, expected)
 
     def waiting_pair(device_path: str) -> tuple[str, dict]:
         path = device_path_of(device_path)
