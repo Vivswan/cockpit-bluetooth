@@ -6,7 +6,7 @@
   "packages": {
     ".": {
       "$comment": "Written once by Vivswan/repo-platform, never overwritten by a later sync - edit freely",
-      "release-type": "simple",
+      "release-type": "node",
       "initial-version": "0.0.1",
       "draft": true,
       "force-tag-creation": true
