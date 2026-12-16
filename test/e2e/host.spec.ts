@@ -1,8 +1,9 @@
 // The host state's recovery actions against what the session may do. A plain user (HARNESS_USER=limited) gets the
 // admin-access tier on Unblock and on Start: the alert offers Cockpit's administrative-access switch. Root's Unblock
 // clears a software block through rfkill and the page reads the switch again at once; a hardware block offers no
-// Unblock. Root's Start starts the unit, and the page is ready once org.bluez is owned again. View logs opens
-// Cockpit's own journal page filtered to bluetooth.service.
+// Unblock. A switch flipped while the adapter is already off, with no Powered change to read on, reaches the page
+// within its recheck interval. Root's Start starts the unit, and the page is ready once org.bluez is owned again.
+// View logs opens Cockpit's own journal page filtered to bluetooth.service.
 import { expect, pageFrame, setPowered, setUnit, test, UNIT_IFACE, UNIT_PATH } from "./fixtures";
 
 const ADAPTER_NAME = "hci0";
@@ -78,6 +79,37 @@ test("a hardware block offers no Unblock", async ({ page, mock, rfkill }) => {
     rfkill.set({ soft: false, hard: false });
     setPowered(mock, ADAPTER_NAME, true);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
+});
+
+test.describe("a switch flipped while the adapter is already off", () => {
+    test.beforeAll(({ mock }) => {
+        setPowered(mock, ADAPTER_NAME, false);
+    });
+
+    test.afterAll(({ mock, rfkill }) => {
+        rfkill.set({ soft: false, hard: false });
+        setPowered(mock, ADAPTER_NAME, true);
+    });
+
+    test("a block with no Powered change shows the banner within 5 s; lifting it shows the powered-off adapter", async ({
+        page,
+        rfkill,
+    }) => {
+        const frame = pageFrame(page);
+        await expect(frame.getByTestId("adapter-card")).toHaveAttribute("data-powered", "false");
+        await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
+
+        rfkill.set({ soft: true, hard: false });
+
+        await expect(frame.getByTestId("radio-off")).toBeVisible({ timeout: 5000 });
+        await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "radio-off");
+
+        rfkill.set({ soft: false, hard: false });
+
+        await expect(frame.getByTestId("radio-off")).toHaveCount(0, { timeout: 5000 });
+        await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
+        await expect(frame.getByTestId("adapter-card")).toHaveAttribute("data-powered", "false");
+    });
 });
 
 test.describe("nobody owns org.bluez", () => {

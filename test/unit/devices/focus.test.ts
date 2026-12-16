@@ -2,8 +2,7 @@
 // else by the list to the landmark; a row that did not open the dialog never pays it; nothing is owed without a
 // list, before it mounts or after it unmounts, and a list that unmounts takes the debt with it.
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { describe, expect, test } from "bun:test";
 
 import {
     createFocusReturns,
@@ -24,12 +23,6 @@ function returns() {
     });
     return { focus, landed };
 }
-
-// The landings read and move the document's focus: happy-dom supplies one for this file alone.
-beforeAll(() => GlobalRegistrator.register());
-afterAll(async () => {
-    await GlobalRegistrator.unregister();
-});
 
 function pageWith(markup: string): void {
     document.body.innerHTML = `<input id="${SEARCH_INPUT_ID}">${markup}`;

@@ -3,3 +3,4 @@ linker = "hoisted"
 
 [test]
 root = "test/unit"
+preload = ["./test/unit/dom.ts"]

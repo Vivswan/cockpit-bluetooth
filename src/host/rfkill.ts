@@ -3,12 +3,14 @@
 
 import cockpit from "cockpit";
 import { basename } from "cockpit-path";
+import { dequal } from "dequal/lite";
 import { useCallback, useEffect, useState } from "react";
 
 import type { ObjectPath } from "../bluez/types";
 
 const BLUETOOTH_CLASS_DIR = "/sys/class/bluetooth";
 const RFKILL_ENTRY = /^rfkill(\d+)$/;
+const RECHECK_MS = 3000;
 
 /**
  * The switch behind one adapter.
@@ -32,6 +34,17 @@ export interface RadioReading {
     readonly radio: RadioState | null;
 
     readonly reload: () => void;
+}
+
+/** Where a watch's readings and its moments to read come from; a test stands in for the page's sysfs, timer and view. */
+export interface RadioSource {
+    read(adapter: ObjectPath): Promise<RadioState>;
+
+    /** Run `task` every `ms` until the returned function is called. */
+    every(ms: number, task: () => void): () => void;
+
+    /** Run `task` each time the page comes back into view until the returned function is called. */
+    onVisible(task: () => void): () => void;
 }
 
 interface AdapterReading {
@@ -92,6 +105,23 @@ async function readRadioState(adapter: ObjectPath): Promise<RadioState> {
     return radioState(Number(match[1]), soft, hard);
 }
 
+/** The page's source: sysfs through the bridge, the window's timer, and Cockpit's view of the frame's visibility. */
+const PAGE_SOURCE: RadioSource = {
+    read: readRadioState,
+    every: (ms, task) => {
+        const timer = setInterval(task, ms);
+        return () => clearInterval(timer);
+    },
+    // cockpit.hidden folds the shell's hint in: the frame counts as hidden while the shell shows another page too.
+    onVisible: (task) => {
+        const update = () => {
+            if (!cockpit.hidden) task();
+        };
+        cockpit.addEventListener("visibilitychange", update);
+        return () => cockpit.removeEventListener("visibilitychange", update);
+    },
+};
+
 /**
  * Lift a software block with `rfkill unblock`. bluetoothd reads the rfkill event and powers the adapter back on by
  * itself (BlueZ src/rfkill.c), so Powered is left alone here.
@@ -104,7 +134,71 @@ export async function unblockRadio(radio: SoftBlocked): Promise<void> {
 }
 
 /**
- * The radio state of one adapter as React state, read again whenever the adapter or its power changes.
+ * Read the switch of `adapter` and hand each newest completed reading to `publish`. When the switch is read:
+ *   the watch starts (the adapter changed, Powered flipped, Check again)   once
+ *   the page comes back into view                                           once
+ *   `powered` is false, whatever turned the adapter off                     every RECHECK_MS until the watch ends
+ *   `powered` is true                                                       never on a timer
+ * A flip while the adapter is already off is seen by reading again, since neither push mechanism serves:
+ *   inotify        rfkill's sysfs attributes are never notified, so a file watch never fires
+ *   rfkill event   reads /dev/rfkill, which a container or a locked-down host lacks
+ * A powered adapter needs no timer: the kernel powers a blocked adapter off and bluetoothd reports the Powered change,
+ * and that flip starts a new watch.
+ *
+ * @returns ends the watch: its timer, its visibility listener, and the publish of a read still in flight
+ */
+export function watchRadio(
+    adapter: ObjectPath,
+    powered: boolean,
+    publish: (state: RadioState) => void,
+    source: RadioSource = PAGE_SOURCE,
+): () => void {
+    // Only the newest read publishes: an older one still in flight may carry a state the switch has left since. The
+    // timer issues no read while any is open: a read slower than the interval would otherwise be retired by its
+    // successor before it completes, every time.
+    let newest = 0;
+    const open = new Set<number>();
+
+    const complete = (ticket: number, state: RadioState): void => {
+        open.delete(ticket);
+        if (ticket === newest) publish(state);
+    };
+    const read = (): void => {
+        newest += 1;
+        const ticket = newest;
+        open.add(ticket);
+        source.read(adapter).then(
+            (state) => complete(ticket, state),
+            // An unreadable sysfs (a container, a locked-down host) reads as no switch: the page then trusts BlueZ alone.
+            () => complete(ticket, { kind: "no-switch" }),
+        );
+    };
+    const tick = (): void => {
+        if (open.size === 0) read();
+    };
+
+    read();
+    const stops = [source.onVisible(read)];
+    if (!powered) stops.push(source.every(RECHECK_MS, tick));
+
+    return () => {
+        // Nothing is the newest once the watch ended, so a completion still in flight is dropped.
+        newest = 0;
+        for (const stop of stops) stop();
+    };
+}
+
+/**
+ * The reading to hold: the one held when `next` says the same, so React bails out of the update. The watch publishes
+ * every newest completed reading, a timer's repeat and a Check again included, and this one place keeps the banner
+ * from flickering on them.
+ */
+function holdReading(previous: AdapterReading | null, next: AdapterReading): AdapterReading {
+    return previous !== null && dequal(previous, next) ? previous : next;
+}
+
+/**
+ * The radio state of one adapter as React state, watched for as long as the adapter is selected.
  *
  * @param adapter - the selected adapter, or null when there is none
  * @param powered - the adapter's Powered property; a flip is the moment a block may have appeared or gone
@@ -117,20 +211,9 @@ export function useRadioState(adapter: ObjectPath | null, powered: boolean): Rad
     useEffect(() => {
         if (adapter === null) return;
 
-        let current = true;
-        readRadioState(adapter).then(
-            (state) => {
-                if (current) setReading({ adapter, state });
-            },
-            // An unreadable sysfs (a container, a locked-down host) reads as no switch: the page then trusts BlueZ alone.
-            () => {
-                if (current) setReading({ adapter, state: { kind: "no-switch" } });
-            },
+        return watchRadio(adapter, powered, (state) =>
+            setReading((previous) => holdReading(previous, { adapter, state })),
         );
-
-        return () => {
-            current = false;
-        };
     }, [adapter, powered, tick]);
 
     // A reading belongs to the adapter it was read for; another adapter starts unread.
