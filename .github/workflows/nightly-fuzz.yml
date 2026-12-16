@@ -1,8 +1,10 @@
 # Runs the nightly fuzzing, as the starter written once by Vivswan/repo-platform and never overwritten
 # by a later sync.
 #
-# Replace the placeholder fuzz step. Follow the failure-report contract in docs/modules/fuzzer.md, and the issue
-# filing, replay, and auto-close steps keep working.
+# The fuzz step runs the fast-check properties of the unit suite (test/unit/fuzz.ts) with the dispatch inputs' seed
+# and iteration count; the cron passes none, so each property draws its own seed. A failing property writes
+# .fuzz-failures/<target>/report.md with its replay command, in the shape the report job files as an issue
+# (repo-platform's docs/modules/fuzzer.md).
 name: Nightly Fuzz
 
 on:
@@ -43,20 +45,20 @@ jobs:
       attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
 
-      # Set up your fuzzer's toolchain here.
-
+      # The cron passes no inputs, so SEED arrives empty and fast-check draws a seed per property; the failure
+      # report names it either way.
       - name: Fuzz
         env:
           SEED: ${{ inputs.seed }}
           ITERATIONS: ${{ inputs.iterations || '1000' }}
-        run: |
-          SEED="${SEED:-$RANDOM$RANDOM}"
-          echo "fuzzing with seed $SEED, $ITERATIONS iterations"
-          # Replace with your fuzzer: seeded with $SEED for $ITERATIONS iterations, writing one
-          # .fuzz-failures/<name>/report.md per crash (the contract: docs/modules/fuzzer.md).
-          # A green no-op until then: an uncustomized starter must not file issues.
-          echo "::warning::nightly-fuzz starter not customized yet - replace the placeholder fuzz step (see repo-platform's docs/modules/fuzzer.md)"
+        run: bun test
 
       # A job that hits timeout-minutes is cancelled, not failed, and its
       # later steps still run under this condition.
