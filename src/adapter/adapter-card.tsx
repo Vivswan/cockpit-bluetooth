@@ -11,6 +11,7 @@ import cockpit from "cockpit";
 import { FormHelper } from "cockpit-components-form-helper";
 import { useDialogs } from "dialogs";
 
+import type { ReactNode } from "react";
 import { ADAPTER_IFACE, type Bluez } from "../bluez/client";
 import type { Adapter1, ObjectPath } from "../bluez/types";
 import { viewServiceLogs } from "../host/service";
@@ -41,6 +42,9 @@ interface AdapterCardProps {
 
     /** Releases the page's own scan before the adapter powers off. */
     readonly beforePowerOff: () => void;
+
+    /** Rendered under the Pairable setting: the pairing track's switch for incoming requests goes there. */
+    readonly pairableExtra?: ReactNode;
 
     readonly bluez: Pick<Bluez, "setProperty">;
 }
@@ -242,7 +246,12 @@ function TimedSwitchSetting({
     );
 }
 
-function AdapterSettings({ adapter, path, bluez }: SettingProps): JSX.Element {
+function AdapterSettings({
+    adapter,
+    path,
+    bluez,
+    pairableExtra,
+}: SettingProps & Pick<AdapterCardProps, "pairableExtra">): JSX.Element {
     const summary = [
         adapter.Discoverable ? _("Discoverable on") : _("Discoverable off"),
         adapter.Pairable ? _("Pairable on") : _("Pairable off"),
@@ -276,6 +285,7 @@ function AdapterSettings({ adapter, path, bluez }: SettingProps): JSX.Element {
                     label={_("Pairable")}
                     help={_("Allow pairing requests from other devices.")}
                 />
+                {pairableExtra}
             </Form>
         </ExpandableSection>
     );
@@ -289,6 +299,7 @@ export function AdapterCard({
     connectedDevices,
     radioBlocked,
     beforePowerOff,
+    pairableExtra,
     bluez,
 }: AdapterCardProps): JSX.Element | null {
     const adapter = adapters.get(selected);
@@ -327,7 +338,12 @@ export function AdapterCard({
                     alignItems={{ default: "alignItemsFlexStart" }}
                 >
                     <FlexItem grow={{ default: "grow" }}>
-                        <AdapterSettings adapter={adapter} path={selected} bluez={bluez} />
+                        <AdapterSettings
+                            adapter={adapter}
+                            path={selected}
+                            bluez={bluez}
+                            pairableExtra={pairableExtra}
+                        />
                     </FlexItem>
                     <FlexItem>
                         <Button variant="link" isInline onClick={viewServiceLogs} data-action="view-logs">

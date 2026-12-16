@@ -1,9 +1,8 @@
-// The page: one host state at a time, then the adapter card and the scan bar.
+// The page: one host state at a time, then the adapter card and the device list.
 //   loading | lost | denied | no-service | no-adapter | ready (with the radio switched off as a banner)
 
 import { Alert, AlertActionLink } from "@patternfly/react-core/dist/esm/components/Alert/index.js";
 import { Button } from "@patternfly/react-core/dist/esm/components/Button/index.js";
-import { Card, CardBody, CardTitle } from "@patternfly/react-core/dist/esm/components/Card/index.js";
 import { Page, PageSection } from "@patternfly/react-core/dist/esm/components/Page/index.js";
 import { Title } from "@patternfly/react-core/dist/esm/components/Title/index.js";
 import { Stack, StackItem } from "@patternfly/react-core/dist/esm/layouts/Stack/index.js";
@@ -17,10 +16,11 @@ import { ScanBar, useScan } from "./adapter/scan-bar";
 import { type Bluez, useBluez } from "./bluez/client";
 import { describeError } from "./bluez/errors";
 import type { Adapter1, ObjectPath } from "./bluez/types";
+import { DeviceList } from "./devices/device-list";
 import { installBluez, useInstallAvailable } from "./host/install";
 import { type RadioState, useRadioState } from "./host/rfkill";
 import { type BluetoothService, useBluetoothService, viewServiceLogs } from "./host/service";
-import { type HostState, type ServiceOffer, hostState } from "./host/state";
+import { type HostState, hostState, type ServiceOffer } from "./host/state";
 import { ActionAlert, useAction } from "./ui/action-alert";
 
 const _ = cockpit.gettext;
@@ -253,12 +253,15 @@ function ReadyPage({
                     </StackItem>
                 )}
                 <StackItem>
-                    <Card className="ct-card">
-                        <CardTitle component="h2">{_("Scan")}</CardTitle>
-                        <CardBody>
-                            <ScanBar scan={scan} powered={radioActions} />
-                        </CardBody>
-                    </Card>
+                    <DeviceList
+                        devices={bluez.devices}
+                        batteries={bluez.batteries}
+                        adapter={adapter}
+                        radioActions={radioActions}
+                        scanning={scan.display.kind === "scanning" && scan.display.ours}
+                        scanBar={<ScanBar scan={scan} powered={radioActions} />}
+                        bluez={bluez}
+                    />
                 </StackItem>
             </Stack>
         </div>

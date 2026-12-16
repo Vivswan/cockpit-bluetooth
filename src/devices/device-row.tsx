@@ -1,0 +1,380 @@
+// One device row: name with its kind and address, status, battery, signal, the main action and the menu.
+// A failed action shows in a second row under it, where Try again repeats exactly the attempt that failed.
+// Pair and Cancel pairing are raised to the page and never called here: BlueZ routes Pair to the agent of the
+// connection that called it, and only the pairing helper has an agent.
+
+import { Button } from "@patternfly/react-core/dist/esm/components/Button/index.js";
+import { Divider } from "@patternfly/react-core/dist/esm/components/Divider/index.js";
+import { Dropdown, DropdownItem, DropdownList } from "@patternfly/react-core/dist/esm/components/Dropdown/index.js";
+import { MenuToggle } from "@patternfly/react-core/dist/esm/components/MenuToggle/index.js";
+import { Flex, FlexItem } from "@patternfly/react-core/dist/esm/layouts/Flex/index.js";
+import EllipsisVIcon from "@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon.js";
+import { Tbody, Td, Tr } from "@patternfly/react-table/dist/esm/components/Table/index.js";
+import cockpit from "cockpit";
+import { type Dialogs, useDialogs } from "dialogs";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import { ADAPTER_IFACE, type Bluez, DEVICE_IFACE } from "../bluez/client";
+import { deviceName } from "../bluez/decode/alias";
+import { deviceKind } from "../bluez/decode/kind";
+import type { Battery1, Device1, ObjectPath } from "../bluez/types";
+import { ErrorAlert } from "../ui/action-alert";
+import { ConfirmDialog } from "../ui/confirm-dialog";
+import { NameDialog } from "../ui/name-dialog";
+import type { DeviceActionState, DeviceActions } from "./device-actions";
+import { focusReturns, keepFocus } from "./focus";
+import { KindBadge } from "./kind-badge";
+import { type MainAction, mainAction, type RowContext, type StatusWords, statusWords } from "./row-state";
+
+const _ = cockpit.gettext;
+const CONNECTION_TIMEOUT_MS = 60000;
+const MAIN_ACTION_LABELS: Readonly<Record<MainAction, string>> = {
+    details: _("Details"),
+    "cancel-pairing": _("Cancel pairing"),
+    unblock: _("Unblock"),
+    disconnect: _("Disconnect"),
+    connect: _("Connect"),
+    pair: _("Pair"),
+};
+
+/** Which optional columns the group's table shows; every row of a table renders the same cells. */
+export interface RowColumns {
+    readonly battery: boolean;
+    readonly signal: boolean;
+}
+
+export interface DeviceRowProps {
+    readonly path: ObjectPath;
+    readonly device: Device1;
+    readonly battery: Battery1 | undefined;
+    readonly columns: RowColumns;
+
+    /** The adapter is powered and its radio on; otherwise the main button is Details, and the menu keeps its items. */
+    readonly radioActions: boolean;
+
+    /** This page started pairing this device and it has not ended; the row offers Cancel pairing. */
+    readonly pairingBusy: boolean;
+
+    readonly onPair: (path: ObjectPath) => void;
+    readonly onCancelPairing: (path: ObjectPath) => void;
+    readonly onDetails: (path: ObjectPath) => void;
+
+    /** The device's action as the list keeps it, and the way to run, repeat and dismiss one. */
+    readonly action: DeviceActionState;
+    readonly actions: Pick<DeviceActions, "run" | "retry" | "dismiss">;
+
+    readonly bluez: Pick<Bluez, "call" | "setProperty">;
+}
+
+type RowViewProps = Pick<
+    DeviceRowProps,
+    "path" | "device" | "battery" | "columns" | "onDetails" | "action" | "actions"
+> & {
+    readonly body: RefObject<HTMLTableSectionElement>;
+    readonly menuBox: RefObject<HTMLDivElement>;
+    readonly name: string;
+    readonly status: StatusWords;
+    readonly main: MainAction;
+    readonly menu: readonly JSX.Element[];
+    readonly onMain: () => void;
+};
+
+function addressBody(device: Device1, sentence: string): JSX.Element {
+    return (
+        <>
+            <p>{sentence}</p>
+            <p className="pf-v6-u-font-family-monospace">{device.Address}</p>
+        </>
+    );
+}
+
+function confirmBlock(dialogs: Dialogs, device: Device1, name: string): Promise<boolean> {
+    return dialogs.run(ConfirmDialog, {
+        title: cockpit.format(_("Block $0?"), name),
+        body: addressBody(
+            device,
+            _("Incoming connections from this device will be rejected and its drivers may detach."),
+        ),
+        confirmLabel: _("Block"),
+        destructive: true,
+    });
+}
+
+function confirmForget(dialogs: Dialogs, device: Device1, name: string): Promise<boolean> {
+    return dialogs.run(ConfirmDialog, {
+        title: cockpit.format(_("Forget $0?"), name),
+        body: addressBody(
+            device,
+            _("This removes its pairing and saved settings from this computer, so you may need to pair again."),
+        ),
+        confirmLabel: _("Forget"),
+        destructive: true,
+    });
+}
+
+/** Ask for a new alias; resolves the alias, "" for the device's own name, or null when the user cancelled. */
+async function askAlias(dialogs: Dialogs, device: Device1, name: string): Promise<string | null> {
+    const choice = await dialogs.run(NameDialog, {
+        title: cockpit.format(_("Rename $0"), name),
+        help: _("Only this computer uses this name."),
+        current: device.Alias,
+        resetLabel: _("Use device name"),
+    });
+
+    if (choice.kind === "cancel") return null;
+    return choice.kind === "name" ? choice.value : "";
+}
+
+/**
+ * The row's menu behind a kebab that says whose actions it holds. The toggle is never disabled, so a choice returns
+ * the focus to it; while an action runs, the items that would start another are disabled instead. The menu renders
+ * in a portal, so the row keeps a ref to it for the focus hand-off.
+ */
+function RowMenu({
+    name,
+    items,
+    menuRef,
+}: {
+    readonly name: string;
+    readonly items: readonly JSX.Element[];
+    readonly menuRef: RefObject<HTMLDivElement>;
+}): JSX.Element {
+    const [open, setOpen] = useState(false);
+
+    return (
+        <Dropdown
+            ref={menuRef}
+            isOpen={open}
+            onOpenChange={setOpen}
+            onSelect={() => setOpen(false)}
+            shouldFocusToggleOnSelect
+            popperProps={{ position: "end" }}
+            toggle={(ref) => (
+                <MenuToggle
+                    ref={ref}
+                    variant="plain"
+                    icon={<EllipsisVIcon />}
+                    aria-label={cockpit.format(_("Actions for $0"), name)}
+                    isExpanded={open}
+                    onClick={() => setOpen(!open)}
+                    data-action="menu"
+                />
+            )}
+        >
+            <DropdownList>{items}</DropdownList>
+        </Dropdown>
+    );
+}
+
+function RowView({
+    body,
+    menuBox: menuRef,
+    path,
+    device,
+    battery,
+    columns,
+    onDetails,
+    action,
+    actions,
+    name,
+    status,
+    main,
+    menu,
+    onMain,
+}: RowViewProps): JSX.Element {
+    const columnCount = 3 + Number(columns.battery) + Number(columns.signal);
+    const busy = action.kind === "busy";
+
+    return (
+        <Tbody ref={body}>
+            <Tr
+                data-testid="device-row"
+                data-address={device.Address}
+                data-path={path}
+                data-paired={String(device.Paired)}
+                data-connected={String(device.Connected)}
+                data-trusted={String(device.Trusted)}
+                data-blocked={String(device.Blocked)}
+            >
+                <Td dataLabel={_("Device")}>
+                    <Flex alignItems={{ default: "alignItemsCenter" }} spaceItems={{ default: "spaceItemsSm" }}>
+                        <FlexItem>
+                            <Button variant="link" isInline onClick={() => onDetails(path)} data-testid="device-name">
+                                {name}
+                            </Button>
+                        </FlexItem>
+                        <FlexItem>
+                            <KindBadge kind={deviceKind(device)} />
+                        </FlexItem>
+                    </Flex>
+                    <div className="pf-v6-u-font-family-monospace pf-v6-u-color-200" data-testid="device-address">
+                        {device.Address}
+                    </div>
+                </Td>
+                <Td dataLabel={_("Status")} data-testid="device-status">
+                    <div>{status.primary}</div>
+                    {status.secondary !== null && <div className="pf-v6-u-color-200">{status.secondary}</div>}
+                </Td>
+                {columns.battery && (
+                    <Td dataLabel={_("Battery")} data-testid="device-battery">
+                        {battery?.Percentage !== undefined && cockpit.format(_("$0%"), battery.Percentage)}
+                    </Td>
+                )}
+                {columns.signal && (
+                    <Td dataLabel={_("Signal")} data-testid="device-signal">
+                        {device.RSSI !== undefined && cockpit.format(_("$0 dBm"), device.RSSI)}
+                    </Td>
+                )}
+                <Td isActionCell>
+                    <Flex spaceItems={{ default: "spaceItemsSm" }} flexWrap={{ default: "nowrap" }}>
+                        <FlexItem>
+                            <Button variant="secondary" isDisabled={busy} onClick={onMain} data-action={main}>
+                                {MAIN_ACTION_LABELS[main]}
+                            </Button>
+                        </FlexItem>
+                        <FlexItem>
+                            <RowMenu name={name} items={menu} menuRef={menuRef} />
+                        </FlexItem>
+                    </Flex>
+                </Td>
+            </Tr>
+            {action.kind === "failed" && (
+                <Tr>
+                    <Td colSpan={columnCount}>
+                        <ErrorAlert
+                            error={action.error}
+                            label={action.attempt.label}
+                            onRetry={() => actions.retry(path)}
+                            onDismiss={() => actions.dismiss(path)}
+                        />
+                    </Td>
+                </Tr>
+            )}
+        </Tbody>
+    );
+}
+
+/**
+ * The keyboard focus must not fall to the document with the row. A row that unmounts under the focus (Forget
+ * succeeded, or the device went while its menu was open) hands it to the search field while its elements, the
+ * portaled menu included, are still in the document. A dialog the row opens owes the focus a return, recorded
+ * before the dialog shows; it is paid once the dialog host has rendered without a dialog, to the toggle if this row
+ * is still there (its own effect), else to the search field (the list's).
+ */
+function useRowFocus(path: ObjectPath): {
+    readonly body: RefObject<HTMLTableSectionElement>;
+    readonly menu: RefObject<HTMLDivElement>;
+    readonly ask: <T>(open: () => Promise<T>) => Promise<T>;
+} {
+    const dialogs = useDialogs();
+    const body = useRef<HTMLTableSectionElement>(null);
+    const menu = useRef<HTMLDivElement>(null);
+    useLayoutEffect(
+        () => () => {
+            const active = document.activeElement;
+            if (active === null) return;
+            if (body.current?.contains(active) === true || menu.current?.contains(active) === true) keepFocus(null);
+        },
+        [],
+    );
+    useEffect(() => {
+        if (!dialogs.isActive()) focusReturns.pay(path, body.current?.querySelector('[data-action="menu"]') ?? null);
+    }, [dialogs, path]);
+    const ask = <T,>(open: () => Promise<T>): Promise<T> => {
+        focusReturns.owe(path);
+        return open();
+    };
+
+    return { body, menu, ask };
+}
+
+/** One device as a table body: its row, and a second row for its failure alert when there is one. */
+export function DeviceRow(props: DeviceRowProps): JSX.Element {
+    const { path, device, radioActions, pairingBusy, onPair, onCancelPairing, onDetails, actions, bluez } = props;
+    const dialogs = useDialogs();
+    const name = deviceName(device) ?? _("Unnamed device");
+    const context: RowContext = { radioActions, pairingHere: pairingBusy };
+    const main = mainAction(device, context);
+    const busy = props.action.kind === "busy";
+    const { body, menu: menuRef, ask } = useRowFocus(path);
+
+    // every attempt is a closed call: the same path, method and value whenever it is repeated
+    const run = (what: string, task: () => Promise<unknown>): Promise<void> =>
+        actions.run(path, { label: cockpit.format(_("$0 $1"), what, name), task });
+    const setFlag = (what: string, property: "Trusted" | "Blocked", value: boolean): Promise<void> =>
+        run(what, () => bluez.setProperty(path, DEVICE_IFACE, property, cockpit.variant("b", value)));
+    const callDevice = (what: string, method: "Connect" | "Disconnect"): Promise<void> =>
+        run(what, () => bluez.call(path, DEVICE_IFACE, method, [], CONNECTION_TIMEOUT_MS));
+
+    const mainHandlers: Readonly<Record<MainAction, () => unknown>> = {
+        details: () => onDetails(path),
+        "cancel-pairing": () => onCancelPairing(path),
+        pair: () => onPair(path),
+        unblock: () => setFlag(_("Unblock"), "Blocked", false),
+        connect: () => callDevice(_("Connect"), "Connect"),
+        disconnect: () => callDevice(_("Disconnect"), "Disconnect"),
+    };
+
+    const block = async (): Promise<void> => {
+        if (device.Blocked) {
+            await setFlag(_("Unblock"), "Blocked", false);
+        } else if (await ask(() => confirmBlock(dialogs, device, name))) {
+            await setFlag(_("Block"), "Blocked", true);
+        }
+    };
+    const rename = async (): Promise<void> => {
+        const alias = await ask(() => askAlias(dialogs, device, name));
+        if (alias !== null)
+            await run(_("Rename"), () => bluez.setProperty(path, DEVICE_IFACE, "Alias", cockpit.variant("s", alias)));
+    };
+    const forget = async (): Promise<void> => {
+        if (await ask(() => confirmForget(dialogs, device, name))) {
+            await run(_("Forget"), () =>
+                bluez.call(device.Adapter, ADAPTER_IFACE, "RemoveDevice", [path], CONNECTION_TIMEOUT_MS),
+            );
+        }
+    };
+
+    const menu = [
+        <DropdownItem key="details" onClick={() => onDetails(path)} data-action="details">
+            {_("Details")}
+        </DropdownItem>,
+        <DropdownItem
+            key="trust"
+            isDisabled={busy}
+            onClick={() => void setFlag(device.Trusted ? _("Untrust") : _("Trust"), "Trusted", !device.Trusted)}
+            data-action="trust"
+        >
+            {device.Trusted ? _("Untrust") : _("Trust")}
+        </DropdownItem>,
+        <DropdownItem key="block" isDisabled={busy} onClick={() => void block()} data-action="block">
+            {device.Blocked ? _("Unblock") : _("Block")}
+        </DropdownItem>,
+        <DropdownItem key="rename" isDisabled={busy} onClick={() => void rename()} data-action="rename">
+            {_("Rename")}
+        </DropdownItem>,
+        <Divider key="divider" />,
+        <DropdownItem key="forget" isDanger isDisabled={busy} onClick={() => void forget()} data-action="forget">
+            {_("Forget")}
+        </DropdownItem>,
+    ];
+
+    return (
+        <RowView
+            body={body}
+            menuBox={menuRef}
+            path={path}
+            device={device}
+            battery={props.battery}
+            columns={props.columns}
+            onDetails={onDetails}
+            action={props.action}
+            actions={actions}
+            name={name}
+            status={statusWords(device, context)}
+            main={main}
+            menu={menu}
+            onMain={() => void mainHandlers[main]()}
+        />
+    );
+}
