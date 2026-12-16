@@ -3,9 +3,24 @@
 // The real-BlueZ host tier for a GitHub ubuntu runner: two btvirt controllers on the runner's own bluetoothd, the
 // facts the page relies on asserted over D-Bus with busctl. One bluetoothctl session holds the discovery for the whole
 // scan, because BlueZ stops a discovery when the D-Bus client that started it disconnects; the client's text is
-// diagnostic only. Needs passwordless sudo; a missing hci_vhci module fails the run.
+// diagnostic only. Needs passwordless sudo. A kernel built without Bluetooth skips the run with a visible row; a kernel
+// with Bluetooth that cannot load hci_vhci fails it.
 
-import { type Check, failedRow, ok, parse, pending, type Reading, report, run, settle, verdict } from "../reading";
+import { existsSync, readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import {
+    type Check,
+    failed,
+    failedRow,
+    ok,
+    parse,
+    pending,
+    type Reading,
+    report,
+    run,
+    settle,
+    verdict,
+} from "../reading";
 import { type Exit, expectedShutdown, ScanClient, sessionVerdict, showExit } from "./session";
 
 const CONTROLLERS = 2;
@@ -18,6 +33,13 @@ const COMMAND_TIMEOUT_MS = 15_000;
 const SETTLE_TIMEOUT_MS = 30_000;
 const SCAN_TIMEOUT_MS = 60_000;
 const POLL_MS = 1_000;
+const PROC_CONFIG = "/proc/config.gz";
+// GitHub runs standard ubuntu-latest jobs on Azure or AWS (its "Cloud hosts used by GitHub-hosted runners" page), and
+// the Ubuntu 26.04 image's AWS kernel has no Bluetooth: read on 2026-12-16, 7.0.0-1021-aws says "# CONFIG_BT is not set"
+// where 7.0.0-1024-azure says CONFIG_BT=m and CONFIG_BT_HCIVHCI=m.
+const BLUETOOTH_BUILT = /^CONFIG_BT=[ym]$/;
+const NO_BLUETOOTH_KERNEL = "skipped: runner kernel without Bluetooth (AWS-backed runner)";
+const BLUETOOTH_ABSENT = "CONFIG_BT absent from the kernel config";
 
 /** busctl --json=short: each value is {type, data}; GetManagedObjects' data holds one object dict. */
 interface ManagedObjects {
@@ -26,6 +48,28 @@ interface ManagedObjects {
 
 function sudo(args: string[], timeoutMs = COMMAND_TIMEOUT_MS): Reading<string> {
     return parse(run("sudo", args, timeoutMs), (output) => output.stdout);
+}
+
+/** The running kernel's build config: Ubuntu installs it beside the kernel in /boot; /proc/config.gz is the kernel's own copy. */
+function kernelConfig(): Reading<string> {
+    const release = parse(run("uname", ["-r"], COMMAND_TIMEOUT_MS), (output) => output.stdout);
+    if (!release.ok) return release;
+
+    const boot = `/boot/config-${release.value}`;
+    if (existsSync(boot)) return parse(ok(boot), (path) => readFileSync(path, "utf8"));
+
+    if (existsSync(PROC_CONFIG))
+        return parse(ok(PROC_CONFIG), (path) => gunzipSync(readFileSync(path)).toString("utf8"));
+
+    return failed(`no kernel config at ${boot} or ${PROC_CONFIG}`);
+}
+
+/** The kernel config's own line for Bluetooth, `CONFIG_BT=y`, `CONFIG_BT=m` or `# CONFIG_BT is not set`; kconfig omits a symbol whose dependencies are unmet, so no line is Bluetooth off as well. */
+function bluetoothConfigLine(): Reading<string> {
+    return parse(
+        kernelConfig(),
+        (config) => config.split("\n").find((entry) => /^(# )?CONFIG_BT[= ]/.test(entry)) ?? BLUETOOTH_ABSENT,
+    );
 }
 
 function bluezOwned(): Reading<boolean> {
@@ -263,7 +307,19 @@ async function exercise(): Promise<Check[]> {
 }
 
 async function main(): Promise<number> {
-    const checks = prepare();
+    const bluetooth = bluetoothConfigLine();
+    if (bluetooth.ok && !BLUETOOTH_BUILT.test(bluetooth.value)) {
+        const skipped = `${NO_BLUETOOTH_KERNEL}: ${bluetooth.value}`;
+        console.log(`::notice::${skipped}`);
+        report([verdict("kernel CONFIG_BT", ok(skipped), () => true)]);
+        return 0;
+    }
+
+    // an unreadable config decides nothing: modprobe below is the hard check either way
+    const checks: Check[] = bluetooth.ok ? [verdict("kernel CONFIG_BT", bluetooth, () => true)] : [];
+    if (!bluetooth.ok) console.log(`::warning::${bluetooth.error}`);
+
+    checks.push(...prepare());
     const modprobe = checks.find((check) => check.name === "modprobe hci_vhci");
     if (modprobe && !modprobe.passed) {
         console.log(
