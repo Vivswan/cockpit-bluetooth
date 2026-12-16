@@ -65,8 +65,6 @@ in
         imports = [ vhci ];
 
         systemd.services.btproxy = {
-          wantedBy = [ "multi-user.target" ];
-          before = [ "bluetooth.service" ];
           after = [
             "systemd-modules-load.service"
             "network-online.target"
@@ -92,10 +90,10 @@ in
     start_all()
 
     server.wait_for_unit("cockpit.socket")
-    server.wait_for_unit("bluetooth.service")
     server.wait_until_succeeds("bluetoothctl list | grep -q Controller")
+    server.wait_until_succeeds("ss -Hln4t 'sport = :${toString btvirtPort}' | grep -q .")
 
-    peer.wait_for_unit("bluetooth.service")
+    peer.succeed("systemctl start btproxy")
     peer.wait_until_succeeds("bluetoothctl list | grep -q Controller")
     peer_address = peer.succeed("bluetoothctl list").split()[1]
     peer.succeed("bluetoothctl power on", "bluetoothctl pairable on", "bluetoothctl discoverable on")

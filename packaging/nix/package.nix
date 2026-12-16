@@ -43,8 +43,6 @@ stdenv.mkDerivation (finalAttrs: {
 
     cp -r "$bunDeps/node_modules" node_modules
     chmod -R u+w node_modules
-    # The Makefile keys its bun install on this stamp; without it, make install reruns bun install and an unminified build.
-    touch node_modules/.installed
 
     runHook postConfigure
   '';
@@ -91,7 +89,7 @@ stdenv.mkDerivation (finalAttrs: {
         runHook postInstall
       '';
 
-      outputHash = "sha256-eoW86kvZb2Y+nLJJV39ItQ6IKS2PneeFERuDdq7MlJA=";
+      outputHash = "sha256-jCLKb7dAyqaTO+rp4wN5arvSUOIbUc0qPkT1B/ThYOI=";
       outputHashAlgo = "sha256";
       outputHashMode = "recursive";
     };
