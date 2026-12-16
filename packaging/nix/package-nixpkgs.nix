@@ -1,3 +1,4 @@
+# The release fills version and the src hash.
 {
   lib,
   stdenv,
@@ -10,21 +11,28 @@
   bluez,
   util-linux,
   nix-update-script,
+  version ? "0.0.0",
+  packageSrc ? null,
+  cockpitCommit ? "755d9b71e39fdfafa50e6535efe349740dfc5974",
+  cockpitLibHash ? "sha256-s+PSjgIz4vMt7tI6mi/p42xnJKi36MC8B90rVmPev8E=",
+  bunDepsHash ? "sha256-jCLKb7dAyqaTO+rp4wN5arvSUOIbUc0qPkT1B/ThYOI=",
+  extraUpdateArgs ? [ ],
 }:
 
-let
-  cockpitCommit = "755d9b71e39fdfafa50e6535efe349740dfc5974";
-in
 stdenv.mkDerivation (finalAttrs: {
   pname = "cockpit-bluetooth";
-  version = "0.0.0";
+  inherit version;
 
-  src = fetchFromGitHub {
-    owner = "Vivswan";
-    repo = "cockpit-bluetooth";
-    tag = "v${finalAttrs.version}";
-    hash = lib.fakeHash;
-  };
+  src =
+    if packageSrc == null then
+      fetchFromGitHub {
+        owner = "Vivswan";
+        repo = "cockpit-bluetooth";
+        tag = "v${finalAttrs.version}";
+        hash = lib.fakeHash;
+      }
+    else
+      packageSrc;
 
   strictDeps = true;
   __structuredAttrs = true;
@@ -73,7 +81,7 @@ stdenv.mkDerivation (finalAttrs: {
         "pkg/lib"
         "tools/build-debian-copyright"
       ];
-      hash = "sha256-s+PSjgIz4vMt7tI6mi/p42xnJKi36MC8B90rVmPev8E=";
+      hash = cockpitLibHash;
     };
 
     bunDeps = stdenvNoCC.mkDerivation {
@@ -107,7 +115,7 @@ stdenv.mkDerivation (finalAttrs: {
         runHook postInstall
       '';
 
-      outputHash = "sha256-jCLKb7dAyqaTO+rp4wN5arvSUOIbUc0qPkT1B/ThYOI=";
+      outputHash = bunDepsHash;
       outputHashAlgo = "sha256";
       outputHashMode = "recursive";
     };
@@ -118,7 +126,7 @@ stdenv.mkDerivation (finalAttrs: {
     ];
 
     updateScript = nix-update-script {
-      extraArgs = [
+      extraArgs = extraUpdateArgs ++ [
         "--custom-dep"
         "bunDeps"
         "--custom-dep"

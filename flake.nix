@@ -21,7 +21,7 @@
     in
     {
       overlays.default = final: prev: {
-        cockpit-bluetooth = final.callPackage ./packaging/nix/package.nix { src = self; };
+        cockpit-bluetooth = final.callPackage ./packaging/nix/package.nix { packageSrc = self; };
         bluez-btvirt = final.callPackage ./packaging/nix/bluez-btvirt.nix { };
       };
 
