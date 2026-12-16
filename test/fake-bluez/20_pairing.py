@@ -54,9 +54,8 @@ MOCK_IFACE = "org.freedesktop.DBus.Mock"
 BLUEZ_MOCK_IFACE = "org.bluez.Mock"
 
 
-# One function by necessity: dbusmock exec's its source under foreign globals, so every helper is a closure in
-# it, and the complexity and statement counts add those closures up; each helper is small on its own.
-def install(bluez: DBusMockObject, objects: dict[str, DBusMockObject]) -> None:  # noqa: C901, PLR0915
+# One function by necessity: dbusmock exec's its source under foreign globals, so every helper is nested in it.
+def install(bluez: DBusMockObject, objects: dict[str, DBusMockObject]) -> None:
     """Install the pairing hooks on the mock's /org/bluez object; runs inside the mock process.
 
     dbusmock exec's this function's source with its own module globals, so the body names only dbus, its

@@ -29,3 +29,8 @@ markers = ["fuzz: hypothesis properties; the nightly fuzz run selects them with 
 [tool.ruff]
 line-length = 120
 target-version = "py312"
+
+[tool.ruff.lint.per-file-ignores]
+# The pairing fake is one function by necessity: dbusmock runs its source under foreign globals, so every helper
+# is nested inside install() and the complexity and statement counts add them all up; each is small on its own.
+"test/fake-bluez/20_pairing.py" = ["C901", "PLR0915"]
