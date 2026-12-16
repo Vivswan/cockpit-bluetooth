@@ -1,20 +1,26 @@
 /// <reference types="bun" />
 // Guards the layout nothing else enforces. Without it, a unit test with no source behind it, an e2e spec named
 // after no src/ folder, and a src/ subfolder past eight children would all pass CI silently.
+// A unit test under test/unit/harness/ mirrors test/harness/, the test tooling; every other one mirrors src/.
+
+import { expect, test } from "bun:test";
 import { type Dirent, existsSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import { expect, test } from "bun:test";
 
 const ROOT = join(import.meta.dir, "..", "..");
 const SRC = join(ROOT, "src");
 const UNIT = join(ROOT, "test", "unit");
 const E2E = join(ROOT, "test", "e2e");
+const HARNESS = join(ROOT, "test", "harness");
+const HARNESS_PREFIX = "harness/";
 
 // e2e specs that cover the whole page rather than one src/ folder
 const WHOLE_PAGE_SPECS = new Set(["smoke", "a11y"]);
 
 const MAX_CHILDREN = 8;
 const SOURCE_EXTENSIONS = [".ts", ".tsx"];
+// the harness has no components, so a .tsx there mirrors nothing
+const HARNESS_EXTENSIONS = [".ts"];
 
 /** Every entry under `dir`, recursively, that passes `keep`, as a path relative to `dir`, sorted. */
 function entriesUnder(dir: string, keep: (entry: Dirent) => boolean): string[] {
@@ -31,10 +37,14 @@ function sourceFolders(): Set<string> {
 }
 
 function hasSource(stem: string): boolean {
-    return SOURCE_EXTENSIONS.some((extension) => existsSync(join(SRC, `${stem}${extension}`)));
+    const mirrorsHarness = stem.startsWith(HARNESS_PREFIX);
+    const root = mirrorsHarness ? HARNESS : SRC;
+    const path = mirrorsHarness ? stem.slice(HARNESS_PREFIX.length) : stem;
+    const extensions = mirrorsHarness ? HARNESS_EXTENSIONS : SOURCE_EXTENSIONS;
+    return extensions.some((extension) => existsSync(join(root, `${path}${extension}`)));
 }
 
-test("every test/unit/<path>.test.ts mirrors src/<path>.ts or .tsx", () => {
+test("every test/unit/<path>.test.ts mirrors src/<path>.ts or .tsx; test/unit/harness/<path>.test.ts mirrors test/harness/<path>.ts", () => {
     const orphans = entriesUnder(UNIT, (entry) => entry.isFile() && entry.name.endsWith(".test.ts"))
         .map((file) => file.slice(0, -".test.ts".length))
         .filter((stem) => stem !== "tree" && !hasSource(stem));
