@@ -2,7 +2,8 @@
 /// <reference types="bun" />
 // Builds the page and the harness image, then runs each test/e2e/*.spec.ts against a fresh container, which it
 // always tears down. The exit code is Playwright's, or 1 when a teardown found its container not running, its client
-// still attached, or a container left behind. The knobs, all optional:
+// still attached, or a container left behind, or when the sweep of what an earlier run on this port left failed; it
+// is 1 before anything starts when another run holds the port. The knobs, all optional:
 //   HARNESS_IMAGE     the Containerfile.<image> to build: ubuntu (default), debian or fedora
 //   HARNESS_USER      who the Cockpit session runs as: root (default), or limited, a plain user without administrative access
 //   HARNESS_PORT      the host port Cockpit answers on (default 9090); set a different port for each concurrent run
@@ -22,11 +23,14 @@ import {
     keepLog,
     LOG_TAIL_LINES,
     logTail,
+    problemsOf,
     startCaptured,
     stopContainer,
+    tornDownText,
     waitForReady,
 } from "../attached";
 import { describe } from "../describe";
+import { portFree, sweep } from "../preflight";
 import { run } from "../reading";
 import {
     BASE_URL,
@@ -35,12 +39,14 @@ import {
     engineOnPath,
     type HarnessImage,
     harnessImage,
+    PORT,
     READY_TIMEOUT_MS,
     READY_URL,
     ROOT,
     runArgs,
+    runLabels,
+    sessionUser,
     step,
-    USER,
 } from "./engine";
 import { fillSysfsClass, SYSFS_CLASS_IN_CONTAINER } from "./sysfs";
 
@@ -52,6 +58,7 @@ const DIST_IN_CONTAINER = "/src/dist-root/cockpit/bluetooth";
 
 const RESULTS_DIR = join(ROOT, "test-results");
 const IMAGE = process.env.HARNESS_IMAGE ?? "ubuntu";
+const USER = sessionUser();
 const SPEC_NAMES = (process.env.HARNESS_SPEC ?? "")
     .split(",")
     .map((name) => name.trim())
@@ -62,6 +69,10 @@ const STOP_TIMEOUT_MS = 30_000;
 // and `podman logs` after the fact finds nothing. The engine's cidfile holds the id once the container exists; docker
 // creates the file empty before that.
 const CIDFILE = "container.cid";
+// The containers of this checkout's e2e runs on this port carry the labels, so the next run on the port sweeps the
+// labelled containers a killed run left; one that still listens on the port keeps it until a removal by hand. A run
+// on another port runs beside this one.
+const LABELS = runLabels({ kind: "e2e", port: PORT });
 
 /** Prints the log's tail for the failure row, then keeps the whole file beside the spec's artifacts; a failed copy is its own line. */
 function reportLog(log: string, artifacts: string): void {
@@ -91,7 +102,8 @@ async function runSpec(engine: Engine, image: HarnessImage, spec: string): Promi
     const cidfile = join(scratch.path, CIDFILE);
     const artifacts = join(RESULTS_DIR, basename(spec, ".spec.ts"));
     const volumes = [`${DIST}:${DIST_IN_CONTAINER}:ro,z`, `${sysfsClass}:${SYSFS_CLASS_IN_CONTAINER}:rw,z`];
-    const child = startCaptured([engine, "run", ...runArgs({ name: container, cidfile, user: USER, volumes }, image)], log);
+    const options = { name: container, cidfile, user: USER, volumes, labels: LABELS.labels };
+    const child = startCaptured([engine, "run", ...runArgs(options, image)], log);
 
     let status = 1;
     let problems = 0;
@@ -117,9 +129,11 @@ async function runSpec(engine: Engine, image: HarnessImage, spec: string): Promi
         );
         status = playwright.status ?? 1;
     } finally {
-        const torn = await stopContainer({ engine, client: child, cidfile, run, timeoutMs: STOP_TIMEOUT_MS });
-        for (const line of [...torn.notes, ...torn.problems]) console.error(`e2e: ${line}`);
-        problems = torn.problems.length;
+        const teardown = { engine, name: container, client: child, cidfile, run, timeoutMs: STOP_TIMEOUT_MS };
+        const torn = await stopContainer(teardown);
+        const found = problemsOf(teardown, torn);
+        for (const line of found.length === 0 ? [tornDownText(engine, torn)] : found) console.error(`e2e: ${line}`);
+        problems = found.length;
         if (problems > 0) process.exitCode = 1;
         if (status !== 0 || problems > 0) reportLog(log, artifacts);
     }
@@ -156,6 +170,15 @@ async function main(): Promise<number> {
     const specs = selectSpecs(found, SPEC_NAMES);
 
     const engine = engineOnPath();
+    const port = await portFree(PORT, engine);
+    if (!port.ok) {
+        console.error(`e2e: ${port.error}; nothing swept, nothing started`);
+        return 1;
+    }
+
+    const swept = sweep(engine, LABELS, run, STOP_TIMEOUT_MS);
+    console.log(`e2e: leftover containers of earlier e2e runs on port ${PORT}: ${swept.ok ? swept.value : swept.error}`);
+    if (!swept.ok) process.exitCode = 1;
     step(process.execPath, [join(ROOT, "build.js")]);
     buildImage(engine, image);
 

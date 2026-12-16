@@ -1,7 +1,8 @@
 /// <reference types="bun" />
-// What the e2e runner (run.mts) and the developer session (scripts/dev.mts) share of the harness container: the
-// engine on PATH, this checkout's image, the arguments every harness container runs with, and the knobs both read
-// (HARNESS_USER, HARNESS_PORT and PODMAN_RUN_ARGS; run.mts's header says what they mean).
+// What the harness runners (container/run.mts, packages/run.mts) and the developer session (scripts/dev.mts) share of
+// the harness container: the engine on PATH, this checkout's id, image and labels, the arguments every harness
+// container runs with, and the knobs they read (HARNESS_USER, HARNESS_PORT and PODMAN_RUN_ARGS; container/run.mts's
+// header says what they mean).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -13,7 +14,6 @@ export const ROOT = join(import.meta.dirname, "..", "..", "..");
 const CONTAINER_DIR = join(ROOT, "test", "harness", "container");
 const BUILD_CONTEXT = join(ROOT, "test");
 
-export const USER = parseSessionUser(process.env.HARNESS_USER);
 export const PORT = Number(process.env.HARNESS_PORT ?? 9090);
 export const BASE_URL = `http://127.0.0.1:${PORT}`;
 export const READY_URL = `${BASE_URL}/`;
@@ -27,10 +27,31 @@ export interface RunKnobs {
 }
 
 export const RUN_KNOBS: RunKnobs = { port: PORT, extra: RUN_ARGS };
-// One image per checkout: two checkouts on one host would otherwise build over each other's tag.
-const CHECKOUT = createHash("sha256").update(ROOT).digest("hex").slice(0, 8);
+// One id per checkout: two checkouts on one host would otherwise share image tags and sweep each other's containers.
+export const CHECKOUT_ID = createHash("sha256").update(ROOT).digest("hex").slice(0, 8);
+/** The label every harness container of the checkout carries, `cockpit-bluetooth-harness=<checkout id>`: a sweep of them all by hand lists by it. */
+export const CHECKOUT_LABEL = "cockpit-bluetooth-harness";
+/** The label a run adds, `cockpit-bluetooth-run=<checkout id>-<kind>-<port>` (`<checkout id>-make` for a build): its start-of-run sweep lists by it (preflight.ts). */
+export const RUN_LABEL = "cockpit-bluetooth-run";
+/** The label a runner's run adds beside its run label, `cockpit-bluetooth-owner=<pid>`: a sweep spares a container whose owner is alive. */
+export const OWNER_LABEL = "cockpit-bluetooth-owner";
 
 export type Engine = "podman" | "docker";
+
+/** What a harness container is for: the browser suite, the package installs, the developer session, or a make target's build. */
+type HarnessKind = "e2e" | "packages" | "dev" | "make";
+
+/** One run of a kind: a make build, with no port and no owner; or a runner's run on its port, which two runs of one kind cannot share. */
+type HarnessRun = { readonly kind: "make"; readonly port?: never } | { readonly kind: Exclude<HarnessKind, "make">; readonly port: number };
+
+/** The labels a run's containers carry, and the one `ps --filter` that lists this checkout's containers of that run. */
+export interface RunLabels {
+    /** The checkout's label and the run's, as `containerArgs` takes them. */
+    readonly labels: Readonly<Record<string, string>>;
+
+    /** On the run label alone: its value already names the checkout, the kind and the port. */
+    readonly filter: string;
+}
 
 /** A harness image to build: its Containerfile and the tag the build gives it. */
 export interface HarnessImage {
@@ -38,18 +59,28 @@ export interface HarnessImage {
     readonly tag: string;
 }
 
-/** One harness container's run arguments after the engine's `run`. */
-export interface ContainerOptions {
+/** One harness container as the engine creates it. */
+interface Container {
+    /** unique per run, so the teardown may ask the engine about this run's container by name */
     readonly name: string;
+
     /** where the engine writes the container's id once it exists */
     readonly cidfile: string;
+
+    /** the engine's `--label name=value` marks, which an inspect reads back */
+    readonly labels: Readonly<Record<string, string>>;
+}
+
+/** One harness-image container's run arguments after the engine's `run`. */
+export interface ContainerOptions extends Container {
+    /** who the Cockpit session runs as */
     readonly user: SessionUser;
+
     /** the engine's own `host:container:options` mounts */
     readonly volumes: readonly string[];
+
     /** HARNESS_* variables beyond the user and the port */
     readonly env?: Readonly<Record<string, string>>;
-    /** the engine's `--label name=value` marks, which an inspect reads back */
-    readonly labels?: Readonly<Record<string, string>>;
 }
 
 export function engineOnPath(): Engine {
@@ -68,6 +99,16 @@ export async function engineUnder(signal: AbortSignal): Promise<Engine> {
         // no podman to run (the synchronous probe's answer too), or the signal fired already, which the caller reads
         return "docker";
     }
+}
+
+/**
+ * HARNESS_USER as the browser harness and the developer session read it, unset meaning root. Read when asked, unlike
+ * PORT and RUN_ARGS, since an unknown value throws and a package run never reads it.
+ *
+ * @throws {Error} HARNESS_USER names neither root nor limited
+ */
+export function sessionUser(): SessionUser {
+    return parseSessionUser(process.env.HARNESS_USER);
 }
 
 /** Runs a build step with the caller's terminal and throws on a non-zero exit. */
@@ -101,7 +142,7 @@ export function harnessImage(image: string): HarnessImage {
         throw new Error(`no ${containerfile}: HARNESS_IMAGE names a Containerfile suffix under ${CONTAINER_DIR}`);
     }
 
-    return { containerfile, tag: `localhost/cockpit-bluetooth-harness:${image}-${CHECKOUT}` };
+    return { containerfile, tag: `localhost/cockpit-bluetooth-harness:${image}-${CHECKOUT_ID}` };
 }
 
 function buildArgs(image: HarnessImage): string[] {
@@ -118,29 +159,53 @@ export function buildingImage(engine: Engine, image: HarnessImage, signal: Abort
     return stepUnder(engine, buildArgs(image), signal);
 }
 
+/** The engine's `--label name=value` marks for `labels`. */
+export function labelArgs(labels: Readonly<Record<string, string>>): string[] {
+    return Object.entries(labels).flatMap(([name, value]) => ["--label", `${name}=${value}`]);
+}
+
 /**
- * The arguments every harness container runs with. The harness's own flags come after PODMAN_RUN_ARGS (`extra`): the
- * engine takes the last --rm, --name, --cidfile and --env of a name, so a user value never overrides them; --publish
- * and --volume accumulate.
+ * The labels a run's containers carry and the filter its start-of-run sweep lists by, for a `checkout`: the checkout's
+ * id with the kind and the port, since two runs of one kind on different ports run side by side and must not sweep
+ * each other, and this process as the owner, so a sweep on the same port spares a live run's container. A make build
+ * has no port, no owner and no sweep of its own: its value is `<checkout id>-make`. `runLabels` is this checkout's;
+ * the tests build another checkout's the same way.
  */
-export function runArgs(options: ContainerOptions, image: HarnessImage, { port, extra }: RunKnobs = RUN_KNOBS): string[] {
+export function labelsOf(checkout: string, run: HarnessRun): RunLabels {
+    const checkoutLabel = { [CHECKOUT_LABEL]: checkout };
+    if (run.kind === "make") {
+        const build = `${checkout}-make`;
+
+        return { labels: { ...checkoutLabel, [RUN_LABEL]: build }, filter: `label=${RUN_LABEL}=${build}` };
+    }
+
+    const value = `${checkout}-${run.kind}-${run.port}`;
+
+    return { labels: { ...checkoutLabel, [RUN_LABEL]: value, [OWNER_LABEL]: String(process.pid) }, filter: `label=${RUN_LABEL}=${value}` };
+}
+
+/** This checkout's `labelsOf`. */
+export function runLabels(run: HarnessRun): RunLabels {
+    return labelsOf(CHECKOUT_ID, run);
+}
+
+/**
+ * What every harness container's run starts with, after the engine's `run`: PODMAN_RUN_ARGS (`extra`), then the
+ * harness's own flags, which win since the engine takes the last --rm, --name, --cidfile and --env of a name, and
+ * the labels. --publish and --volume accumulate, and the loopback publish makes the port knob mean the same host
+ * port on an isolated engine network and on a host-shared one.
+ */
+export function containerArgs(container: Container, { port, extra }: RunKnobs = RUN_KNOBS): string[] {
+    const own = ["--rm", "--name", container.name, "--cidfile", container.cidfile, "--publish", `127.0.0.1:${port}:${port}`];
+
+    return [...extra, ...own, ...labelArgs(container.labels)];
+}
+
+/** A harness-image container's arguments: the common start, the mounts, HARNESS_USER and HARNESS_PORT for entrypoint.sh, the image. */
+export function runArgs(options: ContainerOptions, image: HarnessImage, knobs: RunKnobs = RUN_KNOBS): string[] {
     const volumes = options.volumes.flatMap((volume) => ["--volume", volume]);
-    const labels = Object.entries(options.labels ?? {}).flatMap(([name, value]) => ["--label", `${name}=${value}`]);
-    const env = { ...options.env, HARNESS_USER: options.user, HARNESS_PORT: String(port) };
+    const env = { ...options.env, HARNESS_USER: options.user, HARNESS_PORT: String(knobs.port) };
     const variables = Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]);
 
-    return [
-        ...extra,
-        "--rm",
-        "--name",
-        options.name,
-        "--cidfile",
-        options.cidfile,
-        "--publish",
-        `127.0.0.1:${port}:${port}`,
-        ...labels,
-        ...volumes,
-        ...variables,
-        image.tag,
-    ];
+    return [...containerArgs(options, knobs), ...volumes, ...variables, image.tag];
 }

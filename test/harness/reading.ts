@@ -112,7 +112,7 @@ function discard(value: unknown): void {
 }
 
 /** One line for a table cell: newlines become " / ". */
-export function flatten(text: string): string {
+function flatten(text: string): string {
     return text.trim().replaceAll("\n", " / ");
 }
 

@@ -1,9 +1,10 @@
 /// <reference types="bun" />
 // A container run attached, as the harness runners share it: the child's two output streams in a file this process
-// owns, so the log is kept however the container ends, and the two decisions, each a function of what it is handed,
-// so the unit tests run them without an engine: readiness (the page answered 200 before the deadline and before the
-// client's end) and teardown (the container was running, the client has exited by the post-stop deadline, nothing is
-// left). The engine's commands come in as `run`.
+// owns, so the log is kept however the container ends; readiness, the page answering 200 before the deadline and
+// before the client's end; and the teardown, which establishes facts about the container's end and decides nothing,
+// so each runner judges them with one pure function and the unit tests run every step without an engine. The
+// engine's commands come in as `run`. The client's end is observed by one listener from the spawn on and read through
+// one accessor, `endOf`, which turns the event loop first.
 //
 // The child writes the log file itself, so it is whole once the child exited, and the tail and the copy beside a
 // spec's artifacts are read after that.
@@ -18,6 +19,8 @@ export const CONTAINER_LOG = "container.log";
 export const LOG_TAIL_LINES = 40;
 const FIRST_DELAY_MS = 100;
 const MAX_DELAY_MS = 1_000;
+/** The clients observed, each by the one listener `observe` attached; only `endOf` reads what it recorded. */
+const OBSERVERS = new WeakMap<Attached, Observer>();
 
 /** What the decisions read of the attached client; a Bun.Subprocess has it all, and the unit tests fake it. */
 export interface Attached {
@@ -28,7 +31,16 @@ export interface Attached {
 }
 
 /** reading.ts's `run`: a command to completion as a reading. */
-type Run = (command: string, args: string[], timeoutMs: number) => Reading<Output>;
+export type Run = (command: string, args: string[], timeoutMs: number) => Reading<Output>;
+
+/** The client's end as the one listener recorded it: its exit text (`exit 137`), or the observation that failed (`exited` rejected). */
+export type End = { readonly exit: string } | { readonly unobserved: string };
+
+/** What the one listener holds for a client: the end once recorded, and the promise that settles then. */
+interface Observer {
+    end: End | null;
+    readonly ended: Promise<void>;
+}
 
 export interface Readiness {
     readonly url: string;
@@ -42,6 +54,8 @@ export interface Readiness {
 
 export interface Teardown {
     readonly engine: string;
+    /** The run's unique name: what the engine is asked about once the cidfile gave no id. */
+    readonly name: string;
     readonly client: Attached;
     /** The engine's cidfile: absent or empty until the container exists. */
     readonly cidfile: string;
@@ -49,21 +63,58 @@ export interface Teardown {
     readonly timeoutMs: number;
 }
 
-/** What the teardown found: the problems that fail the run, and the notes that only go to the console. */
-export interface TornDown {
-    readonly problems: readonly string[];
-    readonly notes: readonly string[];
+/** The client's end within a bound: as recorded, or still attached at the deadline. */
+type ClientEnd = End | "attached";
+
+/** The inspect after the stop: absent once the engine said no such container, a state still there, or the error of a command that did not complete. */
+type Absence = "absent" | { readonly state: string } | { readonly undecided: string };
+
+/** The facts a teardown by id established, for `problemsOf` to judge; none is a verdict by itself. */
+interface TornDownById {
+    readonly by: "id";
+
+    /** The cidfile's id, which every command named. */
+    readonly id: string;
+
+    /** The client's end as recorded when the stop went out, after the inspect before it; null when it was still attached then. */
+    readonly endedBefore: End | null;
+
+    /** The engine's word on the container before the stop: `running`, another state, or its error. */
+    readonly stateBefore: string;
+
+    /** The stop: done, or the error of one that failed or did not complete. */
+    readonly stop: "done" | { readonly failed: string };
+
+    /** The client's end by the deadline after the stop went out: the race's winner, so an exit after the deadline reads as attached; an end recorded before the stop stands. */
+    readonly endedAfter: ClientEnd;
+
+    /** The inspect after the stop, asked whatever the client did. */
+    readonly after: Absence;
 }
 
-/** Starts `argv` with stdout and stderr on `log`; the parent's descriptor closes once the child holds its own. */
-export function startCaptured(argv: readonly string[], log: string): Bun.Subprocess {
-    const fd = openSync(log, "w");
-    try {
-        return Bun.spawn([...argv], { stdin: "ignore", stdout: fd, stderr: fd });
-    } finally {
-        closeSync(fd);
-    }
+/** How a teardown by name went after SIGTERM: the client's exit seen by the deadline (the race's winner), and the engine's word by name asked then; or any other end, and the name unasked, since a hanging client's container may still be its own. */
+type NameOutcome =
+    | { readonly end: { readonly exit: string }; readonly after: Absence }
+    | { readonly end: "attached" | { readonly unobserved: string }; readonly after: "unasked" };
+
+/** The facts a teardown by name established, once the cidfile gave no id. */
+interface TornDownByName {
+    readonly by: "name";
+
+    /** The run's unique name, which the one inspect named. */
+    readonly name: string;
+
+    /** Why the cidfile could not be read; null when it was absent or empty. */
+    readonly cidfileUnreadable: string | null;
+
+    /** The client's end as recorded before SIGTERM; null when it was still attached then. */
+    readonly endedBefore: End | null;
+
+    /** The client's end by the deadline after SIGTERM went out, paired with what the engine was asked. */
+    readonly outcome: NameOutcome;
 }
+
+export type TornDown = TornDownById | TornDownByName;
 
 /** The child's end as text (`exit 1`, `exit SIGKILL`), or null while it runs. */
 function exitOf(child: Pick<Attached, "exitCode" | "signalCode">): string | null {
@@ -72,9 +123,72 @@ function exitOf(child: Pick<Attached, "exitCode" | "signalCode">): string | null
     return `exit ${child.exitCode ?? child.signalCode}`;
 }
 
-/** The log's last LOG_TAIL_LINES lines, the ones a failure shows. */
+/** The one listener on a client's end, attached at its first observation (the spawn, through `startCaptured`): it records the exit, or the observation's failure, where only `endOf` reads. */
+function observe(client: Attached): Observer {
+    const known = OBSERVERS.get(client);
+    if (known !== undefined) return known;
+
+    const observer: Observer = {
+        end: null,
+        ended: client.exited.then(
+            (code) => {
+                observer.end = { exit: exitOf(client) ?? `exit ${code}` };
+            },
+            (reason) => {
+                observer.end = { unobserved: describe(reason) };
+            },
+        ),
+    };
+    OBSERVERS.set(client, observer);
+
+    return observer;
+}
+
+/** Settles once the client's end is recorded; it carries nothing, `endOf` reads the end. */
+export function endedOf(client: Attached): Promise<void> {
+    return observe(client).ended;
+}
+
+/**
+ * The client's end as recorded, or null while it is attached: the one reading of it. The event loop turns first,
+ * since bun records a child's exit only then, and a synchronous command that outlived the child leaves it unrecorded
+ * until the next turn (observed on Bun 1.4.4 and 1.4.5; the real-child tests pin both windows, a probe's and an
+ * inspect's).
+ */
+export async function endOf(client: Attached): Promise<End | null> {
+    const observer = observe(client);
+    await Bun.sleep(0);
+
+    return observer.end;
+}
+
+/** The client's end as a line: "podman run exit 137", or "podman run's end could not be observed: <reason>". */
+export function endLine(clientName: string, end: End): string {
+    if ("exit" in end) return `${clientName} ${end.exit}`;
+
+    return `${clientName}'s end could not be observed: ${end.unobserved}`;
+}
+
+/** Starts `argv` with stdout and stderr on `log`, its end observed from now on; the parent's descriptor closes once the child holds its own. */
+export function startCaptured(argv: readonly string[], log: string): Bun.Subprocess {
+    const fd = openSync(log, "w");
+    try {
+        const child = Bun.spawn([...argv], { stdin: "ignore", stdout: fd, stderr: fd });
+        observe(child);
+
+        return child;
+    } finally {
+        closeSync(fd);
+    }
+}
+
+/** The log's last LOG_TAIL_LINES lines, the ones a failure shows; a log that cannot be read is one line saying so, since a diagnostic never throws. */
 export function logTail(log: string): string {
-    return readFileSync(log, "utf8").trimEnd().split("\n").slice(-LOG_TAIL_LINES).join("\n");
+    try {
+        return readFileSync(log, "utf8").trimEnd().split("\n").slice(-LOG_TAIL_LINES).join("\n");
+    } catch (error) {
+        return `log unreadable: ${describe(error)}`;
+    }
 }
 
 /**
@@ -90,20 +204,35 @@ export function keepLog(log: string, artifacts: string): string {
     return kept;
 }
 
-/** True when the client ended within `ms`, false when the delay passed first. */
-function clientEndedWithin(client: Attached, ms: number): Promise<boolean> {
-    return Promise.race([client.exited.then(() => true), Bun.sleep(Math.max(ms, 0)).then(() => false)]);
+/** True when the client's end was recorded within `ms`, false when the delay passed first. */
+function endedWithin(client: Attached, ms: number): Promise<boolean> {
+    return Promise.race([endedOf(client).then(() => true), Bun.sleep(Math.max(ms, 0)).then(() => false)]);
 }
 
-function endedEarly({ clientName, client, url }: Readiness): Error {
-    return new Error(`${clientName} ${exitOf(client) ?? "ended"} before ${url} answered`);
+/**
+ * The end, by `deadline`, of a client still attached at dispatch: the race's winner is the fact, so an exit recorded
+ * after the deadline reads as attached at it, and a deadline already passed is attached without a race. A recorded
+ * end is never overwritten: the callers keep the one read before the dispatch.
+ */
+async function endBy(client: Attached, deadline: number): Promise<ClientEnd> {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return "attached";
+
+    if (!(await endedWithin(client, remaining))) return "attached";
+
+    return (await endOf(client)) ?? "attached";
+}
+
+function endedEarly({ clientName, url }: Readiness, end: End): Error {
+    return new Error(`${endLine(clientName, end)} before ${url} answered`);
 }
 
 /**
  * Resolves once `url` answers HTTP 200 itself within the deadline; a refused connection, a redirect, or any other
  * status retries after a capped exponential delay. Each attempt is aborted when the readiness ends for any reason, so
- * no probe outlives it; a 200 after the deadline or after the client's end is no pass, and the client's end is the
- * failure, with its reason in the log.
+ * no probe outlives it, and none goes through an HTTP_PROXY, which must never answer for the loopback. A 200 after
+ * the deadline or after the client's end is no pass, and the client's end, read through `endOf` after each probe and
+ * each delay, is the failure, with its reason in the log.
  */
 export async function waitForReady(readiness: Readiness): Promise<void> {
     const { url, client, timeoutMs } = readiness;
@@ -116,19 +245,22 @@ export async function waitForReady(readiness: Readiness): Promise<void> {
         const cutoff = setTimeout(() => attempt.abort(), remaining);
         try {
             const status = await Promise.race([
-                probe(url, { redirect: "manual", signal: attempt.signal })
+                probe(url, { redirect: "manual", signal: attempt.signal, proxy: false })
                     .then((response) => response.status)
                     .catch(() => 0),
-                client.exited.then(() => null),
+                endedOf(client).then(() => null),
             ]);
-            if (status === null || exitOf(client) !== null) throw endedEarly(readiness);
+            const end = await endOf(client);
+            if (end !== null) throw endedEarly(readiness, end);
             if (status === 200 && Date.now() < deadline) return;
         } finally {
             clearTimeout(cutoff);
             attempt.abort();
         }
 
-        if (await clientEndedWithin(client, Math.min(delay, deadline - Date.now()))) throw endedEarly(readiness);
+        await endedWithin(client, Math.min(delay, deadline - Date.now()));
+        const end = await endOf(client);
+        if (end !== null) throw endedEarly(readiness, end);
         delay = Math.min(delay * 2, MAX_DELAY_MS);
     }
 
@@ -151,59 +283,117 @@ export function unknownContainer(error: string): boolean {
     return /no such container/i.test(error);
 }
 
-/** The state an inspect reported, or the engine's error, when it is anything but running; null when running. */
-function notRunning(inspected: Reading<Output>): string | null {
-    if (!inspected.ok) return inspected.error;
-
-    return inspected.value.stdout === "running" ? null : inspected.value.stdout;
-}
-
-/**
- * What an inspect after the stop leaves to report. Absence is a completed inspect with a non-zero status whose error
- * says no such container; a command that did not complete (a timeout, a launch failure: no status) decides nothing
- * and is a problem naming it, as a container still there is.
- */
-function leftover(inspected: Reading<Output>): string[] {
-    if (inspected.ok) return [`the container is still there (${inspected.value.stdout})`];
+/** What an inspect found: absence is a completed inspect with a non-zero status whose error says no such container; a command that did not complete (a timeout, a launch failure: no status) decides nothing. */
+function absence(inspected: Reading<Output>): Absence {
+    if (inspected.ok) return { state: inspected.value.stdout };
     const absent = inspected.status !== null && inspected.status !== 0 && unknownContainer(inspected.error);
 
-    return absent ? [] : [inspected.error];
+    return absent ? "absent" : { undecided: inspected.error };
 }
 
 /**
- * Ends the spec's container, the one path for every end, and judges it by the container's state, never by the stop
- * command's result: the container was running at teardown (one that stopped or left on its own is a failure,
- * whatever the spec said), the client has exited by the deadline after `stop --time 0`, and the engine has no
- * container by the id afterwards.
+ * Ends the run's container, the one path for every end, and reports what it found, never a verdict: the client's
+ * end as the stop went out (read after the inspect before it, which may have outlived the client), the container's
+ * state before the stop and the stop's own result (by id), the client's end by the deadline counted from the stop's
+ * or SIGTERM's going out (the race's winner is the fact), and the engine's word on the container afterwards.
  *
- * Without an id (never created, or removed already: podman takes the cidfile with a --rm container) there is nothing
- * to inspect or stop; the client is sent SIGTERM and must end within the bound.
+ * Without an id (never created, or removed already: podman takes the cidfile with a --rm container) there is no id
+ * to stop by; the client is sent SIGTERM, and absence is established by the run's name, since podman registers a
+ * container before it writes the cidfile. By name the engine is asked only once the client's exit was seen: a hanging
+ * client's container may still be its own. By id it is asked either way.
  */
 export async function stopContainer(teardown: Teardown): Promise<TornDown> {
-    const { engine, client, run, timeoutMs } = teardown;
-    const problems: string[] = [];
-    const notes: string[] = [];
-    const inspect = (id: string): Reading<Output> =>
-        run(engine, ["container", "inspect", "--format", "{{.State.Status}}", id], timeoutMs);
-    const clientEnd = (): string => `${engine} run ${exitOf(client) ?? "is still attached"}`;
+    const { engine, name, client, run, timeoutMs } = teardown;
+    const inspect = (identity: string): Reading<Output> =>
+        run(engine, ["container", "inspect", "--format", "{{.State.Status}}", identity], timeoutMs);
     const cid = containerId(teardown.cidfile);
-    if (cid.problem !== null) problems.push(cid.problem);
 
-    const action = cid.id === "" ? "SIGTERM" : "the stop";
     if (cid.id === "") {
-        problems.push(`no container id at teardown (never created, or removed already); ${clientEnd()}`);
-        client.kill("SIGTERM");
-    } else {
-        const state = notRunning(inspect(cid.id));
-        if (state !== null) problems.push(`the container was not running at teardown (${state}); ${clientEnd()}`);
-        const stopped = run(engine, ["stop", "--time", "0", cid.id], timeoutMs);
-        notes.push(`${engine} stop: ${stopped.ok ? "done" : stopped.error}`);
+        const endedBefore = await endOf(client);
+        const deadline = Date.now() + timeoutMs;
+        // a client that ended between the reading and the signal takes it harmlessly: kill on an exited child does
+        // not throw (observed on Bun 1.4.4 and 1.4.5)
+        if (endedBefore === null) client.kill("SIGTERM");
+        const end = endedBefore ?? (await endBy(client, deadline));
+        const outcome: NameOutcome =
+            typeof end === "object" && "exit" in end ? { end, after: absence(inspect(name)) } : { end, after: "unasked" };
+
+        return { by: "name", name, cidfileUnreadable: cid.problem, endedBefore, outcome };
     }
 
-    if (!(await clientEndedWithin(client, timeoutMs))) {
-        problems.push(`${engine} run is still attached ${timeoutMs / 1000} s after ${action}`);
-    }
-    if (cid.id !== "") problems.push(...leftover(inspect(cid.id)));
+    const inspected = inspect(cid.id);
+    const stateBefore = inspected.ok ? inspected.value.stdout : inspected.error;
+    const endedBefore = await endOf(client);
+    const deadline = Date.now() + timeoutMs;
+    const stopped = run(engine, ["stop", "--time", "0", cid.id], timeoutMs);
+    const stop = stopped.ok ? "done" : { failed: stopped.error };
+    const endedAfter = endedBefore ?? (await endBy(client, deadline));
 
-    return { problems, notes };
+    return { by: "id", id: cid.id, endedBefore, stateBefore, stop, endedAfter, after: absence(inspect(cid.id)) };
+}
+
+/** Whether the engine said no such container after the stop: what a runner strikes from its books by. */
+export function containerGone(torn: TornDown): boolean {
+    return torn.by === "id" ? torn.after === "absent" : torn.outcome.after === "absent";
+}
+
+/** The problems a client's end after the stop or SIGTERM leaves: still attached at the deadline, or unobservable; an exit leaves none. */
+function endProblems(client: string, timeoutMs: number, action: string, end: ClientEnd): string[] {
+    if (end === "attached") return [`${client} is still attached ${timeoutMs / 1000} s after ${action}`];
+
+    return "exit" in end ? [] : [endLine(client, end)];
+}
+
+/** The problems the inspect after the stop leaves: a container still there, or a command that did not complete. */
+function absenceProblems(after: Absence): string[] {
+    if (typeof after !== "object") return [];
+
+    return "state" in after ? [`the container is still there (${after.state})`] : [after.undecided];
+}
+
+/**
+ * What fails a run, from the facts, the same for every runner: the container was running when the stop went out
+ * and its client still attached (one that stopped, left, or outlived its client on its own is a failure, whatever the
+ * run said), the stop completed, the client's exit was seen within the bound, and the engine had no container by the
+ * identity afterwards. A cidfile that could not be read and a command that did not complete are failures too: a
+ * reading without a completed command decides nothing. Each line names its fact.
+ */
+export function problemsOf(teardown: Teardown, torn: TornDown): string[] {
+    const { engine, timeoutMs } = teardown;
+    const client = `${engine} run`;
+    const before = torn.endedBefore === null ? `${client} is still attached` : endLine(client, torn.endedBefore);
+    const problems: string[] = [];
+    if (torn.by === "id") {
+        if (torn.endedBefore !== null) problems.push(`${before} before the stop`);
+        if (torn.stateBefore !== "running") {
+            problems.push(`the container was not running at teardown (${torn.stateBefore}); ${before}`);
+        }
+        if (torn.stop !== "done") problems.push(`${engine} stop failed: ${torn.stop.failed}`);
+        problems.push(...endProblems(client, timeoutMs, "the stop", torn.endedAfter), ...absenceProblems(torn.after));
+
+        return problems;
+    }
+
+    if (torn.cidfileUnreadable !== null) problems.push(torn.cidfileUnreadable);
+    problems.push(`no container id at teardown (never created, or removed already); ${before}`);
+    if (torn.outcome.after === "unasked") {
+        problems.push(...endProblems(client, timeoutMs, "SIGTERM", torn.outcome.end));
+        problems.push(`${torn.name} may still be there: unasked while its client's exit is not seen`);
+
+        return problems;
+    }
+
+    problems.push(...absenceProblems(torn.outcome.after));
+
+    return problems;
+}
+
+/** The teardown's one line when nothing failed: "stopped, podman run exit 137, gone". */
+export function tornDownText(engine: string, torn: TornDown): string {
+    const client = `${engine} run`;
+    const end = torn.by === "id" ? torn.endedAfter : torn.outcome.end;
+    const ended = end === "attached" ? `${client} still attached` : endLine(client, end);
+    const stopped = torn.by === "id" && torn.stop === "done" ? "stopped" : "no id to stop by";
+
+    return `${stopped}, ${ended}, ${containerGone(torn) ? "gone" : "not gone"}`;
 }

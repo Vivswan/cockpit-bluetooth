@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import type { Subprocess } from "bun";
 
-import { buildingImage, type Engine, engineUnder, harnessImage, PORT, ROOT, RUN_ARGS, USER } from "../test/harness/container/engine";
+import { buildingImage, type Engine, engineUnder, harnessImage, PORT, ROOT, RUN_ARGS, sessionUser } from "../test/harness/container/engine";
 import { fillSysfsClass } from "../test/harness/container/sysfs";
 import { containerEngine, leftoversOf, removeById } from "./dev/container";
 import { Turns } from "./dev/actions";
@@ -246,6 +246,8 @@ async function main(): Promise<number> {
         return 0;
     }
 
+    // HARNESS_USER, read before any engine operation: an unknown value ends the session here, not after the image build
+    const user = sessionUser();
     const report = (text: string): void => console.error(`dev: ${text}`);
     // the shutdown's one signal, handled before anything waits: a signal now ends the preflight's commands; later, at the deadline, every engine and panel command still running
     const shutdown = new AbortController();
@@ -283,7 +285,7 @@ async function main(): Promise<number> {
 
     try {
         // raced against the session's end: a signal during the start-up leaves nothing to wait for
-        const started = await session.untilDone(session.harness.start(USER));
+        const started = await session.untilDone(session.harness.start(user));
         if ("ended" in started) {
             return started.ended;
         }

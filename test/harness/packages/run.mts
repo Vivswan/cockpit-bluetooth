@@ -6,24 +6,34 @@
 // pairing helper once under the distro's own python (helper-start.ts). Every step is a row of the table, a failed
 // one included, and the first failed step ends its distro; the exit code is 1 when any row fails.
 //
-// Environment: PODMAN_RUN_ARGS, extra `podman run` flags (a rootless podman without CAP_SYS_ADMIN needs -v /proc:/proc;
-// a GitHub runner needs none); HARNESS_PORT, the port cockpit-ws answers on (default 9090); set a different port for
-// each concurrent run, as the e2e harness does (a podman on the host's network binds every run's cockpit-ws to the
-// host's port); HARNESS_PACKAGE_IMAGES, the distros to run, their names from DISTROS comma-separated (default: all of
-// them), so CI can shard them.
+// Environment: PODMAN_RUN_ARGS and HARNESS_PORT, read by engine.ts for every harness (container/run.mts's header says
+// what they mean; a podman on the host's network binds every run's cockpit-ws to the host's port, so each concurrent
+// run takes a port of its own); HARNESS_PACKAGE_IMAGES, the distros to run, their names from DISTROS comma-separated
+// (default: all of them), so CI can shard them.
 
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { describe } from "../describe";
-import { type Check, failed, failedRow, flatten, ok, parse, pending, type Reading, report, run, settle, verdict } from "../reading";
-import { HELPER_SOURCE, helperStart, probeCommand, PYINVOKE, PYTHON_VERSION } from "./helper-start";
+import { join } from "node:path";
 
-const REPO = resolve(import.meta.dirname, "../../..");
-const PORT = process.env.HARNESS_PORT ?? "9090";
-const PODMAN_RUN_ARGS = (process.env.PODMAN_RUN_ARGS ?? "").split(/\s+/).filter((flag) => flag !== "");
+import {
+    type Attached,
+    containerGone,
+    logTail,
+    problemsOf,
+    startCaptured,
+    stopContainer,
+    tornDownText,
+    waitForReady,
+} from "../attached";
+import { BASE_URL, containerArgs, PORT, ROOT, runLabels } from "../container/engine";
+import { describe } from "../describe";
+import { portFree, sweep } from "../preflight";
+import { type Check, failed, failedRow, ok, parse, pending, type Reading, report, run, verdict } from "../reading";
+import { HELPER_SOURCE, helperStart, probeCommand, PYINVOKE, PYTHON_VERSION } from "./helper-start";
+import { type Attended, settleAttached } from "./settle-attached";
+
 const IMAGES = (process.env.HARNESS_PACKAGE_IMAGES ?? "")
     .split(",")
     .map((name) => name.trim())
@@ -34,13 +44,29 @@ const PROBE_TIMEOUT_MS = 30_000;
 // The package installs run inside the container before cockpit-ws listens.
 const START_TIMEOUT_MS = 10 * 60_000;
 const POLL_MS = 1_000;
-const LOG_TAIL = 30;
 // The helper answers a hello within a second once its bus call fails; the wait covers a slow container.
 const HELPER_WAIT_S = 15;
 /** The helper inside the container: the repository is mounted at /src. */
 const HELPER_IN_CONTAINER = `/src/${HELPER_SOURCE}`;
-const MANIFESTS_URL = `http://127.0.0.1:${PORT}/cockpit/@localhost/manifests.json`;
-const PAGE_URL = `http://127.0.0.1:${PORT}/cockpit/@localhost/bluetooth/index.html`;
+const MANIFESTS_URL = `${BASE_URL}/cockpit/@localhost/manifests.json`;
+const PAGE_URL = `${BASE_URL}/cockpit/@localhost/bluetooth/index.html`;
+// Every container carries engine.ts's labels for this checkout's package runs on this port besides this run's unique
+// name, and the next package run on the port removes the labelled containers a killed one left first (preflight.ts);
+// one that still listens on the port keeps it until a removal by hand.
+const LABELS = runLabels({ kind: "packages", port: PORT });
+/** The containers this run started and has not seen gone; a signal to this process ends them before the exit. */
+const ACTIVE = new Set<Started>();
+const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143 } as const;
+// curl's exit when nothing listens yet, and podman exec's when the install has not put curl in place yet: the two
+// states a running container legitimately passes through; every other failure is terminal.
+const NOT_YET = new Set([7, 127]);
+/** The installed page's directory inside the container, the token file in it, and the URL cockpit-ws serves it under. */
+const PAGE_DIR = "/usr/share/cockpit/bluetooth";
+const TOKEN_FILE = `${PAGE_DIR}/harness-token.txt`;
+const TOKEN_URL = `${BASE_URL}/cockpit/@localhost/bluetooth/harness-token.txt`;
+// curl's status on the first line, then the body base64-encoded on the second, so the comparison sees the bytes as
+// served; a curl failure is the command's exit (7 and 127 stay pending), an encoder failure is exit 3, terminal
+const FETCH_TOKEN = `curl -sS -o /tmp/harness-token.body -w %{http_code} "$1"; status=$?; echo; [ "$status" -eq 0 ] || exit "$status"; base64 -w0 /tmp/harness-token.body || exit 3`;
 
 /** A package file packaging.mk builds into the repository root: its make target and the name it writes for the Makefile's version. */
 interface Artifact {
@@ -102,7 +128,7 @@ function build(target: string): Reading<string> {
 
     let reading: Reading<string>;
     try {
-        execFileSync("make", ["-C", REPO, target], { stdio: "inherit", timeout: BUILD_TIMEOUT_MS });
+        execFileSync("make", ["-C", ROOT, target], { stdio: "inherit", timeout: BUILD_TIMEOUT_MS });
         reading = ok("built");
     } catch (error) {
         const result = error as Error & { status?: number | null; signal?: string | null };
@@ -119,7 +145,7 @@ function build(target: string): Reading<string> {
 /** What one attached podman run left for its distro's rows: the client, the name, podman's cidfile, the run's log file and the container's own token. */
 interface Started {
     container: string;
-    child: Bun.Subprocess;
+    child: Attached;
     cidfile: string;
     log: string;
     /** Fresh per container: written into its page directory once the package is there, served back only by its cockpit-ws. */
@@ -128,13 +154,9 @@ interface Started {
 
 // On the normal path and on SIGINT or SIGTERM delivered to the harness's process group (Ctrl+C, a CI cancel), every
 // container this harness started is gone before the harness exits, or the harness exits non-zero naming the leftover.
-// A parent-only signal, SIGKILL of the harness, and the build containers make runs are out of scope; every container
-// carries the label `cockpit-bluetooth-harness=<checkout id>` and this run's unique name, and the next run removes this
-// checkout's leftovers first.
-//
-// The checkout id tells two checkouts on one host apart, so a run never removes another checkout's containers.
-const CHECKOUT_ID = createHash("sha256").update(REPO).digest("hex").slice(0, 12);
-const LABEL = `cockpit-bluetooth-harness=${CHECKOUT_ID}`;
+// A parent-only signal, SIGKILL of the harness, and the build containers make runs are out of scope; what a SIGKILL
+// leaves carries the labels, and the next package run on the port sweeps it unless it still listens on the port,
+// which it then keeps until a removal by hand.
 
 /** Starts the container attached, with --rm: podman removes it when it ends, however it ends; the cidfile appears once podman created it; both output streams go to the run's log file. */
 function startContainer(distro: Distro, container: string, artifact: string, scratch: string): Started {
@@ -142,70 +164,37 @@ function startContainer(distro: Distro, container: string, artifact: string, scr
     const main = `${distro.install(`/src/${artifact}`)} && exec ${distro.cockpitWs} --no-tls --local-session=cockpit-bridge --port ${PORT}`;
     const cidfile = join(scratch, `${container}.cid`);
     const log = join(scratch, `${container}.log`);
-    // the harness's own flags come after PODMAN_RUN_ARGS: podman takes the last occurrence of --rm, --name, --cidfile
-    // and --env, so a user value never overrides them; port mappings accumulate instead, and the published one makes
-    // the knob mean the same host port on an isolated podman network and on a host-shared one
-    const args = ["run", ...PODMAN_RUN_ARGS, "--rm", "--name", container, "--cidfile", cidfile, "--label", LABEL];
-    args.push("-e", "DEBIAN_FRONTEND=noninteractive", "--publish", `127.0.0.1:${PORT}:${PORT}`);
-    args.push("-v", `${REPO}:/src:ro`, distro.image, "sh", "-c", main);
-    const fd = openSync(log, "w");
-    try {
-        const child = Bun.spawn(["podman", ...args], { stdin: "ignore", stdout: fd, stderr: fd });
-        return { container, child, cidfile, log, token: randomBytes(16).toString("hex") };
-    } finally {
-        closeSync(fd);
-    }
+    const args = ["run", ...containerArgs({ name: container, cidfile, labels: LABELS.labels })];
+    args.push("-e", "DEBIAN_FRONTEND=noninteractive", "-v", `${ROOT}:/src:ro`, distro.image, "sh", "-c", main);
+    const child = startCaptured(["podman", ...args], log);
+
+    return { container, child, cidfile, log, token: randomBytes(16).toString("hex") };
 }
 
-/** The attached podman run's end as a reading: pending while it runs, then its exit code or signal. */
-function exitOf(child: Bun.Subprocess): Reading<string> {
-    if (child.exitCode === null && child.signalCode === null) return pending("podman run still attached");
-
-    return ok(`podman run exit ${child.exitCode ?? child.signalCode}`);
-}
-
-/** The last lines of the run's log file, the client's and the container's output, on one line. */
-function logTail(log: string): string {
+/** The first row after the start: the port answers HTTP 200 for the manifests before the deadline, whoever answers; the client's end first is the failure, with the log's tail beside it. */
+async function answered(started: Started): Promise<Reading<string>> {
     try {
-        return flatten(readFileSync(log, "utf8").trimEnd().split("\n").slice(-LOG_TAIL).join("\n"));
+        await waitForReady({ url: MANIFESTS_URL, client: started.child, clientName: "podman run", timeoutMs: START_TIMEOUT_MS });
     } catch (error) {
-        return `log unreadable: ${describe(error)}`;
+        const reason = error instanceof Error ? error.message : describe(error);
+        return failed(`${reason}; log: ${logTail(started.log)}`);
     }
+
+    return ok("200");
 }
 
-/** Phase one: podman created the container (its cidfile exists) and reports it running; pending before both, terminal once the client ended. */
-function running(started: Started): Reading<string> {
-    const ended = exitOf(started.child);
-    if (ended.ok) return failed(`${ended.value} before the container ran; log: ${logTail(started.log)}`);
-
-    if (!existsSync(started.cidfile)) return pending("podman has not created the container yet");
-
-    const state = run("podman", ["inspect", "--format", "{{.State.Running}}", started.container], PROBE_TIMEOUT_MS);
-    return parse(state, (output) => (output.stdout === "true" ? "running" : pending("created, not running yet")));
+/** The poll's subject for a row of `started`: its client, log, and what the readings wait for, under the start deadline and pace. */
+function attended(started: Started, before: string): Attended {
+    return { client: started.child, clientName: "podman run", log: started.log, before, timeoutMs: START_TIMEOUT_MS, intervalMs: POLL_MS };
 }
-
-// curl's exit when nothing listens yet, and podman exec's when the install has not put curl in place yet: the two
-// states a running container legitimately passes through; every other failure is terminal.
-const NOT_YET = new Set([7, 127]);
-
-/** The installed page's directory inside the container, the token file in it, and the URL cockpit-ws serves it under. */
-const PAGE_DIR = "/usr/share/cockpit/bluetooth";
-const TOKEN_FILE = `${PAGE_DIR}/harness-token.txt`;
-const TOKEN_URL = `http://127.0.0.1:${PORT}/cockpit/@localhost/bluetooth/harness-token.txt`;
-// curl's status on the first line, then the body base64-encoded on the second, so the comparison sees the bytes as
-// served; a curl failure is the command's exit (7 and 127 stay pending), an encoder failure is exit 3, terminal
-const FETCH_TOKEN = `curl -sS -o /tmp/harness-token.body -w %{http_code} "$1"; status=$?; echo; [ "$status" -eq 0 ] || exit "$status"; base64 -w0 /tmp/harness-token.body || exit 3`;
 
 /**
  * Readiness with identity: the container's token goes into the installed package's directory and cockpit-ws must serve
  * it back from the page's URL, byte for byte. Only the container's own cockpit-ws serving the container's filesystem
  * can; a host cockpit-ws on the same port answers 404 or another body. The one state that is legitimately not there
- * yet is the package's directory (the install still runs); every other failure is terminal, and so is the client's end.
+ * yet is the package's directory (the install still runs); every other failure is terminal.
  */
 function identity(started: Started): Reading<string> {
-    const ended = exitOf(started.child);
-    if (ended.ok) return failed(`${ended.value} before the token was served; log: ${logTail(started.log)}`);
-
     const dir = run("podman", ["exec", started.container, "test", "-d", PAGE_DIR], PROBE_TIMEOUT_MS);
     if (!dir.ok) return dir.status === 1 ? pending("the package has not put its directory in place yet") : dir;
 
@@ -231,11 +220,8 @@ function identity(started: Started): Reading<string> {
     });
 }
 
-/** Phase two: curl's HTTP status for the URL inside the container; a connection refused or a curl not installed yet is pending, an ended podman run is terminal. */
+/** curl's HTTP status for the URL inside the container; a connection refused or a curl not installed yet is pending. */
 function status(started: Started, url: string, bodyPath: string): Reading<string> {
-    const ended = exitOf(started.child);
-    if (ended.ok) return failed(`${ended.value} before the page answered`);
-
     const curl = ["exec", started.container, "curl", "-sS", "-o", bodyPath, "-w", "%{http_code}", url];
     const probe = run("podman", curl, PROBE_TIMEOUT_MS);
     if (!probe.ok && probe.status !== null && NOT_YET.has(probe.status)) return pending(probe.error);
@@ -250,75 +236,24 @@ function label(container: string): Reading<string> {
     });
 }
 
-/** What the stop left: the row's reading (the stop with the client's exit and the absence), and whether the container is gone. */
-interface Stopped {
-    reading: Reading<string>;
-    gone: boolean;
-}
-
 /**
- * Ends this run's container, the one path for the normal end and the signal handlers: a client that has not created it
- * yet is told to leave (SIGTERM) and its end awaited once; then `podman stop --time 0 --ignore` in every case; the
- * client's end is awaited once after the stop when it was not awaited before; then podman is asked whether a container
- * by the name is still there. A failed wait or a failed stop is the reading; nothing is tried twice. The caller prints
- * a name still there as a leftover.
+ * Ends this run's container through the shared teardown and judges its facts with the shared rule (attached.ts:
+ * the client attached and the container running when the stop went out, the stop done, the client's exit seen by
+ * the deadline, no container by the id, or else by the name, afterwards), and keeps the books: one the engine said is
+ * absent leaves ACTIVE, any other is named as a leftover for the next run's sweep. The row's reading: the one line
+ * of a clean end, or every problem with the log's tail beside them.
  */
-async function stop(started: Started): Promise<Stopped> {
-    let left: Reading<string> | null = null;
-    if (!existsSync(started.cidfile)) {
-        started.child.kill("SIGTERM");
-        left = await settle(
-            () => exitOf(started.child),
-            () => true,
-            PROBE_TIMEOUT_MS,
-            POLL_MS,
-        );
-    }
+async function stop(started: Started): Promise<Reading<string>> {
+    const { container: name, child: client, cidfile } = started;
+    const teardown = { engine: "podman", name, client, cidfile, run, timeoutMs: PROBE_TIMEOUT_MS };
+    const torn = await stopContainer(teardown);
+    if (containerGone(torn)) ACTIVE.delete(started);
+    else console.error(`leftover: ${started.container}`);
 
-    const stopArgs = ["stop", "--time", "0", "--ignore", started.container];
-    const stopped = parse(run("podman", stopArgs, PROBE_TIMEOUT_MS), () => "stopped");
-    const ended =
-        left ??
-        (await settle(
-            () => exitOf(started.child),
-            () => true,
-            PROBE_TIMEOUT_MS,
-            POLL_MS,
-        ));
-    const absence = gone(started.container);
-    const reading = parse(stopped, (text) =>
-        parse(ended, (exit) => parse(absence, (word) => `${text}, ${exit}, ${word}`)),
-    );
-    return { reading, gone: absence.ok };
-}
+    const problems = problemsOf(teardown, torn);
+    if (problems.length === 0) return ok(tornDownText("podman", torn));
 
-/** Whether podman still has a container by this name: ok only when `podman container exists` answers no (exit 1). */
-function gone(container: string): Reading<string> {
-    const exists = run("podman", ["container", "exists", container], PROBE_TIMEOUT_MS);
-    if (exists.ok) return failed("the container still exists");
-
-    return exists.status === 1 ? ok("gone") : exists;
-}
-
-function describeStop(stopped: Stopped): string {
-    return stopped.reading.ok ? stopped.reading.value : stopped.reading.error;
-}
-
-// Host networking is the only podman mode on some hosts, and there the container's 127.0.0.1 is the
-// host's: a Cockpit already on the port would answer the HTTP probes for a container whose install has not finished.
-// Two facts close that: the port is free on the host before the run (else the run fails here, before any container
-// exists), and the HTTP rows come only after cockpit-ws served the container's own token out of the container's page
-// directory (`identity`), which no service outside the container can do.
-/** Whether nothing on the host answers the port: a refused connection is free, an accepted one is in use. */
-async function portFree(port: number): Promise<Reading<string>> {
-    try {
-        const socket = await Bun.connect({ hostname: "127.0.0.1", port, socket: { data() {} } });
-        socket.end();
-        return failed(`port ${port} in use on the host`);
-    } catch (error) {
-        const code = (error as { code?: string }).code;
-        return code === "ECONNREFUSED" ? ok("free") : failed(`port ${port}: ${describe(error)}`);
-    }
+    return failed(`${problems.join("; ")}; log: ${logTail(started.log)}`);
 }
 
 /** The distros this run covers: all of them, or those HARNESS_PACKAGE_IMAGES names; a name not in the list is a failed reading, so a typo never runs an empty set as a pass. */
@@ -334,29 +269,15 @@ function selected(): Reading<Distro[]> {
     return ok(DISTROS.filter((distro) => IMAGES.includes(distro.name)));
 }
 
-/** Removes what an earlier run of this checkout left behind (a SIGKILL, a lost host): one podman command over the label, no ids in between; podman prints what it removed. */
-function sweep(): Reading<string> {
-    const removal = ["rm", "--force", "--ignore", "--time", "0", "--filter", `label=${LABEL}`];
-    return parse(run("podman", removal, PROBE_TIMEOUT_MS), (output) => {
-        const removed = output.stdout.split("\n").filter((line) => line !== "").length;
-        return removed === 0 ? "none" : `removed ${removed}`;
-    });
-}
-
-/** The containers this run started and has not seen gone; a signal to this process ends them before the exit. */
-const ACTIVE = new Set<Started>();
-const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143 } as const;
-
 /** One distro's row builder: the row joins the table under the distro's name and its verdict comes back. */
 type Row = <T>(name: string, reading: Reading<T>, accept: (value: T) => boolean) => boolean;
 
 /** The page rows of a container whose cockpit-ws runs: the manifests (with the log tail beside a failure), the page, the label; true when all three passed. */
 async function pageRows(started: Started, row: Row, rows: Check[], distro: Distro): Promise<boolean> {
-    const manifests = await settle(
+    const manifests = await settleAttached(
+        attended(started, "the page answered"),
         () => status(started, MANIFESTS_URL, "/tmp/manifests.json"),
         (code) => code === "200",
-        START_TIMEOUT_MS,
-        POLL_MS,
     );
     if (!manifests.ok || manifests.value !== "200") {
         rows.push(failedRow(`${distro.name}: container log`, logTail(started.log)));
@@ -382,7 +303,7 @@ function helperRow(started: Started, row: Row, distro: Distro): void {
         return;
     }
 
-    if (!existsSync(join(REPO, HELPER_SOURCE))) {
+    if (!existsSync(join(ROOT, HELPER_SOURCE))) {
         const skipped = `skipped: ${HELPER_SOURCE} is not in this tree`;
         console.log(`::notice::${distro.name}: helper-floor row ${skipped}`);
         row(name, ok(skipped), () => true);
@@ -419,42 +340,24 @@ async function probe(distro: Distro, version: string, scratch: string): Promise<
 
     ACTIVE.add(started);
     try {
-        const up = await settle(
-            () => running(started),
-            (state) => state === "running",
-            START_TIMEOUT_MS,
-            POLL_MS,
-        );
-        if (row("container running", up, (state) => state === "running")) {
-            const served = await settle(
-                () => identity(started),
-                (text) => text === "matched",
-                START_TIMEOUT_MS,
-                POLL_MS,
-            );
+        if (row("port answers HTTP 200", await answered(started), () => true)) {
+            const served = await settleAttached(attended(started, "the token was served"), () => identity(started), (text) => text === "matched");
             const token = row("cockpit-ws serves this container's token", served, (text) => text === "matched");
             const page = token && (await pageRows(started, row, rows, distro));
             if (page) helperRow(started, row, distro);
         }
     } finally {
-        // the pass needs three facts, none of them the client's exit code: the client was still attached when the stop
-        // went out (read after one turn of the event loop, which exposed an exit during a synchronous probe in 200 of
-        // 200 trials on bun 1.4.4 and 1.4.5: observed, not documented), the stop succeeded, and podman has no container
-        // by the name afterwards; a name still there stays in ACTIVE and is printed as a leftover
-        await Bun.sleep(0);
-        const attached = exitOf(started.child);
-        const stopped = await stop(started);
-        if (stopped.gone) ACTIVE.delete(started);
-        else console.error(`leftover: ${container}`);
-        const outcome = attached.ok
-            ? failed(`${attached.value} before the stop (${describeStop(stopped)}); log: ${logTail(started.log)}`)
-            : stopped.reading;
-        row("container stopped", outcome, () => true);
+        row("container stopped", await stop(started), () => true);
     }
 
     return rows;
 }
 
+// Host networking is the only podman mode on some hosts, and there the container's 127.0.0.1 is the host's: a Cockpit
+// already on the port would answer the HTTP probes for a container whose install has not finished. Two facts close
+// that: the port is free on the host before the run (else the run fails on its first row, before any sweep or any
+// container), and the rows after `identity` come only once cockpit-ws served the container's own token out of the
+// container's page directory, which no service outside the container can do.
 async function main(): Promise<number> {
     const scratch = mkdtempSync(join(tmpdir(), "cockpit-bluetooth-pkgtest-"));
     const leave = (): void => rmSync(scratch, { recursive: true, force: true });
@@ -463,18 +366,20 @@ async function main(): Promise<number> {
     // returns, or at the pending poll
     for (const signal of ["SIGINT", "SIGTERM"] as const) {
         process.on(signal, async () => {
-            for (const started of ACTIVE) {
-                const stopped = await stop(started);
-                if (stopped.gone) ACTIVE.delete(started);
-                else console.error(`leftover: ${started.container}`);
-            }
+            for (const started of ACTIVE) await stop(started);
             leave();
             process.exit(ACTIVE.size === 0 ? SIGNAL_EXIT[signal] : 1);
         });
     }
 
     try {
-        const checks: Check[] = [verdict("leftover containers of this checkout", sweep(), () => true)];
+        // a held port is an unidentified listener's: nothing is swept and nothing starts
+        const port = verdict(`port ${PORT} free on the host`, await portFree(PORT, "podman"), (text) => text === "free");
+        const checks: Check[] = [port];
+        if (port.passed) {
+            const swept = sweep("podman", LABELS, run, PROBE_TIMEOUT_MS);
+            checks.push(verdict(`leftover package-test containers on port ${PORT}`, swept, () => true));
+        }
         const distros = selected();
         checks.push(
             verdict(
@@ -484,10 +389,8 @@ async function main(): Promise<number> {
                 (list) => list.map((distro) => distro.name).join(", "),
             ),
         );
-        const port = verdict(`port ${PORT} free on the host`, await portFree(Number(PORT)), (text) => text === "free");
-        checks.push(port);
         const version = parse(
-            run("make", ["-C", REPO, "-s", "print-version"], PROBE_TIMEOUT_MS),
+            run("make", ["-C", ROOT, "-s", "print-version"], PROBE_TIMEOUT_MS),
             (output) => output.stdout,
         );
         if (distros.ok && port.passed) {
