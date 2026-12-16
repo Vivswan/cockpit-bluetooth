@@ -21,7 +21,11 @@ PODMAN ?= podman
 PODMAN_RUN_ARGS ?=
 RPM_IMAGE ?= registry.fedoraproject.org/fedora:42
 DEB_IMAGE ?= public.ecr.aws/docker/library/debian:trixie
-CONTAINER_RUN = $(PODMAN) run --rm $(PODMAN_RUN_ARGS) --volume $(CURDIR):/src --workdir /src
+
+# The checkout path single-quoted for the shell, an apostrophe closed and reopened, so the source mount sees it exactly.
+CHECKOUT_PATH := '$(subst ','\'',$(CURDIR))'
+
+CONTAINER_RUN = $(PODMAN) run --rm $(PODMAN_RUN_ARGS) --volume $(CHECKOUT_PATH):/src --workdir /src
 
 .DELETE_ON_ERROR:
 # The parent and the recursive production make both build dist/ and the node archive: the parent runs its recipes one at a time, so the submake never overlaps a sibling.
