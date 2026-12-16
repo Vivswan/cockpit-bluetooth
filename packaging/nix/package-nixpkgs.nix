@@ -15,7 +15,7 @@
   packageSrc ? null,
   cockpitCommit ? "755d9b71e39fdfafa50e6535efe349740dfc5974",
   cockpitLibHash ? "sha256-s+PSjgIz4vMt7tI6mi/p42xnJKi36MC8B90rVmPev8E=",
-  bunDepsHash ? "sha256-jCLKb7dAyqaTO+rp4wN5arvSUOIbUc0qPkT1B/ThYOI=",
+  bunDepsHash ? "sha256-SxaBcHl2CLI2ZJmXZaI0uD8iaNfKf2ruFLh/xCLjGOc=",
   extraUpdateArgs ? [ ],
 }:
 
