@@ -1,14 +1,17 @@
 FROM docker.io/library/debian:trixie
 
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends cockpit-ws cockpit-bridge cockpit-system python3-dbusmock bluez dbus python3-gi gir1.2-glib-2.0 util-linux systemd && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends cockpit-ws cockpit-bridge cockpit-system python3-dbusmock bluez dbus python3-gi gir1.2-glib-2.0 util-linux systemd sudo && rm -rf /var/lib/apt/lists/*
 
 # The plain user a HARNESS_USER=limited session runs as. It reaches org.bluez only through the bus policy the bluez
 # package installs, as on a real host, so the build fails here when that file is gone.
+# sudo carries a login session's switch to administrative access (HARNESS_SESSION=login in entrypoint.sh).
 RUN useradd --create-home limited && test -f /usr/share/dbus-1/system.d/bluetooth.conf
 
 ENV COCKPIT_WS=/usr/lib/cockpit/cockpit-ws
 COPY harness/container/entrypoint.sh /entrypoint.sh
+COPY harness/container/login.sh /login.sh
+COPY harness/container/world.sh /world.sh
 COPY fake-bluez/ /harness/
 
 EXPOSE 9090
