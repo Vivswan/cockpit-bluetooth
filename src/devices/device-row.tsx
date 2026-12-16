@@ -217,13 +217,16 @@ function RowView({
                             <KindBadge kind={deviceKind(device)} />
                         </FlexItem>
                     </Flex>
-                    <div className="pf-v6-u-font-family-monospace pf-v6-u-color-200" data-testid="device-address">
+                    <div
+                        className="pf-v6-u-font-family-monospace pf-v6-u-text-color-subtle"
+                        data-testid="device-address"
+                    >
                         {device.Address}
                     </div>
                 </Td>
                 <Td dataLabel={_("Status")} data-testid="device-status">
                     <div>{status.primary}</div>
-                    {status.secondary !== null && <div className="pf-v6-u-color-200">{status.secondary}</div>}
+                    {status.secondary !== null && <div className="pf-v6-u-text-color-subtle">{status.secondary}</div>}
                 </Td>
                 {columns.battery && (
                     <Td dataLabel={_("Battery")} data-testid="device-battery">

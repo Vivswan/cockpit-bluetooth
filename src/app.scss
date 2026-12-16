@@ -1,5 +1,8 @@
 @use "page.scss";
 @use "ct-card.scss";
+// PatternFly's utility classes (pf-v6-u-*) are not in Cockpit's page.scss; the page uses spacing and text ones.
+@use "@patternfly/patternfly/utilities/Spacing/spacing";
+@use "@patternfly/patternfly/utilities/Text/text";
 
 /* An address is selectable as one token. */
 .bluetooth-page [data-testid="device-address"],

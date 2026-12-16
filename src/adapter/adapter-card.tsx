@@ -263,7 +263,7 @@ function AdapterSettings({
             toggleContent={(expanded: boolean) => (
                 <span data-action="adapter-settings">
                     {_("Adapter settings")}
-                    {!expanded && <span className="pf-v6-u-ml-md pf-v6-u-color-200">{summary}</span>}
+                    {!expanded && <span className="pf-v6-u-ml-md pf-v6-u-text-color-subtle">{summary}</span>}
                 </span>
             )}
         >
