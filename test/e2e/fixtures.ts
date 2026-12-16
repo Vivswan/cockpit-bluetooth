@@ -1,24 +1,43 @@
 // cockpit-ws --local-session serves one browser session per container start, so a spec's tests share one page in
 // order. Each spec declares `test.describe.configure({ mode: "serial" })` itself: a failure then skips the rest of
 // that spec, whose page may be left in any state (Playwright restarts the worker after a failure).
-import { spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type BrowserContext, type Page, test as base, expect } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import {
+    type BrowserContext,
+    test as base,
+    expect,
+    type FrameLocator,
+    type Locator,
+    type Page,
+} from "@playwright/test";
 
-import { type SessionUser, parseSessionUser } from "../harness/container/session-user";
+import { parseSessionUser, type SessionUser } from "../harness/container/session-user";
+
+// Cockpit names each page frame cockpit1:<host>/<package>; the shell keeps other frames mounted beside it.
+const FRAME_NAME = "cockpit1:localhost/bluetooth";
+const PAGE_FRAME = `iframe[name="${FRAME_NAME}"]`;
 
 const BLUEZ_NAME = "org.bluez";
 const SYSTEMD_NAME = "org.freedesktop.systemd1";
 const BLUEZ_MOCK_IFACE = "org.bluez.Mock";
+// The template's own helpers (AddAdapter, AddDevice, ...) sit on /; test/fake-bluez's files put theirs (AddFixtureSet,
+// FailNext, ...) on /org/bluez.
+const HARNESS_PATH = "/org/bluez";
 
 /** Calls into one fake on the harness container's system bus: busctl against its well-known name. */
 interface Mock {
     call(path: string, iface: string, method: string, signature: string, ...args: string[]): string;
+    /** One property as busctl prints it, such as `b true`, `u 300` or `s "Test box"`; throws when the object lacks it. */
+    property(path: string, iface: string, name: string): string;
 }
 
 /** The fake BlueZ, which can also give up its bus name to show the page a stopped daemon, and take it back. */
 interface BluezMock extends Mock {
+    /** A method test/fake-bluez's files add on org.bluez.Mock at /org/bluez. */
+    harness(method: string, signature: string, ...args: string[]): string;
     releaseName(): void;
     claimName(): void;
 }
@@ -52,23 +71,51 @@ function harnessVariable(name: "HARNESS_ENGINE" | "HARNESS_CONTAINER" | "HARNESS
     return value;
 }
 
-/** busctl on the container's system bus; `call` returns the trimmed reply, `emit` broadcasts a signal. */
-function busctl(verb: "call" | "emit", ...args: string[]): string {
-    const container = harnessVariable("HARNESS_CONTAINER");
-    const command = ["exec", container, "busctl", "--system", verb, ...args];
-    const result = spawnSync(harnessVariable("HARNESS_ENGINE"), command, { encoding: "utf8" });
+/**
+ * busctl on the container's system bus: `call` returns the trimmed reply, `get-property` one value as busctl prints
+ * it, `emit` broadcasts a signal. `--` keeps a negative number, such as an RSSI, out of the options.
+ */
+function busctl(verb: "call" | "get-property" | "emit", ...args: string[]): string {
+    const argv = ["exec", harnessVariable("HARNESS_CONTAINER"), "busctl", "--system", "--", verb, ...args];
 
-    if (result.status !== 0) {
-        throw new Error(`busctl ${verb} ${args.join(" ")} failed: ${result.stderr}`);
-    }
+    return execFileSync(harnessVariable("HARNESS_ENGINE"), argv, { encoding: "utf8", stdio: "pipe" }).trim();
+}
 
-    return result.stdout.trim();
+/** The page's own frame inside Cockpit's shell. */
+export function pageFrame(page: Page): FrameLocator {
+    return page.frameLocator(PAGE_FRAME);
+}
+
+/**
+ * The box around a PatternFly input and its label, where a pointer lands on the label: a switch's own input is
+ * transparent (opacity 0, absolutely positioned), so a click aimed at it never reaches it.
+ */
+export function toggleOf(input: Locator): Locator {
+    return input.locator("..");
+}
+
+/**
+ * Axe over the page frame: it ran inside the frame (a `frame-tested` pass names the iframe; a frame axe could not
+ * reach lands under `incomplete` with no violations, which would read as clean) and found nothing serious or critical.
+ */
+export async function expectAccessible(page: Page): Promise<void> {
+    const scan = await new AxeBuilder({ page }).include(PAGE_FRAME).analyze();
+
+    const tested = scan.passes.find((result) => result.id === "frame-tested")?.nodes ?? [];
+    const testedFrames = tested.map((node) => node.target.flat().join(" "));
+    expect(testedFrames, "axe never ran inside the page frame").toContainEqual(expect.stringContaining(FRAME_NAME));
+
+    const severe = scan.violations
+        .filter((violation) => violation.impact === "serious" || violation.impact === "critical")
+        .map((violation) => `${violation.id}: ${violation.help}`);
+    expect(severe).toEqual([]);
 }
 
 function mockOf(destination: string): Mock {
     return {
         call: (path, iface, method, signature, ...args) =>
             busctl("call", destination, path, iface, method, signature, ...args),
+        property: (path, iface, name) => busctl("get-property", destination, path, iface, name),
     };
 }
 
@@ -78,6 +125,7 @@ function bluezMock(): BluezMock {
 
     return {
         ...mock,
+        harness: (method, signature, ...args) => mock.call(HARNESS_PATH, BLUEZ_MOCK_IFACE, method, signature, ...args),
         releaseName: () => {
             mock.call("/", BLUEZ_MOCK_IFACE, "ReleaseName", "");
         },
