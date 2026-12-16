@@ -27,9 +27,14 @@ const ignore = (): void => undefined;
 interface RowRequests {
     /** Devices pairing from this page right now: their row shows Cancel pairing instead of Pair. */
     readonly pairingBusy: ReadonlySet<ObjectPath>;
+    /** Those of them already bonded, whose pairing only finishes: their row offers no cancel. */
+    readonly pairingFinishing: ReadonlySet<ObjectPath>;
+    /** Those with a cancel on its way or done, which bluetoothd ends: their row offers no second cancel. */
+    readonly pairingCancelling: ReadonlySet<ObjectPath>;
     readonly onPair: (path: ObjectPath) => void;
     readonly onCancelPairing: (path: ObjectPath) => void;
-    readonly onDetails: (path: ObjectPath) => void;
+    /** Opens the device's details; without it, a row whose main action would be Details shows no main button. */
+    readonly onDetails: ((path: ObjectPath) => void) | undefined;
 }
 
 export interface DeviceListProps extends Partial<RowRequests> {
@@ -70,6 +75,8 @@ function GroupTable({
     bluez,
     actions,
     pairingBusy,
+    pairingFinishing,
+    pairingCancelling,
     onPair,
     onCancelPairing,
     onDetails,
@@ -96,6 +103,8 @@ function GroupTable({
                     columns={columns}
                     radioActions={radioActions}
                     pairingBusy={pairingBusy.has(path)}
+                    pairingFinishing={pairingFinishing.has(path)}
+                    pairingCancelling={pairingCancelling.has(path)}
                     onPair={onPair}
                     onCancelPairing={onCancelPairing}
                     onDetails={onDetails}
@@ -118,9 +127,11 @@ export function DeviceList({
     scanBar,
     bluez,
     pairingBusy = NO_PATHS,
+    pairingFinishing = NO_PATHS,
+    pairingCancelling = NO_PATHS,
     onPair = ignore,
     onCancelPairing = ignore,
-    onDetails = ignore,
+    onDetails,
 }: DeviceListProps): JSX.Element {
     const [search, setSearch] = useState("");
     const [hideUnnamed, setHideUnnamed] = useState(true);
@@ -172,7 +183,8 @@ export function DeviceList({
             />
         );
     } else {
-        const shared = { columns, batteries, radioActions, bluez, actions, pairingBusy, onPair, onCancelPairing };
+        const requests = { pairingBusy, pairingFinishing, pairingCancelling, onPair, onCancelPairing };
+        const shared = { columns, batteries, radioActions, bluez, actions, ...requests };
         body = (
             <>
                 {groups.paired.length > 0 && (

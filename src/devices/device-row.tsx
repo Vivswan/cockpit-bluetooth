@@ -54,10 +54,15 @@ export interface DeviceRowProps {
 
     /** This page started pairing this device and it has not ended; the row offers Cancel pairing. */
     readonly pairingBusy: boolean;
+    /** The device is bonded and the pairing only finishes: the row says so and offers no cancel. */
+    readonly pairingFinishing: boolean;
+    /** A cancel is on its way or done and bluetoothd ends the pairing: the row says so and offers no second cancel. */
+    readonly pairingCancelling: boolean;
 
     readonly onPair: (path: ObjectPath) => void;
     readonly onCancelPairing: (path: ObjectPath) => void;
-    readonly onDetails: (path: ObjectPath) => void;
+    /** Opens the details; while the page supplies none, a row whose main action is Details shows no main button. */
+    readonly onDetails: ((path: ObjectPath) => void) | undefined;
 
     /** The device's action as the list keeps it, and the way to run, repeat and dismiss one. */
     readonly action: DeviceActionState;
@@ -76,7 +81,8 @@ type RowViewProps = Pick<
     readonly status: StatusWords;
     readonly main: MainAction;
     readonly menu: readonly JSX.Element[];
-    readonly onMain: () => void;
+    /** Runs the main action; undefined when the page supplies no handler for it, so no main button shows. */
+    readonly onMain: (() => void) | undefined;
 };
 
 function addressBody(device: Device1, sentence: string): JSX.Element {
@@ -199,9 +205,18 @@ function RowView({
                 <Td dataLabel={_("Device")}>
                     <Flex alignItems={{ default: "alignItemsCenter" }} spaceItems={{ default: "spaceItemsSm" }}>
                         <FlexItem>
-                            <Button variant="link" isInline onClick={() => onDetails(path)} data-testid="device-name">
-                                {name}
-                            </Button>
+                            {onDetails === undefined ? (
+                                <span data-testid="device-name">{name}</span>
+                            ) : (
+                                <Button
+                                    variant="link"
+                                    isInline
+                                    onClick={() => onDetails(path)}
+                                    data-testid="device-name"
+                                >
+                                    {name}
+                                </Button>
+                            )}
                         </FlexItem>
                         <FlexItem>
                             <KindBadge kind={deviceKind(device)} />
@@ -227,11 +242,13 @@ function RowView({
                 )}
                 <Td isActionCell>
                     <Flex spaceItems={{ default: "spaceItemsSm" }} flexWrap={{ default: "nowrap" }}>
-                        <FlexItem>
-                            <Button variant="secondary" isDisabled={busy} onClick={onMain} data-action={main}>
-                                {MAIN_ACTION_LABELS[main]}
-                            </Button>
-                        </FlexItem>
+                        {onMain !== undefined && (
+                            <FlexItem>
+                                <Button variant="secondary" isDisabled={busy} onClick={onMain} data-action={main}>
+                                    {MAIN_ACTION_LABELS[main]}
+                                </Button>
+                            </FlexItem>
+                        )}
                         <FlexItem>
                             <RowMenu name={name} items={menu} menuRef={menuRef} />
                         </FlexItem>
@@ -290,10 +307,11 @@ function useRowFocus(path: ObjectPath): {
 
 /** One device as a table body: its row, and a second row for its failure alert when there is one. */
 export function DeviceRow(props: DeviceRowProps): JSX.Element {
-    const { path, device, radioActions, pairingBusy, onPair, onCancelPairing, onDetails, actions, bluez } = props;
+    const { path, device, radioActions, pairingBusy, pairingFinishing, pairingCancelling } = props;
+    const { onPair, onCancelPairing, onDetails, actions, bluez } = props;
     const dialogs = useDialogs();
     const name = deviceName(device) ?? _("Unnamed device");
-    const context: RowContext = { radioActions, pairingHere: pairingBusy };
+    const context: RowContext = { radioActions, pairingHere: pairingBusy, pairingFinishing, pairingCancelling };
     const main = mainAction(device, context);
     const busy = props.action.kind === "busy";
     const { body, menu: menuRef, ask } = useRowFocus(path);
@@ -307,7 +325,7 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
         run(what, () => bluez.call(path, DEVICE_IFACE, method, [], CONNECTION_TIMEOUT_MS));
 
     const mainHandlers: Readonly<Record<MainAction, () => unknown>> = {
-        details: () => onDetails(path),
+        details: () => onDetails?.(path),
         "cancel-pairing": () => onCancelPairing(path),
         pair: () => onPair(path),
         unblock: () => setFlag(_("Unblock"), "Blocked", false),
@@ -336,9 +354,14 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
     };
 
     const menu = [
-        <DropdownItem key="details" onClick={() => onDetails(path)} data-action="details">
-            {_("Details")}
-        </DropdownItem>,
+        // without a details handler from the page, the item would do nothing
+        ...(onDetails === undefined
+            ? []
+            : [
+                  <DropdownItem key="details" onClick={() => onDetails(path)} data-action="details">
+                      {_("Details")}
+                  </DropdownItem>,
+              ]),
         <DropdownItem
             key="trust"
             isDisabled={busy}
@@ -374,7 +397,7 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
             status={statusWords(device, context)}
             main={main}
             menu={menu}
-            onMain={() => void mainHandlers[main]()}
+            onMain={main === "details" && onDetails === undefined ? undefined : () => void mainHandlers[main]()}
         />
     );
 }

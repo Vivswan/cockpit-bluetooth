@@ -4,7 +4,7 @@ import { describe, expect, mock, test } from "bun:test";
 
 mock.module("cockpit", () => ({ default: { gettext: (text: string) => text } }));
 
-const { mainAction } = await import("../../../src/devices/row-state");
+const { mainAction, statusWords } = await import("../../../src/devices/row-state");
 
 const ON = { radioActions: true, pairingHere: false };
 
@@ -34,11 +34,36 @@ describe("mainAction", () => {
             { ...ON, pairingHere: true },
             "cancel-pairing",
         ],
+        [
+            "pairing started here, device bonded: nothing to cancel, not yet Connect",
+            { Blocked: false, Connected: false, Paired: true },
+            { ...ON, pairingHere: true, pairingFinishing: true },
+            "details",
+        ],
+        [
+            "pairing started here, a cancel on its way or done: nothing to cancel twice",
+            { Blocked: false, Connected: false, Paired: false },
+            { ...ON, pairingHere: true, pairingCancelling: true },
+            "details",
+        ],
         ["blocked while still connected", { Blocked: true, Connected: true, Paired: true }, ON, "unblock"],
         ["connected but unpaired", { Blocked: false, Connected: true, Paired: false }, ON, "disconnect"],
         ["paired and disconnected", { Blocked: false, Connected: false, Paired: true }, ON, "connect"],
         ["unpaired and disconnected", { Blocked: false, Connected: false, Paired: false }, ON, "pair"],
     ] as const)("%s", (_name, device, context, expected) => {
         expect(mainAction(device, context)).toBe(expected);
+    });
+});
+
+describe("statusWords", () => {
+    const DEVICE = { Blocked: false, Connected: false, Trusted: false };
+
+    test.each([
+        ["pairing started here", { pairingHere: true }, "Pairing..."],
+        ["device bonded, pairing finishing", { pairingHere: true, pairingFinishing: true }, "Paired. Finishing..."],
+        ["cancel on its way or done", { pairingHere: true, pairingCancelling: true }, "Cancelling..."],
+        ["not pairing here", { pairingHere: false }, "Disconnected"],
+    ] as const)("%s", (_name, context, primary) => {
+        expect(statusWords(DEVICE, context).primary).toBe(primary);
     });
 });

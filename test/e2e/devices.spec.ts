@@ -267,7 +267,11 @@ test("a device known by address alone hides behind Hide unnamed devices", async 
     await expect(rows).toHaveCount(FIXTURE_ROWS);
 });
 
-test("powering off reports the connected-device count and leaves every row with Details", async ({ page }) => {
+// Powered off, a row's main action would be Details; this page supplies no details handler, so no main button
+// shows and only the menu toggle stays.
+test("powering off reports the connected-device count and leaves every row with its menu and no main action", async ({
+    page,
+}) => {
     const frame = pageFrame(page);
     const card = frame.getByTestId("adapter-card");
     const power = card.locator('[data-action="power"]');
@@ -278,7 +282,18 @@ test("powering off reports the connected-device count and leaves every row with 
     await expect(confirm).toContainText("1 connected device will disconnect.");
     await confirm.locator('[data-action="confirm"]').click();
     await expect(card).toHaveAttribute("data-powered", "false");
-    await expect(frame.locator('[data-testid="device-row"] [data-action="details"]')).toHaveCount(FIXTURE_ROWS);
+    await expect(frame.getByTestId("device-row")).toHaveCount(FIXTURE_ROWS);
+    await expect(frame.locator('[data-testid="device-row"] [data-action="menu"]')).toHaveCount(FIXTURE_ROWS);
+    await expect(frame.locator('[data-testid="device-row"] button[data-action]:not([data-action="menu"])')).toHaveCount(
+        0,
+    );
+    // the name is plain text, not a link to details, and the menu offers no Details item
+    await expect(frame.locator('[data-testid="device-row"] span[data-testid="device-name"]')).toHaveCount(FIXTURE_ROWS);
+    await expect(frame.locator('[data-testid="device-row"] button[data-testid="device-name"]')).toHaveCount(0);
+    await keyboard.locator('[data-action="menu"]').click();
+    await expect(frame.locator('[data-action="trust"], [data-action="untrust"]').first()).toBeVisible();
+    await expect(frame.locator('[data-action="details"]')).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await expect(keyboard).toHaveAttribute("data-connected", "false");
 
     await toggleOf(power).click();

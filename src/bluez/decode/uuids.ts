@@ -1,33 +1,36 @@
 // Service UUIDs as the page shows them: normalised to lowercase 128-bit, with a label for the 16-bit numbers a
 // Bluetooth page meets most, shown verbatim otherwise. The labels follow the SIG's names where those read as words.
 
+// Marks a label for the translation catalog; the page translates it where it shows it (cockpit.gettext).
+const N_ = (text: string): string => text;
+
 const BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb";
 const SHORT_UUID = /^(?:0x)?([0-9a-f]{4}|[0-9a-f]{8})$/;
 const FULL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LABELS: ReadonlyMap<string, string> = new Map([
-    ["1101", "Serial Port"],
-    ["1105", "OBEX Object Push"],
-    ["1106", "OBEX File Transfer"],
-    ["1108", "Headset"],
-    ["110a", "Audio Source"],
-    ["110b", "Audio Sink"],
-    ["110c", "A/V Remote Control Target"],
-    ["110e", "A/V Remote Control"],
-    ["110f", "A/V Remote Control Controller"],
-    ["1112", "Headset Audio Gateway"],
-    ["111e", "Hands-Free"],
-    ["111f", "Hands-Free Audio Gateway"],
-    ["1124", "Human Interface Device"],
-    ["1131", "Headset HS"],
-    ["1200", "PnP Information"],
-    ["1800", "Generic Access"],
-    ["1801", "Generic Attribute"],
-    ["180a", "Device Information"],
-    ["180d", "Heart Rate"],
-    ["180f", "Battery"],
-    ["1812", "HID over GATT"],
-    ["1844", "Volume Control"],
-    ["1850", "Published Audio Capabilities"],
+    ["1101", N_("Serial Port")],
+    ["1105", N_("OBEX Object Push")],
+    ["1106", N_("OBEX File Transfer")],
+    ["1108", N_("Headset")],
+    ["110a", N_("Audio Source")],
+    ["110b", N_("Audio Sink")],
+    ["110c", N_("A/V Remote Control Target")],
+    ["110e", N_("A/V Remote Control")],
+    ["110f", N_("A/V Remote Control Controller")],
+    ["1112", N_("Headset Audio Gateway")],
+    ["111e", N_("Hands-Free")],
+    ["111f", N_("Hands-Free Audio Gateway")],
+    ["1124", N_("Human Interface Device")],
+    ["1131", N_("Headset HS")],
+    ["1200", N_("PnP Information")],
+    ["1800", N_("Generic Access")],
+    ["1801", N_("Generic Attribute")],
+    ["180a", N_("Device Information")],
+    ["180d", N_("Heart Rate")],
+    ["180f", N_("Battery")],
+    ["1812", N_("HID over GATT")],
+    ["1844", N_("Volume Control")],
+    ["1850", N_("Published Audio Capabilities")],
 ]);
 
 export const UUID_AUDIO_SOURCE = "0000110a-0000-1000-8000-00805f9b34fb";

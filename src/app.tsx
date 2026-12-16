@@ -21,6 +21,8 @@ import { installBluez, useInstallAvailable } from "./host/install";
 import { type RadioState, useRadioState } from "./host/rfkill";
 import { type BluetoothService, useBluetoothService, viewServiceLogs } from "./host/service";
 import { type HostState, hostState, type ServiceOffer } from "./host/state";
+import { AnswerHereSwitch } from "./pairing/answer-here";
+import { PairingProvider, usePairing } from "./pairing/pairing";
 import { ActionAlert, useAction } from "./ui/action-alert";
 
 const _ = cockpit.gettext;
@@ -203,19 +205,19 @@ function HostPanel({
     }
 }
 
-function ReadyPage({
-    bluez,
-    adapter,
-    onSelect,
-}: {
+interface ReadyProps {
     readonly bluez: Bluez;
     readonly adapter: ObjectPath;
     readonly onSelect: (path: ObjectPath) => void;
-}): JSX.Element {
+}
+
+/** The adapter card and the device list, with this session's pairing agent behind the rows' Pair. */
+function ReadyContent({ bluez, adapter, onSelect }: ReadyProps): JSX.Element {
     const record = bluez.adapters.get(adapter);
     const powered = record?.Powered ?? false;
     const radio = useRadioState(adapter, powered);
     const scan = useScan(bluez.adapters, adapter);
+    const pairing = usePairing();
 
     if (record === undefined) {
         return <EmptyStatePanel loading title={_("Loading Bluetooth...")} />;
@@ -238,6 +240,7 @@ function ReadyPage({
                         connectedDevices={connectedDevices}
                         radioBlocked={radioOff}
                         beforePowerOff={scan.stop}
+                        pairableExtra={<AnswerHereSwitch />}
                         bluez={bluez}
                     />
                 </StackItem>
@@ -260,11 +263,25 @@ function ReadyPage({
                         radioActions={radioActions}
                         scanning={scan.display.kind === "scanning" && scan.display.ours}
                         scanBar={<ScanBar scan={scan} powered={radioActions} />}
+                        pairingBusy={pairing.busy}
+                        pairingFinishing={pairing.finishing}
+                        pairingCancelling={pairing.cancelling}
+                        onPair={pairing.pair}
+                        onCancelPairing={pairing.cancel}
                         bluez={bluez}
                     />
                 </StackItem>
             </Stack>
         </div>
+    );
+}
+
+/** The ready state: the pairing helper runs while bluetoothd and an adapter exist, and stops with them. */
+function ReadyPage(props: ReadyProps): JSX.Element {
+    return (
+        <PairingProvider>
+            <ReadyContent {...props} />
+        </PairingProvider>
     );
 }
 
