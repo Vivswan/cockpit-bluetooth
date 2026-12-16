@@ -49,6 +49,7 @@
         in
         {
           package = pkgs.cockpit-bluetooth;
+          vm = pkgs.testers.runNixOSTest ./test/harness/nixos-vm/test.nix;
         }
       );
 
