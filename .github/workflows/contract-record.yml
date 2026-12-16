@@ -1,0 +1,62 @@
+# Records real bluetoothd's answers to the contract's scenarios (test/contract, issue #13), dispatched by hand or called
+# by another workflow. The host-bluez tier prepares a hosted runner and leaves its two btvirt controllers up, record.py
+# asks the scenarios on the runner's own bluetoothd, and the recording goes up as the contract-recording artifact and
+# into the step summary.
+#
+# This file is repo-owned. The runner's kernel decides: an AWS-backed ubuntu-latest has no Bluetooth, and the tier's
+# visible skip skips the recording too, with `recorded` false for a caller.
+
+name: Contract Recording
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      recorded:
+        description: Whether the contract-recording artifact was uploaded; false on a runner kernel without Bluetooth.
+        value: ${{ jobs.record.outputs.recorded }}
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    # The upload's artifact-id is empty when the step was skipped or failed, so the output says what reached the caller.
+    outputs:
+      recorded: ${{ steps.upload.outputs.artifact-id != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      # The whole host tier first, so a recording comes only from a runner where the real-BlueZ checks pass; --keep
+      # leaves btvirt up and names hci1's address for the recorder. The runner is discarded with the job.
+      - id: controllers
+        run: bun test/harness/host-bluez/check.mts --keep
+      # The command the release VM's server node will run as well: the system python3 with python3-dbus, as root for
+      # the rfkill scenario (util-linux's rfkill). bluetoothd's bus policy (src/bluetooth.conf, the default context)
+      # needs no root.
+      - name: Record the answers
+        if: steps.controllers.outputs.btvirt == 'kept'
+        env:
+          PEER_ADDRESS: ${{ steps.controllers.outputs.peer-address }}
+        run: |
+          sudo apt-get install -y --no-install-recommends python3-dbus rfkill
+          sudo python3 test/contract/record.py --out "$RUNNER_TEMP/contract-recording" --peer-address "$PEER_ADDRESS"
+      - name: Show the recording
+        if: steps.controllers.outputs.btvirt == 'kept'
+        run: |
+          recording=$(cat "$RUNNER_TEMP"/contract-recording/bluez-*.json)
+          printf '~~~json\n%s\n~~~\n' "$recording" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        if: steps.controllers.outputs.btvirt == 'kept'
+        with:
+          name: contract-recording
+          path: ${{ runner.temp }}/contract-recording/
+          if-no-files-found: error

@@ -4,9 +4,10 @@
 // facts the page relies on asserted over D-Bus with busctl. One bluetoothctl session holds the discovery for the whole
 // scan, because BlueZ stops a discovery when the D-Bus client that started it disconnects; the client's text is
 // diagnostic only. Needs passwordless sudo. A kernel built without Bluetooth skips the run with a visible row; a kernel
-// with Bluetooth that cannot load hci_vhci fails it.
+// with Bluetooth that cannot load hci_vhci fails it. Under --keep a passing run leaves btvirt up for the contract
+// recorder (test/contract) and names the kept controllers and hci1's address as step outputs.
 
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import {
     type Check,
@@ -24,6 +25,7 @@ import {
 import { inventoryOf } from "../busctl";
 import { type Exit, expectedShutdown, ScanClient, sessionVerdict, showExit } from "./session";
 
+const KEEP_FLAG = "--keep";
 const CONTROLLERS = 2;
 const HCI0 = "/org/bluez/hci0";
 const HCI1 = "/org/bluez/hci1";
@@ -41,6 +43,12 @@ const PROC_CONFIG = "/proc/config.gz";
 const BLUETOOTH_BUILT = /^CONFIG_BT=[ym]$/;
 const NO_BLUETOOTH_KERNEL = "skipped: runner kernel without Bluetooth (AWS-backed runner)";
 const BLUETOOTH_ABSENT = "CONFIG_BT absent from the kernel config";
+
+/** A step output for the GitHub Actions step running this script; nothing happens outside one. */
+function stepOutput(name: string, value: string): void {
+    const file = process.env.GITHUB_OUTPUT;
+    if (file !== undefined) appendFileSync(file, `${name}=${value}\n`);
+}
 
 function sudo(args: string[], timeoutMs = COMMAND_TIMEOUT_MS): Reading<string> {
     return parse(run("sudo", args, timeoutMs), (output) => output.stdout);
@@ -112,6 +120,12 @@ function forget(target: string): Reading<string> {
     return parse(sudo(["busctl", "call", "org.bluez", HCI0, ADAPTER, "RemoveDevice", "o", device]), () => "removed");
 }
 
+/** What the scan step found: its rows, and hci1's address once every row passed, else "". */
+interface Scan {
+    rows: Check[];
+    peer: string;
+}
+
 /** A subprocess's exit once Bun has seen it; pending while it still runs. */
 function exitOf(child: Bun.Subprocess): Reading<Exit> {
     if (child.exitCode === null && child.signalCode === null) return pending("still running");
@@ -181,13 +195,13 @@ async function stopScan(client: ScanClient): Promise<Check> {
     return stopped.passed ? closed : failedRow(closed.name, `${stopped.result}; ${closed.result}`);
 }
 
-/** A scan on hci0 finds hci1: hci0 forgets a remembered peer first, so a fresh discovery is what brings it back. */
-async function assertScanSeesHci1(): Promise<Check[]> {
+/** A scan on hci0 finds hci1: hci0 forgets a remembered peer first, so a fresh discovery is what brings it back; hci1's address rides along for a recorder that follows. */
+async function assertScanSeesHci1(): Promise<Scan> {
     const hci0 = address(HCI0);
-    if (!hci0.ok) return [verdict("hci0 address", hci0, () => true)];
+    if (!hci0.ok) return { rows: [verdict("hci0 address", hci0, () => true)], peer: "" };
 
     const hci1 = address(HCI1);
-    if (!hci1.ok) return [verdict("hci1 address", hci1, () => true)];
+    if (!hci1.ok) return { rows: [verdict("hci1 address", hci1, () => true)], peer: "" };
 
     const target = hci1.value;
     const list = (value: string[]): string => value.join(", ") || "(nothing)";
@@ -196,14 +210,14 @@ async function assertScanSeesHci1(): Promise<Check[]> {
     if (known.ok && known.value.includes(target)) {
         const forgotten = verdict(`hci0 forgets hci1 (${target})`, forget(target), () => true);
         rows.push(forgotten);
-        if (!forgotten.passed) return rows;
+        if (!forgotten.passed) return { rows, peer: "" };
 
         known = knownToHci0();
     }
 
     const absent = verdict("hci1 absent from hci0 before the scan", known, (value) => !value.includes(target), list);
     rows.push(absent);
-    if (!absent.passed) return rows;
+    if (!absent.passed) return { rows, peer: "" };
 
     const client = await startScan(hci0.value);
     const discovering = await awaitProperty(HCI0, "Discovering", true);
@@ -214,7 +228,7 @@ async function assertScanSeesHci1(): Promise<Check[]> {
     }
 
     rows.push(await stopScan(client));
-    return rows;
+    return { rows, peer: rows.every((row) => row.passed) ? target : "" };
 }
 
 function startBtvirt(): Bun.Subprocess {
@@ -268,9 +282,10 @@ function prepare(): Check[] {
     return rows;
 }
 
-/** The steps on the virtual controllers, in order; each gated on every row before it, btvirt stopped whatever happens. */
-async function exercise(): Promise<Check[]> {
+/** The steps on the virtual controllers, in order; each gated on every row before it. btvirt is stopped whatever happens, except under `keep` once the whole list passed with hci1's address in hand: then it stays up for the recorder. */
+async function exercise(keep: boolean): Promise<Scan> {
     const btvirt = startBtvirt();
+    let peer = "";
     const steps: (() => Promise<Check | Check[]>)[] = [
         awaitControllers,
         async () =>
@@ -286,28 +301,45 @@ async function exercise(): Promise<Check[]> {
         () => assertProperty(HCI1, "Powered"),
         () => assertProperty(HCI0, "Discoverable"),
         () => assertProperty(HCI1, "Discoverable"),
-        assertScanSeesHci1,
+        async () => {
+            const scan = await assertScanSeesHci1();
+            peer = scan.peer;
+            return scan.rows;
+        },
     ];
     const rows: Check[] = [];
+    let completed = false;
     try {
         for (const step of steps) {
             const result = await step();
             rows.push(...(Array.isArray(result) ? result : [result]));
             if (!rows.every((row) => row.passed)) break;
         }
+        completed = true;
     } finally {
-        rows.push(await stopBtvirt(btvirt));
+        // a loop that threw, or stopped on a failed row, never keeps btvirt; nor does one that passed without the address
+        if (keep && completed && peer !== "" && rows.every((row) => row.passed)) {
+            rows.push(verdict("btvirt kept for the recorder", ok(`pid ${btvirt.pid}, hci1 ${peer}`), () => true));
+        } else {
+            peer = "";
+            rows.push(await stopBtvirt(btvirt));
+            if (keep && completed && rows.every((row) => row.passed)) {
+                rows.push(failedRow("btvirt kept for the recorder", "hci1's address was not read"));
+            }
+        }
     }
 
-    return rows;
+    return { rows, peer };
 }
 
 async function main(): Promise<number> {
+    const keep = process.argv.includes(KEEP_FLAG);
     const bluetooth = bluetoothConfigLine();
     if (bluetooth.ok && !BLUETOOTH_BUILT.test(bluetooth.value)) {
         const skipped = `${NO_BLUETOOTH_KERNEL}: ${bluetooth.value}`;
         console.log(`::notice::${skipped}`);
         report([verdict("kernel CONFIG_BT", ok(skipped), () => true)]);
+        if (keep) stepOutput("btvirt", "skipped");
         return 0;
     }
 
@@ -325,10 +357,17 @@ async function main(): Promise<number> {
 
     if (checks.every((check) => check.passed)) checks.push(await awaitBluez());
 
-    if (checks.every((check) => check.passed)) checks.push(...(await exercise()));
+    const exercised = checks.every((check) => check.passed) ? await exercise(keep) : { rows: [], peer: "" };
+    checks.push(...exercised.rows);
 
     report(checks);
-    return checks.every((check) => check.passed) ? 0 : 1;
+    const passed = checks.every((check) => check.passed);
+    if (keep && passed) {
+        stepOutput("btvirt", "kept");
+        stepOutput("peer-address", exercised.peer);
+    }
+
+    return passed ? 0 : 1;
 }
 
 process.exit(await main());
