@@ -9,9 +9,8 @@
 import { randomBytes } from "node:crypto";
 import { dequal } from "dequal/lite";
 
-import type { Attached } from "../../test/harness/container/capture";
+import { type Attached, containerId, unknownContainer, waitForReady } from "../../test/harness/attached";
 import { type Engine, type HarnessImage, READY_TIMEOUT_MS, READY_URL, ROOT, RUN_KNOBS, type RunKnobs, runArgs } from "../../test/harness/container/engine";
-import { containerId, unknownContainer, waitForReady } from "../../test/harness/container/lifecycle";
 import type { SessionUser } from "../../test/harness/container/session-user";
 import { SYSFS_CLASS_IN_CONTAINER } from "../../test/harness/container/sysfs";
 import { describe } from "../../test/harness/describe";

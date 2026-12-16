@@ -17,9 +17,17 @@ import { mkdtempDisposableSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 
+import {
+    CONTAINER_LOG,
+    keepLog,
+    LOG_TAIL_LINES,
+    logTail,
+    startCaptured,
+    stopContainer,
+    waitForReady,
+} from "../attached";
 import { describe } from "../describe";
 import { run } from "../reading";
-import { CONTAINER_LOG, keepLog, LOG_TAIL_LINES, logTail, startCaptured } from "./capture";
 import {
     BASE_URL,
     buildImage,
@@ -34,7 +42,6 @@ import {
     step,
     USER,
 } from "./engine";
-import { stopContainer, waitForReady } from "./lifecycle";
 import { fillSysfsClass, SYSFS_CLASS_IN_CONTAINER } from "./sysfs";
 
 const SPEC_DIR = join(ROOT, "test", "e2e");

@@ -1,18 +1,56 @@
-// The e2e container's two decisions without an engine: a fake `run` answers the inspects and the stop, a fake client
-// ends when told. The rule under test: the verdict reads the container's state by id and the client's end, never the
-// stop's result, and a command that did not complete decides nothing.
+// What the harness runners stand on when a container dies, without an engine: the child's output is in the parent's
+// file once the child exited, however fast it left (a follower started after the fact missed exactly that), the tail a
+// failure shows is the file's last lines, and the two decisions over a fake `run` that answers the inspects and the
+// stop and a fake client that ends when told. The rule under test: the verdict reads the container's state by id and
+// the client's end, never the stop's result, and a command that did not complete decides nothing. A shell child
+// stands in for the container in the capture tests; the capture is the same code path.
 import { expect, test } from "bun:test";
-import { mkdtempDisposableSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import type { Attached } from "../../../harness/container/capture";
-import { stopContainer, type Teardown, waitForReady } from "../../../harness/container/lifecycle";
-import { failed, ok, type Output, type Reading } from "../../../harness/reading";
+import {
+    type Attached,
+    CONTAINER_LOG,
+    keepLog,
+    LOG_TAIL_LINES,
+    logTail,
+    startCaptured,
+    stopContainer,
+    type Teardown,
+    waitForReady,
+} from "../../harness/attached";
+import { failed, ok, type Output, type Reading } from "../../harness/reading";
 
+const LAST_WORDS = "bridge: connection closed, leaving";
 const ID = "0123456789ab";
 const NO_SUCH = "podman container inspect: exit 125: Error: no such container";
 const NO_SUCH_TIMED_OUT = "podman container inspect: timed out after 200 ms Error: no such container";
+
+test("a child that exits at once leaves its last stderr line in the kept log", async () => {
+    using scratch = mkdtempDisposableSync(join(tmpdir(), "cockpit-bluetooth-capture-"));
+    const log = join(scratch.path, "run.log");
+    const child = startCaptured(["sh", "-c", `echo starting; echo "${LAST_WORDS}" >&2; exit 3`], log);
+
+    expect(await child.exited).toBe(3);
+    const kept = keepLog(log, join(scratch.path, "artifacts"));
+
+    expect(kept).toBe(join(scratch.path, "artifacts", CONTAINER_LOG));
+    expect(readFileSync(kept, "utf8")).toBe(`starting\n${LAST_WORDS}\n`);
+});
+
+test("the failure tail is the log's last LOG_TAIL_LINES lines", () => {
+    using scratch = mkdtempDisposableSync(join(tmpdir(), "cockpit-bluetooth-capture-"));
+    const log = join(scratch.path, "run.log");
+    const total = LOG_TAIL_LINES + 10;
+    writeFileSync(log, `${Array.from({ length: total }, (_line, index) => `line ${index + 1}`).join("\n")}\n`);
+
+    const tail = logTail(log).split("\n");
+
+    expect(tail).toHaveLength(LOG_TAIL_LINES);
+    expect(tail[0]).toBe("line 11");
+    expect(tail.at(-1)).toBe(`line ${total}`);
+});
 
 /** A client that ends when `end` is called, as the attached engine client does when its container stops. */
 function fakeClient(): { client: Attached; end: (code: number) => void } {

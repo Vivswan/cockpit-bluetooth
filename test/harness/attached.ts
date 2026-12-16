@@ -1,20 +1,34 @@
 /// <reference types="bun" />
-// The e2e container's two decisions, each a function of what it is handed, so the unit tests run them without an
-// engine: readiness (the page answered 200 before the deadline and before the client's end) and teardown (the
-// container was running, the client has exited by the post-stop deadline, nothing is left). The engine's commands
-// come in as `run`.
+// A container run attached, as the harness runners share it: the child's two output streams in a file this process
+// owns, so the log is kept however the container ends, and the two decisions, each a function of what it is handed,
+// so the unit tests run them without an engine: readiness (the page answered 200 before the deadline and before the
+// client's end) and teardown (the container was running, the client has exited by the post-stop deadline, nothing is
+// left). The engine's commands come in as `run`.
+//
+// The child writes the log file itself, so it is whole once the child exited, and the tail and the copy beside a
+// spec's artifacts are read after that.
 
-import { readFileSync } from "node:fs";
+import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
-import { describe } from "../describe";
-import type { Output, Reading } from "../reading";
-import { type Attached, exitOf } from "./capture";
+import { describe } from "./describe";
+import type { Output, Reading } from "./reading";
+
+export const CONTAINER_LOG = "container.log";
+export const LOG_TAIL_LINES = 40;
+const FIRST_DELAY_MS = 100;
+const MAX_DELAY_MS = 1_000;
+
+/** What the decisions read of the attached client; a Bun.Subprocess has it all, and the unit tests fake it. */
+export interface Attached {
+    readonly exitCode: number | null;
+    readonly signalCode: number | string | null;
+    readonly exited: Promise<number>;
+    kill(signal: "SIGTERM"): void;
+}
 
 /** reading.ts's `run`: a command to completion as a reading. */
 type Run = (command: string, args: string[], timeoutMs: number) => Reading<Output>;
-
-const FIRST_DELAY_MS = 100;
-const MAX_DELAY_MS = 1_000;
 
 export interface Readiness {
     readonly url: string;
@@ -39,6 +53,41 @@ export interface Teardown {
 export interface TornDown {
     readonly problems: readonly string[];
     readonly notes: readonly string[];
+}
+
+/** Starts `argv` with stdout and stderr on `log`; the parent's descriptor closes once the child holds its own. */
+export function startCaptured(argv: readonly string[], log: string): Bun.Subprocess {
+    const fd = openSync(log, "w");
+    try {
+        return Bun.spawn([...argv], { stdin: "ignore", stdout: fd, stderr: fd });
+    } finally {
+        closeSync(fd);
+    }
+}
+
+/** The child's end as text (`exit 1`, `exit SIGKILL`), or null while it runs. */
+function exitOf(child: Pick<Attached, "exitCode" | "signalCode">): string | null {
+    if (child.exitCode === null && child.signalCode === null) return null;
+
+    return `exit ${child.exitCode ?? child.signalCode}`;
+}
+
+/** The log's last LOG_TAIL_LINES lines, the ones a failure shows. */
+export function logTail(log: string): string {
+    return readFileSync(log, "utf8").trimEnd().split("\n").slice(-LOG_TAIL_LINES).join("\n");
+}
+
+/**
+ * Copies the whole log beside a spec's artifacts, where Playwright's own land.
+ *
+ * @returns the copy's path
+ */
+export function keepLog(log: string, artifacts: string): string {
+    const kept = join(artifacts, CONTAINER_LOG);
+    mkdirSync(artifacts, { recursive: true });
+    copyFileSync(log, kept);
+
+    return kept;
 }
 
 /** True when the client ended within `ms`, false when the delay passed first. */
