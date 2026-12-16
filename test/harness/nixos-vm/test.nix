@@ -1,11 +1,37 @@
-{ pkgs, ... }:
+# Three NixOS nodes: the server runs the page on its real Cockpit over real bluetoothd with a btvirt controller, the
+# peer is a second btvirt controller the server pairs with, and the client runs the browser suite (test/e2e) against
+# the server with HARNESS_REAL_BLUEZ=1, one playwright run per spec file, then prints the per-spec table and copies
+# the reports to $out/e2e. drive.py pairs through the page first, until the suite's pairing spec
+# covers that on real BlueZ.
+{ pkgs, lib, ... }:
 
 let
   port = 7890;
   origin = "https://server:${toString port}";
   btvirtPort = 45550;
   airPort = 45551;
-  stage = "page";
+  stage = "pair";
+  # user-account.nix's user; the fixtures preselect administrative access at the login, as the container's root has it
+  login = "alice:foobar";
+  specs = lib.pipe (builtins.readDir ../../e2e) [
+    (lib.filterAttrs (name: kind: kind == "regular" && lib.hasSuffix ".spec.ts" name))
+    builtins.attrNames
+    (map (lib.removeSuffix ".spec.ts"))
+  ];
+  browsers = import ./browsers.nix { inherit pkgs lib; };
+  # The suite as the client runs it: the repository's tests beside the dependency tree the package build vendors.
+  suite = pkgs.runCommand "cockpit-bluetooth-e2e" { } ''
+    mkdir -p "$out"
+    cp -r ${../../..}/{package.json,playwright.config.ts,tsconfig.json,test} "$out"/
+    ln -s ${pkgs.cockpit-bluetooth.bunDeps}/node_modules "$out"/node_modules
+  '';
+  suiteEnvironment = lib.concatStringsSep " " [
+    "HARNESS_REAL_BLUEZ=1"
+    "HARNESS_LOGIN=${login}"
+    "BASE_URL=${origin}"
+    "PLAYWRIGHT_BROWSERS_PATH=${browsers}"
+    "PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1"
+  ];
 
   vhci = {
     boot.kernelModules = [ "hci_vhci" ];
@@ -79,14 +105,19 @@ in
       };
 
     client = {
-      environment.systemPackages = [ (pkgs.python3.withPackages (p: [ p.playwright ])) ];
-      environment.variables.PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.browsers-chromium;
+      environment.systemPackages = [
+        pkgs.bun
+        (pkgs.python3.withPackages (p: [ p.playwright ]))
+      ];
       virtualisation.cores = 2;
       virtualisation.memorySize = 4096;
     };
   };
 
   testScript = ''
+    import re
+    import shlex
+
     start_all()
 
     server.wait_for_unit("cockpit.socket")
@@ -101,6 +132,21 @@ in
     peer.wait_until_succeeds("journalctl -u agent | grep -q 'Agent registered'")
 
     client.wait_until_succeeds("curl -k ${origin} -o /dev/null")
-    client.succeed(f"SERVER=${origin} STAGE=${stage} PEER_ADDRESS={peer_address} python3 ${./drive.py}")
+    client.succeed(f"PLAYWRIGHT_BROWSERS_PATH=${pkgs.playwright-driver.browsers-chromium} SERVER=${origin} STAGE=${stage} PEER_ADDRESS={peer_address} python3 ${./drive.py}")
+
+    failed = []
+    for spec in ${builtins.toJSON specs}:
+        # playwright reads the positional argument as a regular expression over file paths
+        spec_file = shlex.quote(re.escape(f"test/e2e/{spec}.spec.ts"))
+        playwright = f"bun node_modules/.bin/playwright test {spec_file} --output /tmp/e2e/results/{spec}"
+        status, output = client.execute(f"cd ${suite} && ${suiteEnvironment} HARNESS_REPORT=/tmp/e2e/{spec}.json {playwright} 2>&1")
+        print(output)
+        if status != 0:
+            failed.append(spec)
+
+    summary = client.succeed("bun ${suite}/test/harness/nixos-vm/report.ts /tmp/e2e/*.json | tee /tmp/e2e/summary.md")
+    print("<!-- e2e-summary -->\n" + summary + "<!-- /e2e-summary -->")
+    client.copy_from_machine("/tmp/e2e")
+    assert failed == [], f"playwright failed on {failed}"
   '';
 }

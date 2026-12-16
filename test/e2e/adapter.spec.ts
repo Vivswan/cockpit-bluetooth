@@ -1,7 +1,7 @@
 // The adapter card, the scan bar and the host state against the fake BlueZ. 00_adapter.py's hci0 ("Test box",
 // 00:01:02:03:04:05) is the adapter under test; the tests share one page and run in order.
 import type { Locator } from "@playwright/test";
-import { expect, expectAccessible, pageFrame, setPowered, test, toggleOf } from "./fixtures";
+import { expect, expectAccessible, pageFrame, real, setPowered, test, toggleOf } from "./fixtures";
 
 const ADAPTER = "hci0";
 const ADAPTER_PATH = "/org/bluez/hci0";
@@ -17,6 +17,7 @@ const TIMED_SETTINGS = [
 ] as const;
 
 test.describe.configure({ mode: "serial" });
+test.skip(real, "drives the fake BlueZ: its seeded adapter, FailNext, Discovering set from outside, the adapter removed and returned");
 
 test.beforeAll(async ({ sharedPage }) => {
     await sharedPage.goto("/bluetooth");

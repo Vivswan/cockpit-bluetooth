@@ -3,9 +3,10 @@
 // load, in a container of this spec's own. The shell is then loaded a second time: without a session bus for the
 // bridge, that second load disconnected the Cockpit session on cockpit 314, 337 and 374 (#35, the bridge's own
 // defect in https://github.com/cockpit-project/cockpit/issues/24026), so the harness gives it one.
-import { expect, pageFrame, test } from "./fixtures";
+import { expect, pageFrame, real, test } from "./fixtures";
 
 test.describe.configure({ mode: "serial" });
+test.skip(real, "drives the fake BlueZ: its bus name released and claimed");
 
 test.beforeAll(async ({ mock, sharedPage }) => {
     mock.releaseName();

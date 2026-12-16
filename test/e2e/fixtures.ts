@@ -14,6 +14,7 @@ import {
 
 import { parseSessionUser, type SessionUser } from "../harness/container/session-user";
 import { rfkillBits, setRfkill, switchDirectory } from "../harness/container/sysfs";
+import { laneOf, type Login } from "../harness/nixos-vm/knobs";
 
 // Cockpit names each page frame cockpit1:<host>/<package>; the shell keeps other frames mounted beside it.
 const FRAME_NAME = "cockpit1:localhost/bluetooth";
@@ -163,10 +164,27 @@ function rfkillSwitch(): Rfkill {
     };
 }
 
+// The VM lane (test/harness/nixos-vm): real bluetoothd behind Cockpit's login page, where the fake-driven tests skip.
+const LANE = laneOf(process.env);
+/** True on the VM lane, where real bluetoothd answers and nothing of the fakes exists. */
+export const real = LANE.real;
+
+/** Cockpit's login, with administrative access preselected: what the container's root session has from the start. */
+async function logIn(page: Page, login: Login): Promise<void> {
+    await page.goto("/");
+    await page.locator("#login-user-input").waitFor();
+    await page.evaluate((user) => localStorage.setItem(`superuser:${user}`, "any"), login.user);
+    await page.locator("#login-user-input").fill(login.user);
+    await page.locator("#login-password-input").fill(login.password);
+    await page.locator("#login-button").click();
+    await page.locator("#content").waitFor();
+}
+
 export const test = base.extend<TestFixtures, WorkerFixtures>({
     sharedContext: [
         async ({ browser }, use) => {
-            const context = await browser.newContext();
+            // the VM's Cockpit serves a self-signed certificate
+            const context = await browser.newContext({ ignoreHTTPSErrors: LANE.real });
             await use(context);
             await context.close();
         },
@@ -174,7 +192,9 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     ],
     sharedPage: [
         async ({ sharedContext }, use) => {
-            await use(await sharedContext.newPage());
+            const page = await sharedContext.newPage();
+            if (LANE.real) await logIn(page, LANE.login);
+            await use(page);
         },
         { scope: "worker" },
     ],

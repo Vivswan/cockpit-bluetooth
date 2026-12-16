@@ -49,6 +49,9 @@
         in
         {
           package = pkgs.cockpit-bluetooth;
+        }
+        # x86_64-linux alone: test/harness/nixos-vm/browsers.nix pins that platform's chromium build, and the gate's KVM runners are x86_64.
+        // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
           vm = pkgs.testers.runNixOSTest ./test/harness/nixos-vm/test.nix;
         }
       );

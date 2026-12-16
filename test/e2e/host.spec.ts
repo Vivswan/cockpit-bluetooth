@@ -4,7 +4,7 @@
 // Unblock. A switch flipped while the adapter is already off, with no Powered change to read on, reaches the page
 // within its recheck interval. Root's Start starts the unit, and the page is ready once org.bluez is owned again.
 // View logs opens Cockpit's own journal page filtered to bluetooth.service.
-import { expect, pageFrame, setPowered, setUnit, test, UNIT_IFACE, UNIT_PATH } from "./fixtures";
+import { expect, pageFrame, real, setPowered, setUnit, test, UNIT_IFACE, UNIT_PATH } from "./fixtures";
 
 const ADAPTER_NAME = "hci0";
 const ADMIN_ACCESS = "Turn on administrative access";
@@ -12,6 +12,7 @@ const NO_PERMISSION = "You don't have permission for this action.";
 const UNBLOCK = '[data-action="unblock"]';
 
 test.describe.configure({ mode: "serial" });
+test.skip(real, "drives the fake BlueZ, the fake unit and the fake radio switch");
 
 test.beforeAll(async ({ sharedPage }) => {
     await sharedPage.goto("/bluetooth");

@@ -106,7 +106,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           git fetch --no-tags --depth=1 origin "$BASE" || echo "::notice::no base commit to compare against, so the hash check runs"
-          count=$(git diff --name-only "$BASE" HEAD -- bun.lock Makefile flake.nix flake.lock packaging/nix | tee /dev/stderr | wc -l) || count=unknown
+          count=$(git diff --name-only "$BASE" HEAD -- bun.lock Makefile flake.nix flake.lock packaging/nix test/harness/nixos-vm | tee /dev/stderr | wc -l) || count=unknown
           echo "count=$count" >> "$GITHUB_OUTPUT"
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         if: steps.changed.outputs.count != '0'
@@ -123,3 +123,8 @@ jobs:
             echo "::error::a fixed-output hash under packaging/nix is stale; the diff above carries the correct one"
             exit 1
           fi
+      # The VM test's chromium pin (test/harness/nixos-vm/browsers.nix) names package.json's Playwright: its assert fails the
+      # evaluation and prints the fix when a bump moved one without the other.
+      - name: Evaluate the VM test
+        if: steps.changed.outputs.count != '0'
+        run: nix eval .#checks.x86_64-linux.vm.drvPath

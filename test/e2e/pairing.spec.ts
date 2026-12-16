@@ -8,7 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, readlinkSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
-import { expect, expectAccessible, pageFrame, test, toggleOf } from "./fixtures";
+import { expect, expectAccessible, pageFrame, real, test, toggleOf } from "./fixtures";
 
 const ROOT = "/";
 const MANAGER = "/org/bluez";
@@ -43,6 +43,7 @@ done
 `;
 
 test.describe.configure({ mode: "serial" });
+test.skip(real, "drives the fake BlueZ: armed prompts, dbusmock's call counts and the helper killed in its container");
 
 /** Runs a command inside the harness container, through the engine and container run.mts exported. */
 function containerExec(args: string[]): ReturnType<typeof spawnSync> {

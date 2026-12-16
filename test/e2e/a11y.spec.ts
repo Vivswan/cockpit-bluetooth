@@ -5,7 +5,7 @@
 // spec checks the first paint for serious and critical violations. The details drawer is scanned open on a device
 // with services, its title holding focus; the device list's own rows are the devices spec's.
 import type { FrameLocator, Locator, Page } from "@playwright/test";
-import { type BluezMock, expect, expectAccessible, pageFrame, setPowered, setUnit, test } from "./fixtures";
+import { type BluezMock, expect, expectAccessible, pageFrame, real, setPowered, setUnit, test } from "./fixtures";
 
 const ADAPTER_NAME = "hci0";
 const ADAPTER_ALIAS = "Test box";
@@ -28,6 +28,7 @@ const CONTROL_ROLES = ["button", "link", "switch", "checkbox", "combobox", "text
 const MAX_TABS = 20;
 
 test.describe.configure({ mode: "serial" });
+test.skip(real, "drives the fake BlueZ: the fixture set, armed pairs, the fake unit and the fake radio switch");
 
 /** The shared axe check over the page frame, then this spec's own: every exposed control has an accessible name. */
 async function expectAccessibleAndNamed(page: Page): Promise<void> {

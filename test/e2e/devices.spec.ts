@@ -2,7 +2,7 @@
 // badges) join 00_adapter.py's two; the tests share one page and run in order, and nothing arrives on its own: the one
 // test that wants nearby devices arms them itself.
 import type { FrameLocator, Locator } from "@playwright/test";
-import { expect, expectAccessible, pageFrame, rowsOf, test, toggleOf } from "./fixtures";
+import { expect, expectAccessible, pageFrame, real, rowsOf, test, toggleOf } from "./fixtures";
 
 const ADAPTER = "hci0";
 const ADAPTER_PATH = "/org/bluez/hci0";
@@ -20,6 +20,7 @@ const FIXTURE_ROWS = 7;
 const NEARBY = 3;
 
 test.describe.configure({ mode: "serial" });
+test.skip(real, "drives the fake BlueZ: the fixture set");
 
 test.beforeAll(async ({ sharedPage }) => {
     await sharedPage.goto("/bluetooth");
