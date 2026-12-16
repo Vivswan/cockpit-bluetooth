@@ -12,6 +12,9 @@
   nix-update-script,
 }:
 
+let
+  cockpitCommit = "755d9b71e39fdfafa50e6535efe349740dfc5974";
+in
 stdenv.mkDerivation (finalAttrs: {
   pname = "cockpit-bluetooth";
   version = "0.0.0";
@@ -32,12 +35,13 @@ stdenv.mkDerivation (finalAttrs: {
     gettext
   ];
 
-  cockpitSrc = cockpit.src;
+  cockpitLib = finalAttrs.passthru.cockpitLib;
   bunDeps = finalAttrs.passthru.bunDeps;
 
   postPatch = ''
-    mkdir -p pkg
-    cp -r "$cockpitSrc/pkg/lib" pkg
+    mkdir -p pkg tools
+    cp -r "$cockpitLib/pkg/lib" pkg
+    cp "$cockpitLib/tools/build-debian-copyright" tools
     patchShebangs build.js
   '';
 
@@ -61,6 +65,17 @@ stdenv.mkDerivation (finalAttrs: {
   installFlags = [ "PREFIX=${placeholder "out"}" ];
 
   passthru = {
+    cockpitLib = fetchFromGitHub {
+      owner = "cockpit-project";
+      repo = "cockpit";
+      rev = cockpitCommit;
+      sparseCheckout = [
+        "pkg/lib"
+        "tools/build-debian-copyright"
+      ];
+      hash = "sha256-s+PSjgIz4vMt7tI6mi/p42xnJKi36MC8B90rVmPev8E=";
+    };
+
     bunDeps = stdenvNoCC.mkDerivation {
       pname = "${finalAttrs.pname}-bun-deps";
       inherit (finalAttrs) version src;
@@ -104,8 +119,10 @@ stdenv.mkDerivation (finalAttrs: {
 
     updateScript = nix-update-script {
       extraArgs = [
-        "--subpackage"
+        "--custom-dep"
         "bunDeps"
+        "--custom-dep"
+        "cockpitLib"
       ];
     };
   };

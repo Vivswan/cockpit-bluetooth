@@ -2,6 +2,7 @@
   lib,
   stdenv,
   stdenvNoCC,
+  fetchFromGitHub,
   bun,
   nodejs,
   gettext,
@@ -14,6 +15,12 @@
 
 let
   packageJson = lib.importJSON (src + "/package.json");
+  # The Makefile owns the cockpit pin (AGENTS.md).
+  pinLine =
+    lib.findFirst (lib.hasPrefix "COCKPIT_REPO_COMMIT =")
+      (throw "Makefile: no COCKPIT_REPO_COMMIT line")
+      (lib.splitString "\n" (builtins.readFile (src + "/Makefile")));
+  cockpitCommit = lib.head (builtins.match "COCKPIT_REPO_COMMIT = ([0-9a-f]{40}).*" pinLine);
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "cockpit-bluetooth";
@@ -29,12 +36,13 @@ stdenv.mkDerivation (finalAttrs: {
     gettext
   ];
 
-  cockpitSrc = cockpit.src;
+  cockpitLib = finalAttrs.passthru.cockpitLib;
   bunDeps = finalAttrs.passthru.bunDeps;
 
   postPatch = ''
-    mkdir -p pkg
-    cp -r "$cockpitSrc/pkg/lib" pkg
+    mkdir -p pkg tools
+    cp -r "$cockpitLib/pkg/lib" pkg
+    cp "$cockpitLib/tools/build-debian-copyright" tools
     patchShebangs build.js
   '';
 
@@ -58,6 +66,17 @@ stdenv.mkDerivation (finalAttrs: {
   installFlags = [ "PREFIX=${placeholder "out"}" ];
 
   passthru = {
+    cockpitLib = fetchFromGitHub {
+      owner = "cockpit-project";
+      repo = "cockpit";
+      rev = cockpitCommit;
+      sparseCheckout = [
+        "pkg/lib"
+        "tools/build-debian-copyright"
+      ];
+      hash = "sha256-s+PSjgIz4vMt7tI6mi/p42xnJKi36MC8B90rVmPev8E=";
+    };
+
     bunDeps = stdenvNoCC.mkDerivation {
       pname = "${finalAttrs.pname}-bun-deps";
       inherit (finalAttrs) version src;
@@ -102,8 +121,10 @@ stdenv.mkDerivation (finalAttrs: {
     updateScript = nix-update-script {
       extraArgs = [
         "--version=skip"
-        "--subpackage"
+        "--custom-dep"
         "bunDeps"
+        "--custom-dep"
+        "cockpitLib"
       ];
     };
   };
