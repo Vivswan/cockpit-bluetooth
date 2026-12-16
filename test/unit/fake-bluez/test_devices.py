@@ -6,13 +6,14 @@ PropertiesChanged with an invalidated list), Properties.Set staying introspectab
 signature that way), and bluetoothd's own answers, which the template never gave. Each test names the one it pins.
 
 Needs python-dbusmock and dbus-python, which the harness containers carry; a host without them skips with the reason.
-Run: /usr/bin/python3 -m pytest test/unit/fake-bluez -q
+Run: uv run pytest test/unit/fake-bluez -q
 """
 
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import time
 import unittest
 from collections.abc import Callable
@@ -34,7 +35,6 @@ except ImportError as import_error:  # the containers have all three; elsewhere 
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = ROOT / "test" / "fake-bluez"
-PYTHON = "/usr/bin/python3"
 BLUEZ = "org.bluez"
 ADAPTER = "hci0"
 ADAPTER_PATH = "/org/bluez/" + ADAPTER
@@ -207,7 +207,7 @@ class FakeBluezDevices(DBusTestCase):
         self.addCleanup(server.terminate)
         self.root = dbus.Interface(server.obj, MOCK_IFACE)
         for script in ("00_adapter.py", "10_devices.py", "10_devices.py"):
-            subprocess.run([PYTHON, str(SCRIPTS / script)], check=True, env=dict(os.environ), timeout=30)
+            subprocess.run([sys.executable, str(SCRIPTS / script)], check=True, env=dict(os.environ), timeout=30)
 
         self.mock = dbus.Interface(self.dbus_con.get_object(BLUEZ, MANAGER_PATH), MOCK_IFACE)
         self.adapter = self.interface(ADAPTER_PATH, ADAPTER_IFACE)
