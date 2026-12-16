@@ -58,3 +58,24 @@ jobs:
       - run: bun run e2e
         env:
           HARNESS_IMAGE: ${{ matrix.image }}
+
+  # The Python unit tests under the uv-managed interpreter (ruff runs in `check`, through `bun run check`). dbus-python and
+  # PyGObject build from source against the apt packages' headers.
+  python:
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y build-essential pkg-config libdbus-1-dev libgirepository-2.0-dev libcairo2-dev
+      - run: uv sync --locked
+      # pytest exits 5 when it collects nothing, so a tree without test modules (pytest's default python_files under
+      # pyproject.toml's testpaths) skips the run instead of failing it. hashFiles reads the workspace, which on a fresh
+      # checkout is the tracked tree.
+      - if: hashFiles('test/unit/**/test_*.py', 'test/unit/**/*_test.py') != ''
+        run: uv run pytest
