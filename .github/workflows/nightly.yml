@@ -1,16 +1,15 @@
 # Runs the nightly CI, as the starter written once by Vivswan/repo-platform and never overwritten by a
 # later sync.
 #
-# Replace the placeholder step. The release-gate job runs the repo-owned release acceptance tier on the schedule too
-# (docs/all-green.md, "The release-gate hook"). The report job files one label-deduplicated tracking issue on a red
-# night and closes it on a green one (docs/modules/nightly.md).
+# Five tiers run every night on main: the static checks, the browser suite per distro, the real-BlueZ tier on the
+# runner's kernel, the package installs, and the release gate (docs/all-green.md, "The release-gate hook"). The report
+# job files one label-deduplicated tracking issue on a red night and closes it on a green one (docs/modules/nightly.md).
 name: Nightly
 
 on:
   schedule:
-    # Pick your own minute so the fleet's nightlies do not all land at
-    # once.
-    - cron: "59 6 * * *"
+    # A minute of this repository's own, so the fleet's nightlies do not all land at once.
+    - cron: "41 5 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -20,20 +19,88 @@ permissions:
   contents: read
 
 jobs:
+  # The static gates, as `bun run check` runs them locally: biome, stylelint, ruff, tsc, knip, bun unit tests. ruff runs
+  # from the uv project's environment; dbus-python and PyGObject in it build from source against the apt packages' headers.
   checks:
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
-    timeout-minutes: 60
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y build-essential pkg-config libdbus-1-dev libgirepository-2.0-dev libcairo2-dev
+      - run: bun install --frozen-lockfile
+      - run: uv sync --locked
+      - run: bun run check
 
-      # Add sibling jobs freely: list each in the report job's `needs` and
-      # fold its result into the red/green conditions there.
+  # The browser suite against a real Cockpit: one container per distro and per spec file (test/harness/container).
+  e2e:
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      # One port per entry, so the three containers never depend on the runners being separate hosts.
+      matrix:
+        include:
+          - { image: ubuntu, port: 9090 }
+          - { image: debian, port: 9091 }
+          - { image: fedora, port: 9092 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun node_modules/.bin/playwright install --with-deps chromium
+      - run: bun run e2e
+        env:
+          HARNESS_IMAGE: ${{ matrix.image }}
+          HARNESS_PORT: ${{ matrix.port }}
 
-      - name: Nightly checks
+  # Virtual controllers from btvirt on the runner's own bluetoothd (test/harness/host-bluez): the script installs bluez
+  # and loads hci_vhci with sudo, and fails loud when the module does not load.
+  host-bluez:
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun run test:host-bluez
+
+  # The rpm and the deb built by make in their containers, installed into clean containers beside Cockpit, and read back
+  # (test/harness/packages). fetch-depth 0 lets git describe name the version.
+  packages:
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      # envsubst renders the spec and the changelogs; appstream-util validates the metainfo inside make dist.
+      - name: Install the packaging tools
         run: |
-          # Replace with the repository's nightly checks. A green no-op
-          # until then: an uncustomized starter must not file issues.
-          echo "::warning::nightly starter not customized yet - replace the placeholder step (see repo-platform's docs/modules/nightly.md)"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends appstream-util gettext
+      - run: bun install --frozen-lockfile
+      - run: bun run test:packages
 
   # The same hook ci.yml calls on the release PR, so a tier the release blocks on is also judged every night.
   release-gate:
@@ -45,7 +112,7 @@ jobs:
   # A CANCELLED job counts as red: hitting the timeout cancels rather
   # than fails, and a hang is exactly what a nightly exists to catch.
   report:
-    needs: [checks, release-gate]
+    needs: [checks, e2e, host-bluez, packages, release-gate]
     if: always()
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
     # A hung reporter is the residual silence window; keep this tight.
@@ -57,6 +124,9 @@ jobs:
       - name: File or update the nightly issue
         if: >-
           needs.checks.result == 'failure' || needs.checks.result == 'cancelled' ||
+          needs.e2e.result == 'failure' || needs.e2e.result == 'cancelled' ||
+          needs.host-bluez.result == 'failure' || needs.host-bluez.result == 'cancelled' ||
+          needs.packages.result == 'failure' || needs.packages.result == 'cancelled' ||
           needs.release-gate.result == 'failure' || needs.release-gate.result == 'cancelled'
         uses: Vivswan/repo-platform/actions/fuzz-issue@stable
         with:
@@ -68,7 +138,10 @@ jobs:
           stream: generic
 
       - name: Close the nightly issue on a green night
-        if: needs.checks.result == 'success' && needs.release-gate.result == 'success'
+        if: >-
+          needs.checks.result == 'success' && needs.e2e.result == 'success' &&
+          needs.host-bluez.result == 'success' && needs.packages.result == 'success' &&
+          needs.release-gate.result == 'success'
         uses: Vivswan/repo-platform/actions/fuzz-issue@stable
         with:
           mode: resolve
