@@ -14,80 +14,80 @@ type PowerState = "on" | "off" | "off-enabling" | "on-disabling" | "off-blocked"
 
 /** The org.bluez.Adapter1 properties. */
 export interface Adapter1 {
-  readonly Address: string;
-  readonly AddressType?: AddressType;
-  readonly Name: string;
-  readonly Alias: string;
-  readonly Class: number;
-  readonly Powered: boolean;
-  readonly PowerState?: PowerState;
-  readonly Discoverable: boolean;
-  readonly DiscoverableTimeout: number;
-  readonly Pairable: boolean;
-  readonly PairableTimeout: number;
-  readonly Discovering: boolean;
-  readonly UUIDs: readonly string[];
-  readonly Modalias?: string;
-  readonly Roles?: readonly string[];
-  readonly ExperimentalFeatures?: readonly string[];
+    readonly Address: string;
+    readonly AddressType?: AddressType;
+    readonly Name: string;
+    readonly Alias: string;
+    readonly Class: number;
+    readonly Powered: boolean;
+    readonly PowerState?: PowerState;
+    readonly Discoverable: boolean;
+    readonly DiscoverableTimeout: number;
+    readonly Pairable: boolean;
+    readonly PairableTimeout: number;
+    readonly Discovering: boolean;
+    readonly UUIDs: readonly string[];
+    readonly Modalias?: string;
+    readonly Roles?: readonly string[];
+    readonly ExperimentalFeatures?: readonly string[];
 }
 
 /** The org.bluez.Device1 properties. */
 export interface Device1 {
-  readonly Address: string;
-  readonly AddressType: AddressType;
-  readonly Name?: string;
-  readonly Icon?: string;
-  readonly Class?: number;
-  readonly Appearance?: number;
-  readonly UUIDs?: readonly string[];
-  readonly Paired: boolean;
-  readonly Bonded?: boolean;
-  readonly Connected: boolean;
-  readonly Trusted: boolean;
-  readonly Blocked: boolean;
-  readonly WakeAllowed?: boolean;
-  readonly Alias: string;
-  readonly Adapter: ObjectPath;
-  readonly LegacyPairing: boolean;
-  readonly Modalias?: string;
-  readonly RSSI?: number;
-  readonly TxPower?: number;
-  readonly ManufacturerData?: Readonly<Record<string, cockpit.Variant>>;
-  readonly ServiceData?: Readonly<Record<string, cockpit.Variant>>;
-  readonly ServicesResolved: boolean;
+    readonly Address: string;
+    readonly AddressType: AddressType;
+    readonly Name?: string;
+    readonly Icon?: string;
+    readonly Class?: number;
+    readonly Appearance?: number;
+    readonly UUIDs?: readonly string[];
+    readonly Paired: boolean;
+    readonly Bonded?: boolean;
+    readonly Connected: boolean;
+    readonly Trusted: boolean;
+    readonly Blocked: boolean;
+    readonly WakeAllowed?: boolean;
+    readonly Alias: string;
+    readonly Adapter: ObjectPath;
+    readonly LegacyPairing: boolean;
+    readonly Modalias?: string;
+    readonly RSSI?: number;
+    readonly TxPower?: number;
+    readonly ManufacturerData?: Readonly<Record<string, cockpit.Variant>>;
+    readonly ServiceData?: Readonly<Record<string, cockpit.Variant>>;
+    readonly ServicesResolved: boolean;
 }
 
 /** The org.bluez.Battery1 properties, a second interface on a device path. */
 export interface Battery1 {
-  readonly Percentage?: number;
-  readonly Source?: string;
+    readonly Percentage?: number;
+    readonly Source?: string;
 }
 
 /** The suffixes BlueZ 5.50 to 5.87 put after org.bluez.Error. */
 export type BluezErrorSuffix =
-  | "AgentNotAvailable"
-  | "AlreadyConnected"
-  | "AlreadyExists"
-  | "AuthenticationCanceled"
-  | "AuthenticationFailed"
-  | "AuthenticationRejected"
-  | "AuthenticationTimeout"
-  | "BREDR.ProfileUnavailable"
-  | "Blocked"
-  | "Busy"
-  | "Canceled"
-  | "ConnectionAttemptFailed"
-  | "DoesNotExist"
-  | "Failed"
-  | "InProgress"
-  | "InvalidArguments"
-  | "NoSuchAdapter"
-  | "NotAuthorized"
-  | "NotAvailable"
-  | "NotConnected"
-  | "NotPermitted"
-  | "NotReady"
-  | "NotSupported"
-  | "Rejected"
-  | "Unsupported";
+    | "AgentNotAvailable"
+    | "AlreadyConnected"
+    | "AlreadyExists"
+    | "AuthenticationCanceled"
+    | "AuthenticationFailed"
+    | "AuthenticationRejected"
+    | "AuthenticationTimeout"
+    | "BREDR.ProfileUnavailable"
+    | "Blocked"
+    | "Busy"
+    | "Canceled"
+    | "ConnectionAttemptFailed"
+    | "DoesNotExist"
+    | "Failed"
+    | "InProgress"
+    | "InvalidArguments"
+    | "NoSuchAdapter"
+    | "NotAuthorized"
+    | "NotAvailable"
+    | "NotConnected"
+    | "NotPermitted"
+    | "NotReady"
+    | "NotSupported"
+    | "Rejected"
+    | "Unsupported";

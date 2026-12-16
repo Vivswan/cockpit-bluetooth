@@ -8,9 +8,9 @@ import type { Device1 } from "../types";
  * @returns the alias, or null when BlueZ only had the address to offer
  */
 export function deviceName(device: Pick<Device1, "Alias" | "Address">): string | null {
-  if (device.Alias === device.Address.replaceAll(":", "-")) {
-    return null;
-  }
+    if (device.Alias === device.Address.replaceAll(":", "-")) {
+        return null;
+    }
 
-  return device.Alias;
+    return device.Alias;
 }

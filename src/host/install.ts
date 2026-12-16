@@ -13,30 +13,30 @@ const BLUEZ_PACKAGE = "bluez";
  * @returns null until the probe answered or while not wanted
  */
 export function useInstallAvailable(wanted: boolean): boolean | null {
-  const [available, setAvailable] = useState<boolean | null>(null);
+    const [available, setAvailable] = useState<boolean | null>(null);
 
-  useEffect(() => {
-    if (!wanted) {
-      setAvailable(null);
-      return;
-    }
+    useEffect(() => {
+        if (!wanted) {
+            setAvailable(null);
+            return;
+        }
 
-    let current = true;
-    getPackageManager().then(
-      () => {
-        if (current) setAvailable(true);
-      },
-      () => {
-        if (current) setAvailable(false);
-      },
-    );
+        let current = true;
+        getPackageManager().then(
+            () => {
+                if (current) setAvailable(true);
+            },
+            () => {
+                if (current) setAvailable(false);
+            },
+        );
 
-    return () => {
-      current = false;
-    };
-  }, [wanted]);
+        return () => {
+            current = false;
+        };
+    }, [wanted]);
 
-  return wanted ? available : null;
+    return wanted ? available : null;
 }
 
 /**
