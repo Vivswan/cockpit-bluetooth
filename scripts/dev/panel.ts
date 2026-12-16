@@ -254,7 +254,9 @@ function handle(event: PanelEvent): void {
 
 /** Keeps one socket open; a lost one is reopened after a delay that doubles up to the cap. */
 function connect(delay: number): void {
-    const socket = new WebSocket(`ws://${location.host}/ws`);
+    // The socket follows the page's scheme: wss behind https, ws on the plain loopback the dev script serves.
+    const scheme = location.protocol === "https:" ? "wss" : "ws";
+    const socket = new WebSocket(`${scheme}://${location.host}/ws`);
     let next = Math.min(delay * 2, RECONNECT_MS.cap);
     socket.onopen = () => {
         next = RECONNECT_MS.first;
