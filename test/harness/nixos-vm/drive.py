@@ -41,9 +41,8 @@ def open_page(page: Page) -> FrameLocator:
     page.goto(f"{SERVER}/bluetooth")
     frame = page.frame_locator(FRAME)
     expect(frame.owner).to_be_visible()
-    heading = frame.locator("h1")
-    expect(heading).to_be_visible()
-    expect(heading).to_contain_text("Bluetooth")
+    # exact: the loading panel's "Loading Bluetooth..." heading is a second h1 during the first paint
+    expect(frame.get_by_role("heading", name="Bluetooth", exact=True)).to_be_visible()
 
     return frame
 
