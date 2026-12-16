@@ -9,7 +9,7 @@ import { Dropdown, DropdownItem, DropdownList } from "@patternfly/react-core/dis
 import { MenuToggle } from "@patternfly/react-core/dist/esm/components/MenuToggle/index.js";
 import { Flex, FlexItem } from "@patternfly/react-core/dist/esm/layouts/Flex/index.js";
 import EllipsisVIcon from "@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon.js";
-import { Tbody, Td, Tr } from "@patternfly/react-table/dist/esm/components/Table/index.js";
+import { Td, Tr } from "@patternfly/react-table/dist/esm/components/Table/index.js";
 import cockpit from "cockpit";
 import { type Dialogs, useDialogs } from "dialogs";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -75,7 +75,8 @@ type RowViewProps = Pick<
     DeviceRowProps,
     "path" | "device" | "battery" | "columns" | "onDetails" | "action" | "actions"
 > & {
-    readonly body: RefObject<HTMLTableSectionElement>;
+    readonly row: RefObject<HTMLTableRowElement>;
+    readonly failure: RefObject<HTMLTableRowElement>;
     readonly menuBox: RefObject<HTMLDivElement>;
     readonly name: string;
     readonly status: StatusWords;
@@ -83,6 +84,11 @@ type RowViewProps = Pick<
     readonly menu: readonly JSX.Element[];
     readonly onMain: () => void;
 };
+
+/** How many cells a row has: Device, Status and the actions, plus the optional columns the table shows. */
+export function columnCount(columns: RowColumns): number {
+    return 3 + Number(columns.battery) + Number(columns.signal);
+}
 
 function addressBody(device: Device1, sentence: string): JSX.Element {
     return (
@@ -172,7 +178,8 @@ function RowMenu({
 }
 
 function RowView({
-    body,
+    row,
+    failure,
     menuBox: menuRef,
     path,
     device,
@@ -187,12 +194,12 @@ function RowView({
     menu,
     onMain,
 }: RowViewProps): JSX.Element {
-    const columnCount = 3 + Number(columns.battery) + Number(columns.signal);
     const busy = action.kind === "busy";
 
     return (
-        <Tbody ref={body}>
+        <>
             <Tr
+                ref={row}
                 data-testid="device-row"
                 data-address={device.Address}
                 data-path={path}
@@ -239,7 +246,7 @@ function RowView({
                     </Td>
                 )}
                 <Td isActionCell>
-                    <Flex flexWrap={{ default: "nowrap" }}>
+                    <Flex flexWrap={{ default: "nowrap" }} justifyContent={{ default: "justifyContentFlexEnd" }}>
                         <FlexItem>
                             <Button variant="secondary" isDisabled={busy} onClick={onMain} data-action={main}>
                                 {MAIN_ACTION_LABELS[main]}
@@ -252,8 +259,8 @@ function RowView({
                 </Td>
             </Tr>
             {action.kind === "failed" && (
-                <Tr>
-                    <Td colSpan={columnCount}>
+                <Tr ref={failure}>
+                    <Td colSpan={columnCount(columns)}>
                         <ErrorAlert
                             error={action.error}
                             label={action.attempt.label}
@@ -263,7 +270,7 @@ function RowView({
                     </Td>
                 </Tr>
             )}
-        </Tbody>
+        </>
     );
 }
 
@@ -275,33 +282,35 @@ function RowView({
  * is still there (its own effect), else to the search field (the list's).
  */
 function useRowFocus(path: ObjectPath): {
-    readonly body: RefObject<HTMLTableSectionElement>;
+    readonly row: RefObject<HTMLTableRowElement>;
+    readonly failure: RefObject<HTMLTableRowElement>;
     readonly menu: RefObject<HTMLDivElement>;
     readonly ask: <T>(open: () => Promise<T>) => Promise<T>;
 } {
     const dialogs = useDialogs();
-    const body = useRef<HTMLTableSectionElement>(null);
+    const row = useRef<HTMLTableRowElement>(null);
+    const failure = useRef<HTMLTableRowElement>(null);
     const menu = useRef<HTMLDivElement>(null);
     useLayoutEffect(
         () => () => {
             const active = document.activeElement;
             if (active === null) return;
-            if (body.current?.contains(active) === true || menu.current?.contains(active) === true) keepFocus(null);
+            if ([row, failure, menu].some((part) => part.current?.contains(active) === true)) keepFocus(null);
         },
         [],
     );
     useEffect(() => {
-        if (!dialogs.isActive()) focusReturns.pay(path, body.current?.querySelector('[data-action="menu"]') ?? null);
+        if (!dialogs.isActive()) focusReturns.pay(path, row.current?.querySelector('[data-action="menu"]') ?? null);
     }, [dialogs, path]);
     const ask = <T,>(open: () => Promise<T>): Promise<T> => {
         focusReturns.owe(path);
         return open();
     };
 
-    return { body, menu, ask };
+    return { row, failure, menu, ask };
 }
 
-/** One device as a table body: its row, and a second row for its failure alert when there is one. */
+/** One device's rows in its group's table body: its own, and a second for its failure alert when there is one. */
 export function DeviceRow(props: DeviceRowProps): JSX.Element {
     const { path, device, radioActions, pairingBusy, pairingFinishing, pairingCancelling } = props;
     const { onPair, onCancelPairing, onDetails, actions, bluez } = props;
@@ -310,7 +319,7 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
     const context: RowContext = { radioActions, pairingHere: pairingBusy, pairingFinishing, pairingCancelling };
     const main = mainAction(device, context);
     const busy = props.action.kind === "busy";
-    const { body, menu: menuRef, ask } = useRowFocus(path);
+    const { row, failure, menu: menuRef, ask } = useRowFocus(path);
 
     // every attempt is a closed call: the same path, method and value whenever it is repeated
     const run = (what: string, task: () => Promise<unknown>): Promise<void> =>
@@ -323,10 +332,10 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
     // The main Details button is its own return; the menu's item is gone once the menu closes, so its return is the
     // row's menu toggle, as a dialog's is.
     const detailsFrom = (control: Element | null): void => {
-        onDetails(path, control ?? body.current?.querySelector('[data-action="menu"]') ?? document.body);
+        onDetails(path, control ?? row.current?.querySelector('[data-action="menu"]') ?? document.body);
     };
     const mainHandlers: Readonly<Record<MainAction, () => unknown>> = {
-        details: () => detailsFrom(body.current?.querySelector('[data-action="details"]') ?? null),
+        details: () => detailsFrom(row.current?.querySelector('[data-action="details"]') ?? null),
         "cancel-pairing": () => onCancelPairing(path),
         pair: () => onPair(path),
         unblock: () => setFlag(_("Unblock"), "Blocked", false),
@@ -380,7 +389,8 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
 
     return (
         <RowView
-            body={body}
+            row={row}
+            failure={failure}
             menuBox={menuRef}
             path={path}
             device={device}

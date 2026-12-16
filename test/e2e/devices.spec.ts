@@ -2,7 +2,7 @@
 // badges) join 00_adapter.py's two; the tests share one page and run in order, and nothing arrives on its own: the one
 // test that wants nearby devices arms them itself.
 import type { FrameLocator, Locator } from "@playwright/test";
-import { expect, expectAccessible, pageFrame, test, toggleOf } from "./fixtures";
+import { expect, expectAccessible, pageFrame, rowsOf, test, toggleOf } from "./fixtures";
 
 const ADAPTER = "hci0";
 const ADAPTER_PATH = "/org/bluez/hci0";
@@ -34,7 +34,7 @@ function row(frame: FrameLocator, address: string): Locator {
     return frame.locator(`[data-testid="device-row"][data-address="${address}"]`);
 }
 
-/** The table of one group: paired or unpaired. */
+/** The row group of one group: paired or unpaired. */
 function group(frame: FrameLocator, name: "paired" | "unpaired"): Locator {
     return frame.locator(`[data-testid="device-group"][data-group="${name}"]`);
 }
@@ -66,7 +66,7 @@ test("the fixture set fills both groups with five badges, connected first then b
     }
 
     // the connected keyboard leads its group; the rest follow by name
-    const paired = group(frame, "paired").getByTestId("device-row");
+    const paired = rowsOf(group(frame, "paired"));
     await expect(paired.nth(0)).toHaveAttribute("data-address", KEYBOARD);
     await expect(paired.nth(1)).toHaveAttribute("data-address", PHONE);
     await expect(paired.nth(2)).toHaveAttribute("data-address", SPEAKER);
@@ -102,8 +102,8 @@ test("Connect and Disconnect call the device; the row follows", async ({ page, m
 test("a refused connect shows its tier under the row; Try again repeats the attempt", async ({ page, mock }) => {
     const frame = pageFrame(page);
     const speaker = row(frame, SPEAKER);
-    // the failure shows in a second row of the device's own table body
-    const alert = speaker.locator("..").getByTestId("action-alert");
+    // the failure shows in the row right under the device's own
+    const alert = speaker.locator("xpath=following-sibling::tr[1]").getByTestId("action-alert");
 
     const path = devicePath(SPEAKER);
     mock.harness("FailNext", "ssss", path, "Connect", "org.bluez.Error.Failed", "br-connection-profile-unavailable");

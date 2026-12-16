@@ -208,7 +208,7 @@ test("the drawer's profile actions, their retry and the wake switch wait while t
     // The open drawer covers the row's action column at this viewport, so the click is dispatched to the Pair button;
     // the gate behind it is what this pins, not the pointer path.
     await nameButton(frame, PAIRING_TABLET)
-        .locator("xpath=ancestor::tbody")
+        .locator("xpath=ancestor::tr")
         .locator('[data-action="pair"]')
         .dispatchEvent("click");
     await expect(frame.getByTestId("pairing-code")).toContainText("654 321");

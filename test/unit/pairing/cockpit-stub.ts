@@ -4,6 +4,8 @@
 
 import { mock } from "bun:test";
 
+import { format } from "../cockpit-format";
+
 /** One spawned process as the test sees it: what the page wrote (data and the stream flag), and the callbacks to feed. */
 export interface FakeProcess {
     readonly inputs: [string | null, boolean][];
@@ -13,10 +15,6 @@ export interface FakeProcess {
 }
 
 export const processes: FakeProcess[] = [];
-
-function format(template: string, ...args: unknown[]): string {
-    return template.replace(/\$(\d)/g, (_match, index: string) => String(args[Number(index)]));
-}
 
 function spawn(): unknown {
     const process: FakeProcess = {

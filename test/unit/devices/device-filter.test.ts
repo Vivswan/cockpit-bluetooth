@@ -4,29 +4,10 @@
 import { describe, expect, test } from "bun:test";
 import type { Device1, ObjectPath } from "../../../src/bluez/types";
 import { groupDevices } from "../../../src/devices/device-filter";
+import { device, HCI0, KEYBOARD, PHONE, SPEAKER } from "./fixtures";
 
-const HCI0 = "/org/bluez/hci0" as ObjectPath;
 const HCI1 = "/org/bluez/hci1" as ObjectPath;
 
-function device(address: string, alias: string, flags: Partial<Device1> = {}): Device1 {
-    return {
-        Address: address,
-        AddressType: "public",
-        Alias: alias,
-        Adapter: HCI0,
-        Paired: false,
-        Connected: false,
-        Trusted: false,
-        Blocked: false,
-        LegacyPairing: false,
-        ServicesResolved: false,
-        ...flags,
-    };
-}
-
-const SPEAKER = "/org/bluez/hci0/dev_00_11_22_33_44_01" as ObjectPath;
-const KEYBOARD = "/org/bluez/hci0/dev_00_11_22_33_44_02" as ObjectPath;
-const PHONE = "/org/bluez/hci0/dev_00_11_22_33_44_03" as ObjectPath;
 const MOUSE = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_04" as ObjectPath;
 const UNNAMED = "/org/bluez/hci0/dev_00_11_22_33_44_05" as ObjectPath;
 const UNNAMED_TRUSTED = "/org/bluez/hci0/dev_00_11_22_33_44_06" as ObjectPath;

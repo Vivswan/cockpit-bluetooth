@@ -1,12 +1,13 @@
-// The device list: the toolbar (search, hide unnamed, the scan bar) and the Paired and Unpaired tables. Both tables
-// share one set of columns: Battery when any device reports one, Signal while scanning. The list is one element, so
-// a details drawer can wrap it; a row's Details and its pairing requests go to the page through the props below.
+// The device list: the toolbar (search, hide unnamed, the scan bar) and one table of the Paired and Unpaired groups,
+// each a row group under one set of columns: Battery when any device reports one, Signal while scanning. The list is
+// one element, so a details drawer can wrap it; a row's Details and its pairing requests go to the page through the
+// props below.
 
 import { Card, CardBody, CardHeader, CardTitle } from "@patternfly/react-core/dist/esm/components/Card/index.js";
 import { Checkbox } from "@patternfly/react-core/dist/esm/components/Checkbox/index.js";
 import { SearchInput } from "@patternfly/react-core/dist/esm/components/SearchInput/index.js";
 import { Toolbar, ToolbarContent, ToolbarItem } from "@patternfly/react-core/dist/esm/components/Toolbar/index.js";
-import { Table, Th, Thead, Tr } from "@patternfly/react-table/dist/esm/components/Table/index.js";
+import { Table, Tbody, Th, Thead, Tr } from "@patternfly/react-table/dist/esm/components/Table/index.js";
 import cockpit from "cockpit";
 import { EmptyStatePanel } from "cockpit-components-empty-state";
 import { useDialogs } from "dialogs";
@@ -15,8 +16,8 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { Bluez } from "../bluez/client";
 import type { Battery1, Device1, ObjectPath } from "../bluez/types";
 import { type DeviceActions, useDeviceActions } from "./device-actions";
-import { type DeviceEntry, groupDevices } from "./device-filter";
-import { DeviceRow, type RowColumns } from "./device-row";
+import { type DeviceEntry, type DeviceGroups, groupDevices } from "./device-filter";
+import { columnCount, DeviceRow, type RowColumns } from "./device-row";
 import { focusReturns, SEARCH_INPUT_ID } from "./focus";
 
 const _ = cockpit.gettext;
@@ -52,22 +53,28 @@ export interface DeviceListProps extends Partial<RowRequests> {
     readonly bluez: Pick<Bluez, "call" | "setProperty">;
 }
 
-interface GroupTableProps
-    extends RowRequests,
-        Pick<DeviceListProps, "batteries" | "radioActions" | "bluez" | "onDetails"> {
+/** What the list hands every row, whichever group it sits in. */
+interface RowShared extends RowRequests, Pick<DeviceListProps, "batteries" | "radioActions" | "bluez" | "onDetails"> {
     readonly actions: DeviceActions;
-    readonly group: "paired" | "unpaired";
-    readonly title: string;
-    readonly entries: readonly DeviceEntry[];
     readonly columns: RowColumns;
 }
 
+interface DeviceGroupProps extends RowShared {
+    readonly group: "paired" | "unpaired";
+    readonly title: string;
+    readonly entries: readonly DeviceEntry[];
+}
+
+interface DeviceTableProps extends RowShared {
+    readonly groups: Pick<DeviceGroups, "paired" | "unpaired">;
+}
+
 /**
- * One group's table, on PatternFly's Table directly rather than Cockpit's ListingTable: the only second row
- * ListingTable gives an entry is the expandable one, and a device's failure row shows unconditionally under its row.
- * ListingTable stays the choice where it fits.
+ * One group as a row group: a label row with the group's name and count, heading the rows under it, then its
+ * devices. The label is a Th in the group's Tbody, not a cell of the table head: under PatternFly's grid breakpoint
+ * the head is hidden, and the stacked rows would lose the group names.
  */
-function GroupTable({
+function DeviceGroup({
     group,
     title,
     entries,
@@ -82,20 +89,20 @@ function GroupTable({
     onPair,
     onCancelPairing,
     onDetails,
-}: GroupTableProps): JSX.Element {
+}: DeviceGroupProps): JSX.Element {
     return (
-        <Table aria-label={title} variant="compact" data-testid="device-group" data-group={group}>
-            <Thead>
-                <Tr>
-                    <Th data-testid="group-count" data-count={entries.length}>
-                        {cockpit.format(_("$0 ($1)"), title, entries.length)}
-                    </Th>
-                    <Th>{_("Status")}</Th>
-                    {columns.battery && <Th>{_("Battery")}</Th>}
-                    {columns.signal && <Th>{_("Signal")}</Th>}
-                    <Th screenReaderText={_("Actions")} />
-                </Tr>
-            </Thead>
+        <Tbody data-testid="device-group" data-group={group}>
+            <Tr>
+                <Th
+                    scope="rowgroup"
+                    colSpan={columnCount(columns)}
+                    className="pf-v6-u-font-weight-bold"
+                    data-testid="group-count"
+                    data-count={entries.length}
+                >
+                    {cockpit.format(_("$0 ($1)"), title, entries.length)}
+                </Th>
+            </Tr>
             {entries.map(({ path, device }) => (
                 <DeviceRow
                     key={path}
@@ -115,6 +122,36 @@ function GroupTable({
                     bluez={bluez}
                 />
             ))}
+        </Tbody>
+    );
+}
+
+/**
+ * Both groups in one table: they share one column grid, so their Status cells and action buttons line up whatever
+ * each group holds. PatternFly's Table directly rather than Cockpit's ListingTable: the only second row ListingTable
+ * gives an entry is the expandable one, and a device's failure row shows unconditionally under its row. ListingTable
+ * stays the choice where it fits.
+ */
+function DeviceTable({ groups, ...shared }: DeviceTableProps): JSX.Element {
+    const { columns } = shared;
+
+    return (
+        <Table aria-label={_("Devices")} variant="compact" data-testid="device-table">
+            <Thead>
+                <Tr>
+                    <Th>{_("Device")}</Th>
+                    <Th>{_("Status")}</Th>
+                    {columns.battery && <Th>{_("Battery")}</Th>}
+                    {columns.signal && <Th>{_("Signal")}</Th>}
+                    <Th screenReaderText={_("Actions")} />
+                </Tr>
+            </Thead>
+            {groups.paired.length > 0 && (
+                <DeviceGroup group="paired" title={_("Paired")} entries={groups.paired} {...shared} />
+            )}
+            {groups.unpaired.length > 0 && (
+                <DeviceGroup group="unpaired" title={_("Unpaired")} entries={groups.unpaired} {...shared} />
+            )}
         </Table>
     );
 }
@@ -186,28 +223,17 @@ export function DeviceList({
         );
     } else {
         const requests = { pairingBusy, pairingFinishing, pairingCancelling, onPair, onCancelPairing };
-        const shared = { columns, batteries, radioActions, bluez, actions, ...requests };
         body = (
-            <>
-                {groups.paired.length > 0 && (
-                    <GroupTable
-                        group="paired"
-                        title={_("Paired")}
-                        entries={groups.paired}
-                        {...shared}
-                        onDetails={onDetails}
-                    />
-                )}
-                {groups.unpaired.length > 0 && (
-                    <GroupTable
-                        group="unpaired"
-                        title={_("Unpaired")}
-                        entries={groups.unpaired}
-                        {...shared}
-                        onDetails={onDetails}
-                    />
-                )}
-            </>
+            <DeviceTable
+                groups={groups}
+                columns={columns}
+                batteries={batteries}
+                radioActions={radioActions}
+                bluez={bluez}
+                actions={actions}
+                onDetails={onDetails}
+                {...requests}
+            />
         );
     }
 

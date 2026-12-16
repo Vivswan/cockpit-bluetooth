@@ -97,6 +97,11 @@ export function toggleOf(input: Locator): Locator {
     return input.locator("..");
 }
 
+/** The device rows of a group's row group; its label row, which names the group, is not one of them. */
+export function rowsOf(group: Locator): Locator {
+    return group.getByTestId("device-row");
+}
+
 /**
  * Axe over the page frame: it ran inside the frame (a `frame-tested` pass names the iframe; a frame axe could not
  * reach lands under `incomplete` with no violations, which would read as clean) and found nothing serious or critical.
