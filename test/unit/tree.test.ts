@@ -60,7 +60,8 @@ function hasSource(root: string, stem: string): boolean {
 function orphanTests(root: string): string[] {
     return entriesUnder(join(root, "test", "unit"), (entry) => entry.isFile() && entry.name.endsWith(".test.ts"))
         .map((file) => file.slice(0, -".test.ts".length))
-        .filter((stem) => stem !== "tree" && !hasSource(root, stem));
+        // the unit tree's own infrastructure, the tree guard and the fuzz runner, mirrors no source
+        .filter((stem) => stem !== "tree" && stem !== "fuzz" && !hasSource(root, stem));
 }
 
 /** The e2e specs under `root` named after no src/ folder and not whole-page. */

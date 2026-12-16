@@ -33,7 +33,7 @@ import {
 } from "../../../../scripts/dev/container";
 import type { Outcome } from "../../../../scripts/dev/util";
 import { ROOT } from "../../../../test/harness/container/engine";
-import { commandsKnobs, fuzz } from "../../fuzz";
+import { commandsKnobs, fuzz, reportDirectory } from "../../fuzz";
 import { type Fake, type Record, childAt, fakeEngine, flush, harnessWith, up } from "./fake-engine";
 
 const property = fuzz(import.meta.path);
@@ -1509,8 +1509,7 @@ test("a failing model run fails its test and writes the runner's report, whose r
     // the scratch spec resolves fast-check through the checkout's node_modules
     symlinkSync(join(root, "node_modules"), join(scratch.path, "node_modules"));
     const spec = join(scratch.path, "control.test.ts");
-    const reportDir = join(root, ".fuzz-failures", "scripts-dev-control-probe");
-    const report = join(reportDir, "report.md");
+    const report = join(scratch.path, reportDirectory("scripts-dev-control-probe", "always fails"), "report.md");
     const probe = join(root, "test", "unit", "scripts", "dev", "control-probe.test.ts");
     writeFileSync(
         spec,
@@ -1529,28 +1528,24 @@ test("a failing model run fails its test and writes the runner's report, whose r
     // stay out): the exit code, the report's recipe line and its counterexample without the replay path comment,
     // which a replay renders relative to itself
     const control = (env: { readonly [name: string]: string }): { exitCode: number | null; recipe: string; counterexample: string | undefined } => {
-        rmSync(reportDir, { recursive: true, force: true });
-        const knobs = { ...process.env, SEED: "", ITERATIONS: "", FUZZ_PATH: "", FUZZ_REPLAY_PATH: "", FUZZ_SHARD: "", ...env };
+        rmSync(report, { force: true });
+        const knobs = { ...process.env, SEED: "", ITERATIONS: "", FUZZ_PATH: "", FUZZ_REPLAY_PATH: "", FUZZ_SHARD: "", FUZZ_REPORT_DIR: scratch.path, ...env };
         const run = Bun.spawnSync([process.execPath, "test", spec], { cwd: root, env: knobs, stdout: "pipe", stderr: "pipe" });
         const lines = existsSync(report) ? readFileSync(report, "utf8").split("\n") : [];
         const counterexample = lines.find((line) => line.startsWith("- counterexample: "))?.replace(/ \/\*replayPath="[^"]*"\*\//, "");
         return { exitCode: run.exitCode, recipe: lines[3] ?? "", counterexample };
     };
 
-    try {
-        const first = control({ SEED: "7", ITERATIONS: "10" });
-        expect(first.exitCode).not.toBe(0);
-        expect(first.recipe).toMatch(/^SEED=7 ITERATIONS=10 FUZZ_PATH=\S+ FUZZ_REPLAY_PATH=\S+ bun test test\/unit\/scripts\/dev\/control-probe\.test\.ts -t '\^always fails\$'$/);
-        expect(first.counterexample).toBe("- counterexample: [step,step,step]");
+    const first = control({ SEED: "7", ITERATIONS: "10" });
+    expect(first.exitCode).not.toBe(0);
+    expect(first.recipe).toMatch(/^SEED=7 ITERATIONS=10 FUZZ_PATH=\S+ FUZZ_REPLAY_PATH=\S+ bun test test\/unit\/scripts\/dev\/control-probe\.test\.ts -t '\^always fails\$'$/);
+    expect(first.counterexample).toBe("- counterexample: [step,step,step]");
 
-        // the recipe's knobs reproduce the shrunk counterexample; without the replay path the same seed and path pass (control)
-        const knobs = Object.fromEntries(first.recipe.split(" ").filter((word) => /^[A-Z_]+=/.test(word)).map((word) => word.split("=") as [string, string]));
-        const replayed = control(knobs);
-        expect([replayed.exitCode === 0, replayed.counterexample]).toEqual([false, first.counterexample]);
-        const { FUZZ_REPLAY_PATH: _dropped, ...blind } = knobs;
-        const unguided = control(blind);
-        expect([unguided.exitCode, unguided.counterexample]).toEqual([0, undefined]);
-    } finally {
-        rmSync(reportDir, { recursive: true, force: true });
-    }
+    // the recipe's knobs reproduce the shrunk counterexample; without the replay path the same seed and path pass (control)
+    const knobs = Object.fromEntries(first.recipe.split(" ").filter((word) => /^[A-Z_]+=/.test(word)).map((word) => word.split("=") as [string, string]));
+    const replayed = control(knobs);
+    expect([replayed.exitCode === 0, replayed.counterexample]).toEqual([false, first.counterexample]);
+    const { FUZZ_REPLAY_PATH: _dropped, ...blind } = knobs;
+    const unguided = control(blind);
+    expect([unguided.exitCode, unguided.counterexample]).toEqual([0, undefined]);
 });

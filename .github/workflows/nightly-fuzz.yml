@@ -3,8 +3,9 @@
 #
 # The fuzz steps run the fast-check properties of the unit suite (test/unit/fuzz.ts) and the hypothesis targets under
 # pytest's fuzz marker, in four shards. A dispatched seed gets the shard appended, so each shard reproduces on its own.
-# A failure writes .fuzz-failures/<target>-shard<shard>.<attempt>/report.md with its replay command, in the shape the
-# report job files as an issue (repo-platform's docs/modules/fuzzer.md, Sharding).
+# A failing property writes .fuzz-failures/<target>-shard<shard>.<attempt>-<slug>-<hash>/report.md with its replay
+# command. The Python step writes .fuzz-failures/python-shard<shard>.<attempt>/report.md for its failures. Both have
+# the shape the report job files as an issue (repo-platform's docs/modules/fuzzer.md, Sharding).
 name: Nightly Fuzz
 
 on:
