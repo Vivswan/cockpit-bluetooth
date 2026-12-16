@@ -39,7 +39,14 @@ export function useInstallAvailable(wanted: boolean): boolean | null {
   return wanted ? available : null;
 }
 
-/** Open Cockpit's install dialog for BlueZ; resolves after a successful install, rejects when the user cancels. */
-export function installBluez(): Promise<void> {
-  return install_dialog(BLUEZ_PACKAGE);
+/**
+ * Open Cockpit's install dialog for BlueZ. Resolves after a successful install and also when the user cancels, which
+ * the dialog reports as a rejection without a reason; any other rejection is the install's failure.
+ */
+export async function installBluez(): Promise<void> {
+    try {
+        await install_dialog(BLUEZ_PACKAGE);
+    } catch (ex) {
+        if (ex !== undefined) throw ex;
+    }
 }

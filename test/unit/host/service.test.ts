@@ -1,25 +1,87 @@
-// What drifts silently: Cockpit's service.js folds a rejected LoadUnit and a not-found unit into exists=false, and
-// reports a masked unit as a plain stopped one; the page must read the unit proxy and LoadState itself so the install
-// offer appears only for a confirmed absence and Start is never offered for a unit systemd refuses to start.
+// What drifts silently: the members this module reads off Cockpit's service proxy, and what they hold for each unit
+// condition, are facts about pkg/lib/service.js, so the proxy is the vendored one, driven through a stubbed systemd
+// bus. service.js reports exists=false both for a rejected LoadUnit and for a not-found unit, and calls a masked,
+// error or bad-setting unit merely stopped; the unit proxy's LoadState tells them apart.
 import { describe, expect, mock, test } from "bun:test";
 
-mock.module("cockpit", () => ({ default: {} }));
-mock.module("hooks", () => ({ useObject: () => undefined }));
-mock.module("service", () => ({ proxy: () => undefined }));
+interface StubUnit {
+    readonly LoadState: string;
+    readonly ActiveState: string;
+}
 
+/** What the next LoadUnit answers: a rejection, or a unit proxy with these properties. */
+let scenario: StubUnit | null = null;
+
+const listeners = () => ({
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+});
+
+function stubProxy(iface: string, path: string): Record<string, unknown> {
+    const base = { ...listeners(), valid: true, wait: (ready?: () => void) => ready?.() };
+    if (iface === "org.freedesktop.systemd1.Manager") {
+        return {
+            ...base,
+            Subscribe: () => Promise.resolve(),
+            LoadUnit: () => (scenario === null ? Promise.reject(new Error("no systemd")) : Promise.resolve(path)),
+        };
+    }
+    return iface === "org.freedesktop.systemd1.Unit" ? { ...base, ...scenario, UnitFileState: "enabled" } : base;
+}
+
+mock.module("cockpit", () => ({
+    default: {
+        gettext: (text: string) => text,
+        message: (problem: string) => problem,
+        dbus: () => ({ proxy: stubProxy, call: () => Promise.resolve([]) }),
+        event_target: (target: Record<string, unknown>) =>
+            Object.assign(target, listeners(), { dispatchEvent: () => undefined }),
+        jump: () => undefined,
+    },
+}));
+mock.module("hooks", () => ({ useObject: <T>(create: () => T) => create() }));
+
+const { proxy } = await import("service");
 const { unitStatus } = await import("../../../src/host/service");
+type UnitStatus = import("../../../src/host/service").UnitStatus;
 
-const listeners = { addEventListener: () => undefined, removeEventListener: () => undefined, dispatchEvent: () => undefined };
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-describe("unitStatus", () => {
-  test.each([
-    ["before systemd answered", { exists: null, state: null }, { kind: "loading" }],
-    ["LoadUnit rejected: no unit proxy at all", { exists: false, state: null }, { kind: "unreachable" }],
-    ["unit confirmed absent", { exists: false, state: undefined, unit: { LoadState: "not-found" } }, { kind: "missing" }],
-    ["masked unit that service.js calls stopped", { exists: true, state: "stopped", unit: { LoadState: "masked" } }, { kind: "masked" }],
-    ["unit file with an error that service.js calls stopped", { exists: true, state: "stopped", unit: { LoadState: "bad-setting" } }, { kind: "broken" }],
-    ["loaded and running", { exists: true, state: "running", unit: { LoadState: "loaded" } }, { kind: "present", active: "running" }],
-  ] as const)("%s", (_name, proxy, expected) => {
-    expect(unitStatus({ ...listeners, start: () => Promise.resolve(), ...proxy })).toEqual(expected);
-  });
+describe("unitStatus over the vendored service proxy", () => {
+    test.each<[string, StubUnit | null, UnitStatus]>([
+        ["LoadUnit rejected: no unit proxy at all", null, { kind: "unreachable" }],
+        [
+            "not-found unit, which service.js also calls exists=false",
+            { LoadState: "not-found", ActiveState: "inactive" },
+            { kind: "missing" },
+        ],
+        [
+            "masked unit that service.js calls stopped",
+            { LoadState: "masked", ActiveState: "inactive" },
+            { kind: "masked" },
+        ],
+        [
+            "unit file with an error that service.js calls stopped",
+            { LoadState: "error", ActiveState: "inactive" },
+            { kind: "broken" },
+        ],
+        ["bad-setting unit", { LoadState: "bad-setting", ActiveState: "inactive" }, { kind: "broken" }],
+        ["loaded and running", { LoadState: "loaded", ActiveState: "active" }, { kind: "present", active: "running" }],
+        [
+            "loaded and going down",
+            { LoadState: "loaded", ActiveState: "deactivating" },
+            { kind: "present", active: "stopping" },
+        ],
+        [
+            "loaded and stopped",
+            { LoadState: "loaded", ActiveState: "inactive" },
+            { kind: "present", active: "stopped" },
+        ],
+    ])("%s", async (_name, unit, expected) => {
+        scenario = unit;
+        const service = proxy("bluetooth.service") as unknown as Parameters<typeof unitStatus>[0];
+        expect(unitStatus(service)).toEqual({ kind: "loading" });
+        await settled();
+        expect(unitStatus(service)).toEqual(expected);
+    });
 });

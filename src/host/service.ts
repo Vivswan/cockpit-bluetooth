@@ -2,13 +2,13 @@
 
 import cockpit from "cockpit";
 import { useObject } from "hooks";
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { proxy as systemdService } from "service";
 
 const UNIT_NAME = "bluetooth.service";
 const LOGS_LOCATION = `/system/logs/#/?prio=debug&service=${UNIT_NAME}`;
 
-export type ActiveState = "stopped" | "starting" | "running" | "stopping" | "failed";
+type ActiveState = "stopped" | "starting" | "running" | "stopping" | "failed";
 
 /**
  * The unit as the page reads it.
@@ -27,10 +27,12 @@ export type UnitStatus =
   | { readonly kind: "broken" }
   | { readonly kind: "present"; readonly active: ActiveState };
 
-/** The unit, and the one action the page takes on it: start. */
+/** The unit, the one action the page takes on it (start), and a way to ask again. */
 export interface BluetoothService {
   readonly unit: UnitStatus;
   readonly start: () => Promise<void>;
+  /** Ask systemd again after a failed LoadUnit: a new proxy; while the unit answers, nothing to do. */
+  readonly reload: () => void;
 }
 
 interface ServiceEvents extends cockpit.EventMap {
@@ -90,9 +92,10 @@ function serviceSnapshot(service: ServiceProxy): string {
   return `${String(service.exists)}|${String(service.state)}|${String(service.unit?.LoadState)}`;
 }
 
-/** bluetooth.service as React state; the proxy lives as long as the page. */
+/** bluetooth.service as React state; the proxy lives until `reload` asks for a new one. */
 export function useBluetoothService(): BluetoothService {
-  const service = useObject(bluetoothServiceProxy, null, []);
+  const [generation, setGeneration] = useState(0);
+  const service = useObject(bluetoothServiceProxy, null, [generation]);
   const subscribe = useCallback(
     (notify: () => void) => {
       service.addEventListener("changed", notify);
@@ -102,5 +105,9 @@ export function useBluetoothService(): BluetoothService {
   );
   useSyncExternalStore(subscribe, () => serviceSnapshot(service));
 
-  return { unit: unitStatus(service), start: () => service.start() };
+  const unit = unitStatus(service);
+  const reload = useCallback(() => {
+    if (unit.kind === "unreachable") setGeneration((n) => n + 1);
+  }, [unit.kind]);
+  return { unit, start: () => service.start(), reload };
 }

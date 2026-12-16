@@ -92,16 +92,16 @@ const WEARABLE_MINORS = named([
   [6, "pin"],
 ]);
 
-export type Major = Named<typeof MAJORS>;
-export type ServiceClass = Named<typeof SERVICE_BITS>;
-export type ComputerMinor = Named<typeof COMPUTER_MINORS>;
-export type PhoneMinor = Named<typeof PHONE_MINORS>;
+type Major = Named<typeof MAJORS>;
+type ServiceClass = Named<typeof SERVICE_BITS>;
+type ComputerMinor = Named<typeof COMPUTER_MINORS>;
+type PhoneMinor = Named<typeof PHONE_MINORS>;
 export type AudioVideoMinor = Named<typeof AUDIO_VIDEO_MINORS>;
 export type PeripheralDevice = Named<typeof PERIPHERAL_DEVICES>;
-export type WearableMinor = Named<typeof WEARABLE_MINORS>;
+type WearableMinor = Named<typeof WEARABLE_MINORS>;
 
 /** Majors whose minor the page never reads by name; the raw six bits stay for the details drawer. */
-export type OtherMajor = Exclude<Major, "computer" | "phone" | "audio-video" | "peripheral" | "wearable">;
+type OtherMajor = Exclude<Major, "computer" | "phone" | "audio-video" | "peripheral" | "wearable">;
 
 /** A decoded Class of Device; a named minor is null when the table does not name the value. */
 export type DeviceClass = { readonly services: readonly ServiceClass[] } & (

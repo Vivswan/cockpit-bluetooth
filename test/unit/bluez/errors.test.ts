@@ -11,9 +11,10 @@ mock.module("cockpit", () => ({
 }));
 
 const { describeError } = await import("../../../src/bluez/errors");
+type Expected = Pick<import("../../../src/bluez/errors").ErrorDescription, "tier" | "detail">;
 
 describe("describeError", () => {
-  test.each([
+  test.each<[string, unknown, Expected]>([
     ["BlueZ name", { name: "org.bluez.Error.NotAuthorized", message: "Operation Not Authorized" },
       { tier: "admin-access", detail: "org.bluez.Error.NotAuthorized: Operation Not Authorized" }],
     ["BlueZ name spelled with one l", { name: "org.bluez.Error.AuthenticationCanceled", message: "" },

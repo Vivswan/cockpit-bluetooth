@@ -39,7 +39,9 @@ const EMPTY_SNAPSHOT: BluezSnapshot = {
 };
 
 export const ADAPTER_IFACE = "org.bluez.Adapter1";
+/** @public shared with the device views */
 export const DEVICE_IFACE = "org.bluez.Device1";
+/** @public shared with the device views */
 export const BATTERY_IFACE = "org.bluez.Battery1";
 
 let store: Store | null = null;
@@ -60,7 +62,7 @@ export type Connection =
   | { readonly state: "closed"; readonly error: unknown };
 
 /** Everything the page reads from BlueZ, keyed by object path. */
-export interface BluezSnapshot {
+interface BluezSnapshot {
   readonly connection: Connection;
   readonly adapters: ReadonlyMap<ObjectPath, Adapter1>;
   readonly devices: ReadonlyMap<ObjectPath, Device1>;
@@ -272,4 +274,10 @@ export function useBluez(): Bluez {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
 
   return { ...snapshot, setProperty: store.setProperty, call: store.call, reopen: store.reopen };
+}
+
+/** The shared BlueZ store for code that lives outside React, such as the scan store; the channel opens on the first call. */
+export function bluezStore(): Pick<Store, "subscribe" | "getSnapshot"> {
+    store ??= createStore();
+    return store;
 }

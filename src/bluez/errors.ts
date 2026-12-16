@@ -116,7 +116,7 @@ const COCKPIT_PROBLEMS: ReadonlyMap<string, ErrorEntry> = new Map([
 ]);
 
 /** What the user can do about a failure; the alert's button follows it. */
-export type RecoveryTier = "try-again" | "fix-device" | "admin-access" | "fix-machine" | "nothing-to-do" | "report-bug";
+type RecoveryTier = "try-again" | "fix-device" | "admin-access" | "fix-machine" | "nothing-to-do" | "report-bug";
 
 /** A failure as the page shows it. */
 export interface ErrorDescription {

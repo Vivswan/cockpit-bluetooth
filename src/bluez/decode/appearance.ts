@@ -74,7 +74,7 @@ const HID_SUBCATEGORIES = named([
 ]);
 
 export type AppearanceCategory = Named<typeof CATEGORIES>;
-export type HidSubcategory = Named<typeof HID_SUBCATEGORIES>;
+type HidSubcategory = Named<typeof HID_SUBCATEGORIES>;
 
 /** A decoded appearance; only the HID category carries a named subcategory. */
 export type Appearance =

@@ -70,7 +70,7 @@ function listDirectory(path: string): Promise<string[]> {
 }
 
 /** Read the radio state of an adapter's rfkill switch; an entry missing either attribute is no switch reading. */
-export async function readRadioState(adapter: ObjectPath): Promise<RadioState> {
+async function readRadioState(adapter: ObjectPath): Promise<RadioState> {
   const deviceDir = `${BLUETOOTH_CLASS_DIR}/${basename(adapter)}`;
   const entries = await listDirectory(deviceDir);
   const match = entries.map((name) => RFKILL_ENTRY.exec(name)).find((found) => found !== null);

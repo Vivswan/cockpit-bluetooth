@@ -8,9 +8,9 @@ import type cockpit from "cockpit";
 /** A D-Bus object path BlueZ returned, such as /org/bluez/hci0/dev_00_11_22_33_44_01. */
 export type ObjectPath = string & { readonly __brand: "ObjectPath" };
 
-export type AddressType = "public" | "random";
+type AddressType = "public" | "random";
 
-export type PowerState = "on" | "off" | "off-enabling" | "on-disabling" | "off-blocked";
+type PowerState = "on" | "off" | "off-enabling" | "on-disabling" | "off-blocked";
 
 /** The org.bluez.Adapter1 properties. */
 export interface Adapter1 {
@@ -91,5 +91,3 @@ export type BluezErrorSuffix =
   | "NotSupported"
   | "Rejected"
   | "Unsupported";
-
-export type BluezErrorName = `org.bluez.Error.${BluezErrorSuffix}`;

@@ -1,2 +1,8 @@
 @use "page.scss";
 @use "ct-card.scss";
+
+/* An address is selectable as one token. */
+.bluetooth-page [data-testid="device-address"],
+.bluetooth-page [data-testid="adapter-address"] {
+    user-select: all;
+}

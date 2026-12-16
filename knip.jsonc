@@ -2,9 +2,12 @@
     "entry": ["src/index.tsx", ".githooks/pre-commit.mts"],
     "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,mts}", ".githooks/*.mts"],
     // pkg/lib is vendored and gitignored, so knip never reads the files that use these:
-    //   @patternfly/patternfly  <- @use "@patternfly/patternfly/base" in pkg/lib/page.scss
-    //   gettext-parser          <- import in pkg/lib/cockpit-po-plugin.js
-    "ignoreDependencies": ["@patternfly/patternfly", "gettext-parser"],
+    //   @patternfly/patternfly   <- @use "@patternfly/patternfly/base" in pkg/lib/page.scss
+    //   @patternfly/react-icons  <- import in pkg/lib/cockpit-components-dropdown.tsx and superuser-dialogs.tsx
+    //   dequal                   <- import "dequal/lite" in pkg/lib/hooks.ts
+    //   gettext-parser           <- import in pkg/lib/cockpit-po-plugin.js
+    //   prop-types               <- import in pkg/lib/cockpit-components-dialog.jsx
+    "ignoreDependencies": ["@patternfly/patternfly", "@patternfly/react-icons", "dequal", "gettext-parser", "prop-types"],
     // make vendors pkg/lib at install time (package.json postinstall); podman runs the e2e harness (run.mts);
     // uv installs the Python environment (bootstrap)
     "ignoreBinaries": ["make", "podman", "uv"]
