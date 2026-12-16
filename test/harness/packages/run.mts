@@ -75,7 +75,7 @@ const DISTROS: Distro[] = [
     },
     {
         name: "debian:trixie",
-        image: "docker.io/library/debian:trixie",
+        image: "public.ecr.aws/docker/library/debian:trixie",
         artifact: DEB,
         install: (artifact) =>
             `apt-get update --error-on=any && apt-get install -y --no-install-recommends ${artifact} cockpit-ws cockpit-bridge cockpit-system dbus-daemon curl`,

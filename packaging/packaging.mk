@@ -20,7 +20,7 @@ PODMAN ?= podman
 # Extra `podman run` flags for hosts that need them (a workspace without CAP_SYS_ADMIN: -v /proc:/proc).
 PODMAN_RUN_ARGS ?=
 RPM_IMAGE ?= registry.fedoraproject.org/fedora:42
-DEB_IMAGE ?= docker.io/library/debian:trixie
+DEB_IMAGE ?= public.ecr.aws/docker/library/debian:trixie
 CONTAINER_RUN = $(PODMAN) run --rm $(PODMAN_RUN_ARGS) --volume $(CURDIR):/src --workdir /src
 
 .DELETE_ON_ERROR:

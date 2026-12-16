@@ -103,7 +103,7 @@ jobs:
       # The container line of packaging.mk's deb target; build.sh ends with lintian --fail-on error.
       - name: Build the deb in the Debian container
         env:
-          DEB_IMAGE: docker.io/library/debian:trixie # packaging.mk's DEB_IMAGE
+          DEB_IMAGE: public.ecr.aws/docker/library/debian:trixie # packaging.mk's DEB_IMAGE
           VERSION: ${{ needs.tarballs.outputs.version }}
         run: podman run --rm --volume "$PWD:/src" --workdir /src "$DEB_IMAGE" sh packaging/debian/build.sh "$VERSION" "cockpit-bluetooth-$VERSION.tar.xz" "cockpit-bluetooth-node-$VERSION.tar.xz" packaging/debian /src
       - name: Upload the deb to the draft release
@@ -126,7 +126,7 @@ jobs:
           name: package-inputs
       # makepkg refuses to run as root, so the container runs as the runner's own user.
       - name: Render .SRCINFO
-        run: podman run --rm --userns=keep-id --volume "$PWD/packaging/arch:/pkg" --workdir /pkg docker.io/library/archlinux:base makepkg --printsrcinfo > packaging/arch/.SRCINFO
+        run: podman run --rm --userns=keep-id --volume "$PWD/packaging/arch:/pkg" --workdir /pkg public.ecr.aws/docker/library/archlinux:base makepkg --printsrcinfo > packaging/arch/.SRCINFO
       - name: Push to the AUR and read the branch back
         env:
           AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
