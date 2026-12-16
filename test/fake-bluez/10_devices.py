@@ -588,6 +588,18 @@ def hook(obj: DBusMockObject) -> None:
         replace_code(obj, DEVICE_IFACE, "Disconnect", disconnect)
 
 
+def drop_misplaced_root_methods(root_obj: DBusMockObject) -> None:
+    """Take the template's module-level methods off the root's method table.
+
+    dbusmock registers a template's decorated functions (Connect, Pair, StartDiscovery, RegisterAgent) on the object
+    it loads the template into, /, under their own interfaces, so / introspected as a Device1 of three methods. A
+    bridge channel that watched the bus from / then answered the page's ConnectProfile as unknown.
+    """
+
+    for iface in [name for name in root_obj.methods if name.startswith(BLUEZ + ".") and name != BLUEZ_MOCK_IFACE]:
+        del root_obj.methods[iface]
+
+
 def replace_method(obj: DBusMockObject, iface: str, name: str, wrapper: Callable[..., object]) -> None:
     """Swap a mocked method for a real dbus-python handler; dbusmock dispatches through this table."""
 
@@ -775,6 +787,7 @@ def install(bluez: DBusMockObject) -> None:
     bluez.devices_installed = True
     bluez.nearby = None
     wrap_root_methods(root())
+    drop_misplaced_root_methods(root())
     for obj in list(objects.values()):
         if ADAPTER_IFACE in obj.props or DEVICE_IFACE in obj.props:
             hook(obj)

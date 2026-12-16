@@ -19,13 +19,12 @@ import unittest
 from collections.abc import Callable
 from itertools import pairwise
 from pathlib import Path
-from xml.etree import ElementTree
 
 try:
     import dbus
     import dbus.mainloop.glib
     from dbusmock import DBusTestCase, SpawnedMock
-    from gi.repository import GLib
+    from gi.repository import Gio, GLib
 
     MISSING = ""
 except ImportError as import_error:  # the containers have all three; elsewhere the class below skips
@@ -229,10 +228,8 @@ class FakeBluezDevices(DBusTestCase):
     def nearby_paths(self) -> list[str]:
         return sorted(path for path in self.managed_paths() if NEARBY_BLOCK in path)
 
-    def introspected_methods(self, path: str, iface: str) -> set[str]:
-        xml = ElementTree.fromstring(str(self.interface(path, INTROSPECTABLE_IFACE).Introspect()))
-
-        return {method.get("name") for method in xml.findall(f"./interface[@name='{iface}']/method")}
+    def introspection(self, path: str) -> Gio.DBusNodeInfo:
+        return Gio.DBusNodeInfo.new_for_xml(str(self.interface(path, INTROSPECTABLE_IFACE).Introspect()))
 
     def set_powered(self, powered: bool) -> None:
         self.adapter_props.Set(ADAPTER_IFACE, "Powered", dbus.Boolean(powered))
@@ -344,12 +341,29 @@ class FakeBluezDevices(DBusTestCase):
 
         self.assertNotIn(device_path(FIRST), self.managed_paths())
 
+    def test_the_root_introspects_without_the_template_s_misplaced_methods(self) -> None:
+        # dbusmock registers the template's module-level functions on /, under their interfaces, so / introspected
+        # as a Device1 of three methods; a bridge channel that watched from / then answered ConnectProfile as unknown
+        path = self.add(FIRST, "Introspected one", {})
+        root = self.introspection("/")
+        adapter = self.introspection(ADAPTER_PATH)
+
+        misplaced = (DEVICE_IFACE, ADAPTER_IFACE, "org.bluez.AgentManager1")
+        self.assertEqual([root.lookup_interface(iface) for iface in misplaced], [None, None, None])
+        self.assertIsNone(adapter.lookup_interface(DEVICE_IFACE))
+        # the real method-only interfaces stay
+        self.assertIsNotNone(self.introspection(MANAGER_PATH).lookup_interface("org.bluez.ProfileManager1"))
+        self.assertIsNotNone(adapter.lookup_interface("org.bluez.Media1"))
+        self.assertIsNotNone(adapter.lookup_interface(ADAPTER_IFACE).lookup_method("StartDiscovery"))
+        self.assertIsNotNone(self.introspection(path).lookup_interface(DEVICE_IFACE).lookup_method("ConnectProfile"))
+
     def test_set_stays_introspectable_and_writes_land(self) -> None:
         path = self.add(FIRST, "Written one", {"Paired": True})
 
         for target in (path, ADAPTER_PATH):
             with self.subTest(target=target):
-                self.assertEqual(self.introspected_methods(target, PROPERTIES_IFACE), {"Get", "GetAll", "Set"})
+                methods = self.introspection(target).lookup_interface(PROPERTIES_IFACE).methods
+                self.assertEqual({method.name for method in methods}, {"Get", "GetAll", "Set"})
 
         self.interface(path, PROPERTIES_IFACE).Set(DEVICE_IFACE, "Trusted", dbus.Boolean(True))
         changed = self.signals.wait("PropertiesChanged", path, lambda args: "Trusted" in args[1])
