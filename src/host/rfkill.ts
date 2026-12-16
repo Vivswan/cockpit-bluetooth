@@ -24,7 +24,7 @@ export type RadioState =
     | { readonly kind: "hard-blocked"; readonly index: number; readonly soft: boolean };
 
 /** The one state `rfkill unblock` lifts; a hard block is a hardware switch no command clears, so the type excludes it. */
-type SoftBlocked = Extract<RadioState, { kind: "soft-blocked" }>;
+export type SoftBlocked = Extract<RadioState, { kind: "soft-blocked" }>;
 
 /** The radio state plus a way to read it again after the user changed a switch. */
 export interface RadioReading {

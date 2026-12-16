@@ -2,10 +2,10 @@
 // adapter, and with nobody owning org.bluez: stopped, running but not answering, not installed, then the recovery
 // to ready. Zero serious or critical violations is the bar, with axe shown to have scanned the page frame; every
 // exposed control has an accessible name; Tab reaches the adapter card's controls and the scan button. The smoke
-// spec checks the first paint for serious and critical violations. The device list and the details drawer join this
-// file once the page has them.
+// spec checks the first paint for serious and critical violations. The details drawer is scanned open on a device
+// with services, its title holding focus; the device list's own rows are the devices spec's.
 import type { FrameLocator, Locator, Page } from "@playwright/test";
-import { expect, expectAccessible, pageFrame, test } from "./fixtures";
+import { type BluezMock, expect, expectAccessible, pageFrame, test } from "./fixtures";
 
 const ADAPTER = "/org/bluez/hci0";
 const ADAPTER_NAME = "hci0";
@@ -19,6 +19,15 @@ const DEVICES = [
     ["00:11:22:33:44:01", "Example Keyboard"],
     ["00:11:22:33:44:02", "Example Headset"],
 ] as const;
+// AddFixtureSet's phone offers Audio Source, a profile with Connect and Disconnect; its keyboard has the wake switch;
+// its watch is unpaired, so a Pair can be armed on it
+const FIXTURE_PHONE = "AA:BB:CC:DD:EE:03";
+const FIXTURE_KEYBOARD = "CA:BB:CC:DD:EE:02";
+const FIXTURE_WATCH = "CA:BB:CC:DD:EE:04";
+// A device of this spec's own: unpaired, with one connectable profile and the wake property, so the drawer shows
+// both kinds of action while it pairs
+const PAIRING_TABLET = "AA:BB:CC:DD:EE:07";
+const UUID_AUDIO_SOURCE = "0000110a-0000-1000-8000-00805f9b34fb";
 // The roles the page's controls carry; an exposed element of any of them needs a name.
 const CONTROL_ROLES = ["button", "link", "switch", "checkbox", "combobox", "textbox"] as const;
 const MAX_TABS = 20;
@@ -98,6 +107,151 @@ test("Tab reaches the adapter card's controls and the scan button", async ({ pag
     expect([...waiting].map(String), "Tab never reached these controls").toEqual([]);
 });
 
+/** The name button of the row of the device at `address`, which opens its details. */
+function nameButton(frame: FrameLocator, address: string): Locator {
+    return frame.locator(`[data-testid="device-row"][data-address="${address}"]`).getByTestId("device-name");
+}
+
+/** Puts the adapter back with the spec's plain devices, and waits for the ready page. */
+async function restoreAdapter(frame: FrameLocator, mock: BluezMock): Promise<void> {
+    mock.call("/", BLUEZ_MOCK_IFACE, "AddAdapter", "ss", ADAPTER_NAME, ADAPTER_ALIAS);
+    for (const [address, alias] of DEVICES) {
+        mock.call("/", BLUEZ_MOCK_IFACE, "AddDevice", "sss", ADAPTER_NAME, address, alias);
+    }
+    await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
+}
+
+/** Opens Rename on the spec's first plain device, then takes the last adapter away under the open dialog. */
+async function renameUnderLeavingAdapter(frame: FrameLocator, mock: BluezMock): Promise<Locator> {
+    const [address] = DEVICES[0];
+    await frame.locator(`[data-testid="device-row"][data-address="${address}"] [data-action="menu"]`).click();
+    await frame.locator('[data-action="rename"]').click();
+    const dialog = frame.getByTestId("name-dialog");
+    await expect(dialog).toBeVisible();
+
+    mock.call("/", BLUEZ_MOCK_IFACE, "RemoveAdapterWithDevices", "s", ADAPTER_NAME);
+    await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "no-adapter");
+
+    return dialog;
+}
+
+/** Opens the details of the device at `address` from its row and waits for the title to hold focus. */
+async function openDetails(frame: FrameLocator, address: string): Promise<Locator> {
+    await nameButton(frame, address).click();
+    const drawer = frame.getByTestId("device-details");
+    await expect(drawer.getByRole("heading", { level: 2 })).toBeFocused();
+
+    return drawer;
+}
+
+test("device details: a profile with its actions, then the wake switch", async ({ page, mock }) => {
+    const frame = pageFrame(page);
+    mock.harness("AddFixtureSet", "s", ADAPTER_NAME);
+
+    const phone = await openDetails(frame, FIXTURE_PHONE);
+    await expect(phone.locator('[data-action="connect-profile"]')).toBeVisible();
+    await expectAccessibleAndNamed(page);
+
+    const keyboard = await openDetails(frame, FIXTURE_KEYBOARD);
+    await expect(keyboard.locator('[data-action="wake-allowed"]')).toBeVisible();
+    await expectAccessibleAndNamed(page);
+
+    await keyboard.getByRole("button", { name: "Close details" }).click();
+    await expect(keyboard.getByRole("heading", { level: 2 })).toHaveCount(0);
+    await expect(nameButton(frame, FIXTURE_KEYBOARD)).toBeFocused();
+});
+
+test("a row finishing its pairing keeps its menu, offers Details, which opens the drawer, and nothing to cancel", async ({
+    page,
+    mock,
+}) => {
+    const frame = pageFrame(page);
+    const watch = frame.locator(`[data-testid="device-row"][data-address="${FIXTURE_WATCH}"]`);
+    const watchPath = `/org/bluez/${ADAPTER_NAME}/dev_${FIXTURE_WATCH.replaceAll(":", "_")}`;
+    mock.harness("ArmNextPair", "sss", watchPath, "DisplayPasskey", "123456");
+    await watch.locator('[data-action="pair"]').click();
+    await expect(frame.getByTestId("pairing-code")).toContainText("123 456");
+    mock.harness("MarkPaired", "s", watchPath);
+    await expect(watch.getByTestId("device-status")).toContainText("Paired. Finishing...");
+
+    await expect(watch.locator('[data-action="cancel-pairing"]')).toHaveCount(0);
+    await expect(watch.locator('[data-action="menu"]')).toHaveCount(1);
+    const details = watch.locator('button[data-action="details"]');
+    await expect(details).toBeEnabled();
+    // The pairing prompt is modal until the pair finishes, so the click is dispatched past its backdrop (the handler
+    // behind the button is what this pins), and the drawer's title is read by element, since the modal hides the
+    // page from the accessibility tree.
+    await details.dispatchEvent("click");
+    const drawer = frame.getByTestId("device-details");
+    await expect(drawer.locator("h2")).toHaveText("Round watch");
+
+    await expectAccessibleAndNamed(page);
+
+    mock.harness("FinishPair", "s", watchPath);
+    await expect(frame.getByTestId("pairing-code")).toHaveCount(0);
+    await expect(watch).toHaveAttribute("data-paired", "true");
+    await drawer.getByRole("button", { name: "Close details" }).click();
+    await expect(drawer.getByRole("heading", { level: 2 })).toHaveCount(0);
+});
+
+test("the drawer's profile actions, their retry and the wake switch wait while the shown device pairs", async ({
+    page,
+    mock,
+}) => {
+    const frame = pageFrame(page);
+    const tabletPath = `/org/bluez/${ADAPTER_NAME}/dev_${PAIRING_TABLET.replaceAll(":", "_")}`;
+    mock.harness(
+        "AddDeviceFull",
+        "sssa{sv}",
+        ADAPTER_NAME,
+        PAIRING_TABLET,
+        "Pairing tablet",
+        "2",
+        "UUIDs",
+        "as",
+        "1",
+        UUID_AUDIO_SOURCE,
+        "WakeAllowed",
+        "b",
+        "false",
+    );
+    const drawer = await openDetails(frame, PAIRING_TABLET);
+    const connect = drawer.locator('[data-action="connect-profile"]');
+    const actions = [
+        connect,
+        drawer.locator('[data-action="disconnect-profile"]'),
+        drawer.locator('[data-action="wake-allowed"]'),
+    ];
+    for (const action of actions) await expect(action).toBeEnabled();
+
+    // A Connect refused as Busy leaves Try again on the profile; the gate takes the retry with the actions. It is read
+    // by text: the pairing prompt hides the page from the accessibility tree while it is up.
+    mock.harness("FailNext", "ssss", tabletPath, "ConnectProfile", "org.bluez.Error.Busy", "Busy");
+    await connect.click();
+    const retry = drawer.getByText("Try again", { exact: true });
+    await expect(retry).toBeVisible();
+
+    mock.harness("ArmNextPair", "sss", tabletPath, "DisplayPasskey", "654321");
+    // The open drawer covers the row's action column at this viewport, so the click is dispatched to the Pair button;
+    // the gate behind it is what this pins, not the pointer path.
+    await nameButton(frame, PAIRING_TABLET)
+        .locator("xpath=ancestor::tbody")
+        .locator('[data-action="pair"]')
+        .dispatchEvent("click");
+    await expect(frame.getByTestId("pairing-code")).toContainText("654 321");
+    for (const action of actions) await expect(action).toBeDisabled();
+    await expect(retry).toHaveCount(0);
+
+    mock.harness("MarkPaired", "s", tabletPath);
+    mock.harness("FinishPair", "s", tabletPath);
+    await expect(frame.getByTestId("pairing-code")).toHaveCount(0);
+    for (const action of actions) await expect(action).toBeEnabled();
+    await expect(retry).toBeVisible();
+
+    await drawer.getByRole("button", { name: "Close details" }).click();
+    await expect(drawer.locator("h2")).toHaveCount(0);
+});
+
 test("radio switched off", async ({ page, mock, rfkill }) => {
     const frame = pageFrame(page);
     rfkill.set({ soft: true, hard: false });
@@ -113,18 +267,43 @@ test("radio switched off", async ({ page, mock, rfkill }) => {
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
 });
 
-test("no adapter", async ({ page, mock }) => {
+test("no adapter: the last adapter leaving while the drawer holds the focus lands it on the panel's first action", async ({
+    page,
+    mock,
+}) => {
     const frame = pageFrame(page);
+    await openDetails(frame, FIXTURE_PHONE);
     mock.call("/", BLUEZ_MOCK_IFACE, "RemoveAdapterWithDevices", "s", ADAPTER_NAME);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "no-adapter");
+    await expect(frame.getByRole("button", { name: "Check again" })).toBeFocused();
 
     await expectAccessibleAndNamed(page);
 
-    mock.call("/", BLUEZ_MOCK_IFACE, "AddAdapter", "ss", ADAPTER_NAME, ADAPTER_ALIAS);
-    for (const [address, alias] of DEVICES) {
-        mock.call("/", BLUEZ_MOCK_IFACE, "AddDevice", "sss", ADAPTER_NAME, address, alias);
-    }
-    await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
+    await restoreAdapter(frame, mock);
+});
+
+test("no adapter: a row's dialog closing after the list left lands the focus on the panel's first action", async ({
+    page,
+    mock,
+}) => {
+    const frame = pageFrame(page);
+    const dialog = await renameUnderLeavingAdapter(frame, mock);
+    await dialog.locator('[data-action="cancel"]').click();
+    await expect(frame.getByRole("button", { name: "Check again" })).toBeFocused();
+
+    await restoreAdapter(frame, mock);
+});
+
+test("no adapter: a row's dialog cancelled after the adapter came back lands the focus on the new list's search field", async ({
+    page,
+    mock,
+}) => {
+    const frame = pageFrame(page);
+    const dialog = await renameUnderLeavingAdapter(frame, mock);
+    await restoreAdapter(frame, mock);
+    // the opener left with the old list; the new list owes nothing, so the page's rule lands the focus
+    await dialog.locator('[data-action="cancel"]').click();
+    await expect(frame.locator("#device-search")).toBeFocused();
 });
 
 test.describe("nobody owns org.bluez", () => {

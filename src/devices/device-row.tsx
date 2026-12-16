@@ -61,8 +61,8 @@ export interface DeviceRowProps {
 
     readonly onPair: (path: ObjectPath) => void;
     readonly onCancelPairing: (path: ObjectPath) => void;
-    /** Opens the details; while the page supplies none, a row whose main action is Details shows no main button. */
-    readonly onDetails: ((path: ObjectPath) => void) | undefined;
+    /** `opener` is the control that asked, where the focus returns once the details close. */
+    readonly onDetails: (path: ObjectPath, opener: Element) => void;
 
     /** The device's action as the list keeps it, and the way to run, repeat and dismiss one. */
     readonly action: DeviceActionState;
@@ -81,8 +81,7 @@ type RowViewProps = Pick<
     readonly status: StatusWords;
     readonly main: MainAction;
     readonly menu: readonly JSX.Element[];
-    /** Runs the main action; undefined when the page supplies no handler for it, so no main button shows. */
-    readonly onMain: (() => void) | undefined;
+    readonly onMain: () => void;
 };
 
 function addressBody(device: Device1, sentence: string): JSX.Element {
@@ -205,18 +204,14 @@ function RowView({
                 <Td dataLabel={_("Device")}>
                     <Flex alignItems={{ default: "alignItemsCenter" }} spaceItems={{ default: "spaceItemsSm" }}>
                         <FlexItem>
-                            {onDetails === undefined ? (
-                                <span data-testid="device-name">{name}</span>
-                            ) : (
-                                <Button
-                                    variant="link"
-                                    isInline
-                                    onClick={() => onDetails(path)}
-                                    data-testid="device-name"
-                                >
-                                    {name}
-                                </Button>
-                            )}
+                            <Button
+                                variant="link"
+                                isInline
+                                onClick={(event) => onDetails(path, event.currentTarget)}
+                                data-testid="device-name"
+                            >
+                                {name}
+                            </Button>
                         </FlexItem>
                         <FlexItem>
                             <KindBadge kind={deviceKind(device)} />
@@ -242,13 +237,11 @@ function RowView({
                 )}
                 <Td isActionCell>
                     <Flex spaceItems={{ default: "spaceItemsSm" }} flexWrap={{ default: "nowrap" }}>
-                        {onMain !== undefined && (
-                            <FlexItem>
-                                <Button variant="secondary" isDisabled={busy} onClick={onMain} data-action={main}>
-                                    {MAIN_ACTION_LABELS[main]}
-                                </Button>
-                            </FlexItem>
-                        )}
+                        <FlexItem>
+                            <Button variant="secondary" isDisabled={busy} onClick={onMain} data-action={main}>
+                                {MAIN_ACTION_LABELS[main]}
+                            </Button>
+                        </FlexItem>
                         <FlexItem>
                             <RowMenu name={name} items={menu} menuRef={menuRef} />
                         </FlexItem>
@@ -324,8 +317,13 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
     const callDevice = (what: string, method: "Connect" | "Disconnect"): Promise<void> =>
         run(what, () => bluez.call(path, DEVICE_IFACE, method, [], CONNECTION_TIMEOUT_MS));
 
+    // The main Details button is its own return; the menu's item is gone once the menu closes, so its return is the
+    // row's menu toggle, as a dialog's is.
+    const detailsFrom = (control: Element | null): void => {
+        onDetails(path, control ?? body.current?.querySelector('[data-action="menu"]') ?? document.body);
+    };
     const mainHandlers: Readonly<Record<MainAction, () => unknown>> = {
-        details: () => onDetails?.(path),
+        details: () => detailsFrom(body.current?.querySelector('[data-action="details"]') ?? null),
         "cancel-pairing": () => onCancelPairing(path),
         pair: () => onPair(path),
         unblock: () => setFlag(_("Unblock"), "Blocked", false),
@@ -354,14 +352,9 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
     };
 
     const menu = [
-        // without a details handler from the page, the item would do nothing
-        ...(onDetails === undefined
-            ? []
-            : [
-                  <DropdownItem key="details" onClick={() => onDetails(path)} data-action="details">
-                      {_("Details")}
-                  </DropdownItem>,
-              ]),
+        <DropdownItem key="details" onClick={() => detailsFrom(null)} data-action="details">
+            {_("Details")}
+        </DropdownItem>,
         <DropdownItem
             key="trust"
             isDisabled={busy}
@@ -397,7 +390,7 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
             status={statusWords(device, context)}
             main={main}
             menu={menu}
-            onMain={main === "details" && onDetails === undefined ? undefined : () => void mainHandlers[main]()}
+            onMain={() => void mainHandlers[main]()}
         />
     );
 }

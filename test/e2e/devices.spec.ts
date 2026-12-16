@@ -267,9 +267,9 @@ test("a device known by address alone hides behind Hide unnamed devices", async 
     await expect(rows).toHaveCount(FIXTURE_ROWS);
 });
 
-// Powered off, a row's main action would be Details; this page supplies no details handler, so no main button
-// shows and only the menu toggle stays.
-test("powering off reports the connected-device count and leaves every row with its menu and no main action", async ({
+// Powered off, a row's main action is Details: the page supplies the details handler, so every row keeps its menu and
+// offers Details as its main button, and nothing else.
+test("powering off reports the connected-device count and leaves every row with its menu and Details as its main action", async ({
     page,
 }) => {
     const frame = pageFrame(page);
@@ -284,15 +284,19 @@ test("powering off reports the connected-device count and leaves every row with 
     await expect(card).toHaveAttribute("data-powered", "false");
     await expect(frame.getByTestId("device-row")).toHaveCount(FIXTURE_ROWS);
     await expect(frame.locator('[data-testid="device-row"] [data-action="menu"]')).toHaveCount(FIXTURE_ROWS);
-    await expect(frame.locator('[data-testid="device-row"] button[data-action]:not([data-action="menu"])')).toHaveCount(
-        0,
+    await expect(frame.locator('[data-testid="device-row"] button[data-action="details"]')).toHaveCount(FIXTURE_ROWS);
+    await expect(
+        frame.locator(
+            '[data-testid="device-row"] button[data-action]:not([data-action="menu"]):not([data-action="details"])',
+        ),
+    ).toHaveCount(0);
+    // the name stays a link to the details, and the menu keeps its Details item beside Trust
+    await expect(frame.locator('[data-testid="device-row"] button[data-testid="device-name"]')).toHaveCount(
+        FIXTURE_ROWS,
     );
-    // the name is plain text, not a link to details, and the menu offers no Details item
-    await expect(frame.locator('[data-testid="device-row"] span[data-testid="device-name"]')).toHaveCount(FIXTURE_ROWS);
-    await expect(frame.locator('[data-testid="device-row"] button[data-testid="device-name"]')).toHaveCount(0);
     await keyboard.locator('[data-action="menu"]').click();
     await expect(frame.locator('[data-action="trust"], [data-action="untrust"]').first()).toBeVisible();
-    await expect(frame.locator('[data-action="details"]')).toHaveCount(0);
+    await expect(frame.getByRole("menu").locator('[data-action="details"]')).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(keyboard).toHaveAttribute("data-connected", "false");
 

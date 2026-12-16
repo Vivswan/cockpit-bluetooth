@@ -33,12 +33,12 @@ interface RowRequests {
     readonly pairingCancelling: ReadonlySet<ObjectPath>;
     readonly onPair: (path: ObjectPath) => void;
     readonly onCancelPairing: (path: ObjectPath) => void;
-    /** Opens the device's details; without it, a row whose main action would be Details shows no main button. */
-    readonly onDetails: ((path: ObjectPath) => void) | undefined;
 }
 
 export interface DeviceListProps extends Partial<RowRequests> {
     readonly devices: ReadonlyMap<ObjectPath, Device1>;
+    /** Opens the device's details; `opener` is the control that asked, where the focus returns after. */
+    readonly onDetails: (path: ObjectPath, opener: Element) => void;
     readonly batteries: ReadonlyMap<ObjectPath, Battery1>;
     readonly adapter: ObjectPath;
     readonly radioActions: boolean;
@@ -52,7 +52,9 @@ export interface DeviceListProps extends Partial<RowRequests> {
     readonly bluez: Pick<Bluez, "call" | "setProperty">;
 }
 
-interface GroupTableProps extends RowRequests, Pick<DeviceListProps, "batteries" | "radioActions" | "bluez"> {
+interface GroupTableProps
+    extends RowRequests,
+        Pick<DeviceListProps, "batteries" | "radioActions" | "bluez" | "onDetails"> {
     readonly actions: DeviceActions;
     readonly group: "paired" | "unpaired";
     readonly title: string;

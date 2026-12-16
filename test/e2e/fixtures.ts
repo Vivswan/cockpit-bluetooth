@@ -35,7 +35,7 @@ interface Mock {
 }
 
 /** The fake BlueZ, which can also give up its bus name to show the page a stopped daemon, and take it back. */
-interface BluezMock extends Mock {
+export interface BluezMock extends Mock {
     /** A method test/fake-bluez's files add on org.bluez.Mock at /org/bluez. */
     harness(method: string, signature: string, ...args: string[]): string;
     releaseName(): void;

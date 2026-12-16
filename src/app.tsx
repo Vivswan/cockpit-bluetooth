@@ -8,7 +8,8 @@ import { Title } from "@patternfly/react-core/dist/esm/components/Title/index.js
 import { Stack, StackItem } from "@patternfly/react-core/dist/esm/layouts/Stack/index.js";
 import cockpit from "cockpit";
 import { EmptyStatePanel } from "cockpit-components-empty-state";
-import { useState } from "react";
+import { useDialogs } from "dialogs";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SuperuserButton } from "superuser-dialogs";
 
 import { AdapterCard, defaultAdapter } from "./adapter/adapter-card";
@@ -16,9 +17,11 @@ import { ScanBar, useScan } from "./adapter/scan-bar";
 import { type Bluez, useBluez } from "./bluez/client";
 import { describeError } from "./bluez/errors";
 import type { Adapter1, ObjectPath } from "./bluez/types";
+import { type DetailsSelection, DeviceDetails } from "./devices/details/drawer";
 import { DeviceList } from "./devices/device-list";
+import { focusFell, landFocus, PAGE_TITLE_ID } from "./devices/focus";
 import { installBluez, useInstallAvailable } from "./host/install";
-import { type RadioState, useRadioState } from "./host/rfkill";
+import { type RadioReading, type RadioState, type SoftBlocked, unblockRadio, useRadioState } from "./host/rfkill";
 import { type BluetoothService, useBluetoothService, viewServiceLogs } from "./host/service";
 import { type HostState, hostState, type ServiceOffer } from "./host/state";
 import { AnswerHereSwitch } from "./pairing/answer-here";
@@ -211,6 +214,58 @@ interface ReadyProps {
     readonly onSelect: (path: ObjectPath) => void;
 }
 
+/** The details selection, under the adapter whose list it came from. */
+interface Selection extends DetailsSelection {
+    readonly adapter: ObjectPath;
+}
+
+/**
+ * The banner for a switched-off radio; a software block gets Unblock, which runs `rfkill unblock` as root. The caller
+ * keys it by adapter and switch index, so the soft reading here is always the switch that was attempted: a failure
+ * and its Try again belong to it, and clear once the reading is no longer a software block.
+ */
+function RadioOffBanner({ radio }: { readonly radio: RadioReading }): JSX.Element {
+    const unblock = useAction();
+    const soft = radio.radio?.kind === "soft-blocked" ? radio.radio : null;
+    if (soft === null && unblock.state.kind === "failed") unblock.dismiss();
+
+    // bluetoothd powers the adapter on after the unblock; the switch itself is read again at once.
+    const lift = async (switched: SoftBlocked): Promise<void> => {
+        const outcome = await unblock.run(() => unblockRadio(switched));
+        if (outcome.kind === "idle") radio.reload();
+    };
+
+    return (
+        <>
+            <Alert
+                isInline
+                variant="warning"
+                title={_("Radio switched off by a hardware or software switch.")}
+                actionLinks={
+                    <>
+                        {soft !== null && (
+                            <AlertActionLink
+                                onClick={() => void lift(soft)}
+                                isDisabled={unblock.state.kind === "busy"}
+                                data-action="unblock"
+                            >
+                                {_("Unblock")}
+                            </AlertActionLink>
+                        )}
+                        <AlertActionLink onClick={radio.reload}>{_("Check again")}</AlertActionLink>
+                    </>
+                }
+                data-testid="radio-off"
+            />
+            <ActionAlert
+                action={unblock}
+                label={_("Unblock")}
+                {...(soft !== null && { onRetry: () => void lift(soft) })}
+            />
+        </>
+    );
+}
+
 /** The adapter card and the device list, with this session's pairing agent behind the rows' Pair. */
 function ReadyContent({ bluez, adapter, onSelect }: ReadyProps): JSX.Element {
     const record = bluez.adapters.get(adapter);
@@ -218,6 +273,10 @@ function ReadyContent({ bluez, adapter, onSelect }: ReadyProps): JSX.Element {
     const radio = useRadioState(adapter, powered);
     const scan = useScan(bluez.adapters, adapter);
     const pairing = usePairing();
+    const [details, setDetails] = useState<Selection | null>(null);
+    const closeDetails = useCallback(() => setDetails(null), []);
+    // The selection is scoped to the effective adapter, chosen or defaulted: another adapter's list starts without one.
+    if (details !== null && details.adapter !== adapter) setDetails(null);
 
     if (record === undefined) {
         return <EmptyStatePanel loading title={_("Loading Bluetooth...")} />;
@@ -225,53 +284,57 @@ function ReadyContent({ bluez, adapter, onSelect }: ReadyProps): JSX.Element {
 
     const radioOff = radioSwitchedOff(record, radio.radio);
     const radioActions = powered && !radioOff;
+    const switchIndex = radio.radio !== null && radio.radio.kind !== "no-switch" ? radio.radio.index : "none";
+    const shown = details !== null && details.adapter === adapter ? details : null;
     const connectedDevices = [...bluez.devices.values()].filter(
         (device) => device.Adapter === adapter && device.Connected,
     ).length;
 
     return (
         <div data-testid="host-state" data-state={radioOff ? "radio-off" : "ready"}>
-            <Stack hasGutter>
-                <StackItem>
-                    <AdapterCard
-                        adapters={bluez.adapters}
-                        selected={adapter}
-                        onSelect={onSelect}
-                        connectedDevices={connectedDevices}
-                        radioBlocked={radioOff}
-                        beforePowerOff={scan.stop}
-                        pairableExtra={<AnswerHereSwitch />}
-                        bluez={bluez}
-                    />
-                </StackItem>
-                {radioOff && (
+            <DeviceDetails
+                selection={shown}
+                radioActions={radioActions}
+                pairing={shown !== null && pairing.busy.has(shown.path)}
+                onClose={closeDetails}
+            >
+                <Stack hasGutter>
                     <StackItem>
-                        <Alert
-                            isInline
-                            variant="warning"
-                            title={_("Radio switched off by a hardware or software switch.")}
-                            actionLinks={<AlertActionLink onClick={radio.reload}>{_("Check again")}</AlertActionLink>}
-                            data-testid="radio-off"
+                        <AdapterCard
+                            adapters={bluez.adapters}
+                            selected={adapter}
+                            onSelect={onSelect}
+                            connectedDevices={connectedDevices}
+                            radioBlocked={radioOff}
+                            beforePowerOff={scan.stop}
+                            pairableExtra={<AnswerHereSwitch />}
+                            bluez={bluez}
                         />
                     </StackItem>
-                )}
-                <StackItem>
-                    <DeviceList
-                        devices={bluez.devices}
-                        batteries={bluez.batteries}
-                        adapter={adapter}
-                        radioActions={radioActions}
-                        scanning={scan.display.kind === "scanning" && scan.display.ours}
-                        scanBar={<ScanBar scan={scan} powered={radioActions} />}
-                        pairingBusy={pairing.busy}
-                        pairingFinishing={pairing.finishing}
-                        pairingCancelling={pairing.cancelling}
-                        onPair={pairing.pair}
-                        onCancelPairing={pairing.cancel}
-                        bluez={bluez}
-                    />
-                </StackItem>
-            </Stack>
+                    {radioOff && (
+                        <StackItem>
+                            <RadioOffBanner key={`${adapter} ${switchIndex}`} radio={radio} />
+                        </StackItem>
+                    )}
+                    <StackItem>
+                        <DeviceList
+                            devices={bluez.devices}
+                            batteries={bluez.batteries}
+                            adapter={adapter}
+                            radioActions={radioActions}
+                            scanning={scan.display.kind === "scanning" && scan.display.ours}
+                            scanBar={<ScanBar scan={scan} powered={radioActions} />}
+                            pairingBusy={pairing.busy}
+                            pairingFinishing={pairing.finishing}
+                            pairingCancelling={pairing.cancelling}
+                            onPair={pairing.pair}
+                            onCancelPairing={pairing.cancel}
+                            onDetails={(path, opener) => setDetails({ adapter, path, opener })}
+                            bluez={bluez}
+                        />
+                    </StackItem>
+                </Stack>
+            </DeviceDetails>
         </div>
     );
 }
@@ -288,16 +351,37 @@ function ReadyPage(props: ReadyProps): JSX.Element {
 function BluetoothPage(): JSX.Element {
     const bluez = useBluez();
     const service = useBluetoothService();
+    const dialogs = useDialogs();
     const [chosen, setChosen] = useState<ObjectPath | null>(null);
     const adapter = chosen !== null && bluez.adapters.has(chosen) ? chosen : defaultAdapter(bluez.adapters);
     const state = hostState(bluez.connection, service.unit, adapter);
+    const ready = state.kind === "ready";
+    const wasReady = useRef(false);
+    const dialogWasOpen = useRef(false);
+    const panel = useRef<HTMLDivElement>(null);
+
+    // Leaving the ready page unmounts the card, the list and the drawer at once; a focus that was in them has fallen
+    // to the body by now.
+    useLayoutEffect(() => {
+        if (wasReady.current && !ready && focusFell()) landFocus(false, panel.current);
+        wasReady.current = ready;
+    }, [ready]);
+
+    // After every dialog close, wherever the focus went: the modal hands it to the opener, which may have left with
+    // its list meanwhile, whatever the page shows now. A row still there has paid its own return before this runs.
+    // The dialog host hands out a new Dialogs per render, so this sees every open and close.
+    useEffect(() => {
+        const open = dialogs.isActive();
+        if (dialogWasOpen.current && !open && focusFell()) landFocus(ready, panel.current);
+        dialogWasOpen.current = open;
+    }, [dialogs, ready]);
 
     if (state.kind === "ready") {
         return <ReadyPage bluez={bluez} adapter={state.adapter} onSelect={setChosen} />;
     }
 
     return (
-        <div data-testid="host-state" data-state={state.kind}>
+        <div ref={panel} data-testid="host-state" data-state={state.kind}>
             <HostPanel state={state} bluez={bluez} service={service} />
         </div>
     );
@@ -308,7 +392,9 @@ export function App(): JSX.Element {
     return (
         <Page className="pf-m-no-sidebar bluetooth-page">
             <PageSection hasBodyWrapper={false}>
-                <Title headingLevel="h1">{_("Bluetooth")}</Title>
+                <Title headingLevel="h1" id={PAGE_TITLE_ID} tabIndex={-1}>
+                    {_("Bluetooth")}
+                </Title>
             </PageSection>
             <PageSection hasBodyWrapper={false}>
                 <BluetoothPage />

@@ -322,8 +322,9 @@ test("once the device is paired, the prompt and the toast only wait for the fini
     await expect(progress(page, SPEAKER.address).locator('[data-action="cancel-pairing"]')).toHaveCount(0);
     await expect(speaker.getByTestId("device-status")).toContainText("Paired. Finishing...");
     await expect(speaker.locator('[data-action="cancel-pairing"]')).toHaveCount(0);
-    // no main button at all (the kebab menu stays): Details has no handler on this page yet, so none is offered
-    await expect(speaker.locator('button[data-action]:not([data-action="menu"])')).toHaveCount(0);
+    // the row's main action is Details, nothing to cancel; the kebab menu stays
+    await expect(speaker.locator('button[data-action]:not([data-action="menu"])')).toHaveCount(1);
+    await expect(speaker.locator('button[data-action="details"]')).toHaveCount(1);
     await expect(speaker.locator('[data-action="menu"]')).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(prompt).toBeVisible();
