@@ -1,0 +1,30 @@
+[project]
+name = "cockpit-bluetooth"
+# The page's version is package.json's; this project is never published to PyPI.
+version = "0.0.0"
+description = "The developer-side Python tooling of the Cockpit Bluetooth page: the pairing helper's tests and the fake BlueZ"
+# 3.12 is Ubuntu 24.04's python3, the oldest the pairing helper runs on.
+requires-python = ">=3.12"
+
+[tool.uv]
+# Nothing to build or install: the helper runs on the target machine's own python3 and python3-gi.
+package = false
+# The owner's decision: developer and CI runs use the interpreter uv manages, never the machine's.
+python-preference = "only-managed"
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "python-dbusmock==0.39.0",
+    "dbus-python==1.5.1",
+    "PyGObject==3.58.1",
+    "hypothesis==6.177.0",
+    "ruff==0.17.2",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["test/unit"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"

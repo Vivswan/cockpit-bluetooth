@@ -5,6 +5,7 @@
     //   @patternfly/patternfly  <- @use "@patternfly/patternfly/base" in pkg/lib/page.scss
     //   gettext-parser          <- import in pkg/lib/cockpit-po-plugin.js
     "ignoreDependencies": ["@patternfly/patternfly", "gettext-parser"],
-    // make vendors pkg/lib at install time (package.json postinstall); podman runs the e2e harness (run.mts)
-    "ignoreBinaries": ["make", "podman"]
+    // make vendors pkg/lib at install time (package.json postinstall); podman runs the e2e harness (run.mts);
+    // uv installs the Python environment (bootstrap)
+    "ignoreBinaries": ["make", "podman", "uv"]
 }

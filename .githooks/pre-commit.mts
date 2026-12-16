@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Untracked trees the gates read; linked into the copy rather than exported.
-const LINKED = ["node_modules", "pkg"];
+const LINKED = ["node_modules", "pkg", ".venv"];
 
 function repositoryRoot(): string {
     const git = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" });

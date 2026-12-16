@@ -45,8 +45,10 @@ Then reload Cockpit and open "Bluetooth" in the menu.
 
 ## Development
 
-- **`bun run bootstrap`** installs dependencies and the pre-commit hook
-- **`bun run check`** runs lint, stylelint, typecheck, knip and the unit tests
+- **`bun run bootstrap`** installs the dependencies, the pre-commit hook and the Python test environment
+- **`bun run check`** runs lint, stylelint, ruff, typecheck, knip and the unit tests
+- **`uv sync`** installs the Python test environment alone; building it needs `build-essential`, `pkg-config`, `libdbus-1-dev`, `libgirepository-2.0-dev` and `libcairo2-dev`
+- **`uv run pytest`** runs the Python unit tests
 - **`bun run e2e`** builds the page and runs the browser tests against a real Cockpit in a container with a fake BlueZ
 - **`make devel-install`** links the built page into `~/.local/share/cockpit` for a running Cockpit
 

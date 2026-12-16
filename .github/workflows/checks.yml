@@ -20,7 +20,9 @@ permissions:
   contents: read
 
 jobs:
-  # The static gates, as `bun run check` runs them locally: biome, stylelint, tsc, knip, bun unit tests.
+  # The static gates, as `bun run check` runs them locally: biome, stylelint, ruff, tsc, knip, bun unit tests.
+  # ruff runs from the uv project's environment; dbus-python and PyGObject in it build from source against the apt
+  # packages' headers.
   check:
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 15
@@ -29,7 +31,13 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y build-essential pkg-config libdbus-1-dev libgirepository-2.0-dev libcairo2-dev
       - run: bun install --frozen-lockfile
+      - run: uv sync --locked
       - run: bun run check
 
   # The browser suite against a real Cockpit: one container per distro and per spec file (test/harness/container).

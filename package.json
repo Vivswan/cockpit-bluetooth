@@ -10,16 +10,17 @@
         "node": ">=20.19"
     },
     "scripts": {
-        "bootstrap": "git config core.hooksPath .githooks && bun install --frozen-lockfile",
+        "bootstrap": "git config core.hooksPath .githooks && bun install --frozen-lockfile && uv sync --locked",
         "postinstall": "make -s pkg/lib/cockpit-po-plugin.js",
         "build": "bun ./build.js",
         "watch": "bun ./build.js --watch",
         "lint": "bun node_modules/.bin/biome lint",
         "stylelint": "bun node_modules/.bin/stylelint \"src/**/*.scss\"",
+        "lint:py": ".venv/bin/ruff check . && .venv/bin/ruff format --check .",
         "typecheck": "bun node_modules/.bin/tsc",
         "knip": "bun node_modules/.bin/knip --treat-config-hints-as-errors",
         "test": "bun test",
-        "check": "bun run --sequential --no-exit-on-error lint stylelint typecheck knip test",
+        "check": "bun run --sequential --no-exit-on-error lint stylelint lint:py typecheck knip test",
         "e2e": "bun test/harness/container/run.mts"
     },
     "dependencies": {

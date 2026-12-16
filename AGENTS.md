@@ -35,7 +35,7 @@ Cockpit Bluetooth: Manage Bluetooth from Cockpit: scan, pair, trust, connect, bl
 <!-- END REPO-PLATFORM MANAGED -->
 
 - `bun run bootstrap`: points git at `.githooks` and runs a frozen install; `bun install` also vendors cockpit's `pkg/lib` through the Makefile.
-- `bun run check`: the static gates; the pre-commit hook runs the same five on the staged tree.
+- `bun run check`: the static gates; the pre-commit hook runs the same gates on the staged tree.
 - `bun run e2e`: the browser suite, one harness container per `test/e2e/*.spec.ts` (`HARNESS_IMAGE`: ubuntu, debian, fedora).
 - `make devel-install`: symlinks `dist/` into `~/.local/share/cockpit/bluetooth` for a local Cockpit.
 

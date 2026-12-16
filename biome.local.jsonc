@@ -1,7 +1,8 @@
 // The repository's own biome layer. The managed biome.json extends this file and applies the fleet floor last.
 {
     "files": {
-        "includes": ["**", "!pkg/**", "!dist/**", "!node_modules/**"]
+        // .venv: uv sync writes it, and biome reads no .gitignore
+        "includes": ["**", "!pkg/**", "!dist/**", "!node_modules/**", "!.venv/**"]
     },
     "formatter": {
         "indentStyle": "space",
