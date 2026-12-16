@@ -1,8 +1,33 @@
 // What drifts silently: the LE Appearance split (category in the upper ten bits, subcategory in the lower six)
 // is a Bluetooth SIG fact; a wrong shift reads a watch (0x00C0) as a phone and a keyboard as a mouse.
 import { describe, expect, test } from "bun:test";
+import fc from "fast-check";
 
-import { decodeAppearance } from "../../../../src/bluez/decode/appearance";
+import { type AppearanceCategory, decodeAppearance } from "../../../../src/bluez/decode/appearance";
+import { fuzz } from "../../fuzz";
+
+const property = fuzz(import.meta.path);
+// Assigned Numbers section 2.6.2, hand-picked: the ends of the assigned runs, the gaps, and values with the top bits set.
+const CATEGORIES: readonly (readonly [number, AppearanceCategory | null])[] = [
+    [0x000, null],
+    [0x001, "phone"],
+    [0x003, "watch"],
+    [0x00f, "hid"],
+    [0x021, "audio-sink"],
+    [0x02b, "signage"],
+    [0x02c, null],
+    [0x031, "pulse-oximeter"],
+    [0x037, "spirometer"],
+    [0x038, null],
+    [0x050, null],
+    [0x051, "outdoor-sports-activity"],
+    [0x054, "cookware-device"],
+    [0x055, null],
+    [0x081, null],
+    [0x101, null],
+    [0x201, null],
+    [0x3ff, null],
+];
 
 describe("decodeAppearance", () => {
     test.each([
@@ -20,3 +45,22 @@ describe("decodeAppearance", () => {
         expect(decodeAppearance(value)).toEqual(expected);
     });
 });
+
+property(
+    "the category reads the upper ten bits and the subcategory the lower six, each blind to the other",
+    fc.tuple(fc.nat(0x3ff), fc.nat(0x3f), fc.nat(0x3f)),
+    ([category, subcategory, other]) => {
+        const decoded = decodeAppearance((category << 6) | subcategory);
+
+        expect(decoded.subcategory).toBe(subcategory);
+        expect(decoded.category).toBe(decodeAppearance((category << 6) | other).category);
+    },
+);
+
+property(
+    "a category decodes to its SIG name, or to null in a gap, from all ten bits and whatever the subcategory",
+    fc.tuple(fc.constantFrom(...CATEGORIES), fc.nat(0x3f)),
+    ([[category, name], subcategory]) => {
+        expect(decodeAppearance((category << 6) | subcategory).category).toBe(name);
+    },
+);

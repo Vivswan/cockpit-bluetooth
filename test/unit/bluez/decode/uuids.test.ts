@@ -1,8 +1,37 @@
 // What drifts silently: BlueZ hands UUIDs out as lowercase 128-bit strings while the design's fixtures and the
 // pairing helper use the 16-bit form, and only a UUID inside the Bluetooth base range may carry a 16-bit label.
 import { describe, expect, test } from "bun:test";
+import fc from "fast-check";
 
-import { normalizeUuid, uuidName } from "../../../../src/bluez/decode/uuids";
+import {
+    UUID_AUDIO_SINK,
+    UUID_AUDIO_SOURCE,
+    UUID_HID,
+    UUID_HID_OVER_GATT,
+    normalizeUuid,
+    uuidName,
+} from "../../../../src/bluez/decode/uuids";
+import { fuzz } from "../../fuzz";
+
+const property = fuzz(import.meta.path);
+const BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb";
+const HEX = "0123456789abcdef";
+// The four 16-bit UUIDs the kind decision reads; each carries a label.
+const LABELLED = [UUID_AUDIO_SINK, UUID_AUDIO_SOURCE, UUID_HID, UUID_HID_OVER_GATT];
+// A 32-bit number in the spellings BlueZ and the design's fixtures use, the 16-bit forms too when it fits.
+const spelledNumber = fc.integer({ min: 0, max: 0xffffffff }).chain((value) => {
+    const hex8 = value.toString(16).padStart(8, "0");
+    const spellings = [hex8, `0x${hex8}`, `${hex8}${BASE_UUID_SUFFIX}`];
+    if (value <= 0xffff) spellings.push(hex8.slice(4), `0x${hex8.slice(4)}`);
+
+    return fc.record({ value: fc.constant(value), spelling: fc.mixedCase(fc.constantFrom(...spellings)) });
+});
+// Any 8-4-4-4-12 hex grouping, not only the RFC 4122 versions fc.uuid() draws: a vendor UUID passes through as given.
+const uuid128 = fc.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+// A character position of a 128-bit UUID outside its 16-bit field (4 to 7) and its dashes.
+const outsideShortField = fc
+    .integer({ min: 0, max: 35 })
+    .filter((i) => (i < 4 || i > 7) && ![8, 13, 18, 23].includes(i));
 
 describe("normalizeUuid", () => {
     test.each([
@@ -35,3 +64,40 @@ describe("uuidName", () => {
         expect(uuidName("0000110b-0000-1000-8000-00805f9b34fc")).toBeNull();
     });
 });
+
+property(
+    "a 16-bit or 32-bit number lands on its base UUID from every spelling: bare, 0x, 128-bit, any case",
+    spelledNumber,
+    ({ value, spelling }) => {
+        expect(normalizeUuid(spelling)).toBe(`${value.toString(16).padStart(8, "0")}${BASE_UUID_SUFFIX}`);
+    },
+);
+
+property(
+    "a bare or 0x-prefixed hex number is a short UUID at exactly 4 or 8 digits",
+    fc.tuple(
+        fc.mixedCase(fc.string({ unit: fc.constantFrom(...HEX), minLength: 1, maxLength: 36, size: "max" })),
+        fc.boolean(),
+    ),
+    ([digits, prefixed]) => {
+        const short = digits.length === 4 || digits.length === 8;
+
+        expect(normalizeUuid(prefixed ? `0x${digits}` : digits) === null).toBe(!short);
+    },
+);
+
+property("a 128-bit UUID in any case comes back lowercase and otherwise untouched", fc.mixedCase(uuid128), (uuid) => {
+    expect(normalizeUuid(uuid)).toBe(uuid.toLowerCase());
+});
+
+property(
+    "a label belongs to the whole 16-bit base-range UUID: a change anywhere outside the 16-bit field drops it",
+    fc.tuple(fc.constantFrom(...LABELLED), outsideShortField, fc.integer({ min: 1, max: 15 })),
+    ([uuid, index, shift]) => {
+        const digit = HEX[(HEX.indexOf(uuid[index]) + shift) % HEX.length];
+        const changed = `${uuid.slice(0, index)}${digit}${uuid.slice(index + 1)}`;
+
+        expect(uuidName(uuid) ?? "").not.toBe("");
+        expect(uuidName(changed)).toBeNull();
+    },
+);

@@ -2,6 +2,11 @@
 // Cockpit, not by this repository ("AuthenticationCanceled" with one l, "Not Powered" as a Failed message).
 // The sentences themselves are this repository's wording and are not pinned.
 import { describe, expect, mock, test } from "bun:test";
+import fc from "fast-check";
+
+import type { ErrorDescription } from "../../../src/bluez/errors";
+import type { BluezErrorSuffix } from "../../../src/bluez/types";
+import { fuzz } from "../fuzz";
 
 mock.module("cockpit", () => ({
     default: {
@@ -10,8 +15,100 @@ mock.module("cockpit", () => ({
     },
 }));
 
-const { describeError } = await import("../../../src/bluez/errors");
+const { describeError, errorFields } = await import("../../../src/bluez/errors");
 type Expected = Pick<import("../../../src/bluez/errors").ErrorDescription, "tier" | "detail">;
+
+const property = fuzz(import.meta.path);
+// `satisfies` holds both lists equal to the unions in src, which the properties need at run time.
+const TIERS = Object.keys({
+    "try-again": 0,
+    "fix-device": 0,
+    "admin-access": 0,
+    "fix-machine": 0,
+    "nothing-to-do": 0,
+    "report-bug": 0,
+} satisfies Record<RecoveryTier, 0>);
+const SUFFIXES = Object.keys({
+    AgentNotAvailable: 0,
+    AlreadyConnected: 0,
+    AlreadyExists: 0,
+    AuthenticationCanceled: 0,
+    AuthenticationFailed: 0,
+    AuthenticationRejected: 0,
+    AuthenticationTimeout: 0,
+    "BREDR.ProfileUnavailable": 0,
+    Blocked: 0,
+    Busy: 0,
+    Canceled: 0,
+    ConnectionAttemptFailed: 0,
+    DoesNotExist: 0,
+    Failed: 0,
+    InProgress: 0,
+    InvalidArguments: 0,
+    NoSuchAdapter: 0,
+    NotAuthorized: 0,
+    NotAvailable: 0,
+    NotConnected: 0,
+    NotPermitted: 0,
+    NotReady: 0,
+    NotSupported: 0,
+    Rejected: 0,
+    Unsupported: 0,
+} satisfies Record<BluezErrorSuffix, 0>);
+// Connection reasons from BlueZ's src/error.h with the recovery tier the page gives each; random text stands for the rest.
+const REASON_TIERS: readonly (readonly [string, RecoveryTier])[] = [
+    ["page-timeout", "fix-device"],
+    ["timeout", "fix-device"],
+    ["key-missing", "fix-device"],
+    ["refused", "fix-device"],
+    ["busy", "try-again"],
+    ["canceled", "nothing-to-do"],
+    ["sdp-search", "try-again"],
+    ["gatt-browsing", "try-again"],
+];
+// The same reasons as BlueZ spells them: error.h defines each under one transport prefix or both.
+const CONNECTION_MESSAGES = [
+    "br-connection-page-timeout",
+    "le-connection-timeout",
+    "le-connection-key-missing",
+    "br-connection-refused",
+    "le-connection-busy",
+    "br-connection-canceled",
+    "br-connection-sdp-search",
+    "le-connection-gatt-browsing",
+];
+// BlueZ error names the example table leaves out, with the recovery tier the page gives each.
+const NAME_TIERS: readonly (readonly [BluezErrorSuffix, RecoveryTier])[] = [
+    ["Busy", "try-again"],
+    ["NotReady", "try-again"],
+    ["AlreadyExists", "nothing-to-do"],
+    ["NotPermitted", "fix-machine"],
+    ["AgentNotAvailable", "fix-machine"],
+    ["InvalidArguments", "report-bug"],
+];
+const PROBLEMS = ["access-denied", "not-found", "disconnected", "timeout"];
+const errorName = fc.oneof(
+    fc.constantFrom(...SUFFIXES).map((suffix) => `org.bluez.Error.${suffix}`),
+    fc.string().map((suffix) => `org.bluez.Error.${suffix}`),
+    fc.string().map((suffix) => `org.freedesktop.DBus.Error.${suffix}`),
+    fc.string().map((suffix) => `org.freedesktop.systemd1.${suffix}`),
+    fc.string(),
+);
+// Messages BlueZ really sends beside random text: connection failures, and the Failed texts the page keys on.
+const message = fc.oneof(
+    fc.string(),
+    fc.constantFrom(...CONNECTION_MESSAGES),
+    fc.constantFrom("Not Powered", "No discovery started", "Not paired", "Connect failed"),
+);
+// What a Cockpit call rejects with: a DBusError (name set, problem null), a BasicError (problem set, no name), any
+// mix of the three keys, a bare problem string, or anything at all.
+const rejectionObject = fc.record(
+    { name: fc.oneof(errorName, fc.constant(null)), problem: fc.oneof(fc.string(), fc.constant(null)), message },
+    { requiredKeys: [] },
+);
+const rejection = fc.oneof(rejectionObject, fc.string(), fc.anything());
+
+type RecoveryTier = ErrorDescription["tier"];
 
 describe("describeError", () => {
     test.each<[string, unknown, Expected]>([
@@ -108,3 +205,77 @@ describe("describeError", () => {
         expect({ tier, detail }).toEqual(expected);
     });
 });
+
+property("whatever a call rejects with gets one of the six tiers and a sentence", rejection, (ex) => {
+    const { sentence, tier } = describeError(ex);
+
+    expect(TIERS).toContain(tier);
+    expect(sentence).not.toBe("");
+});
+
+property(
+    "errorFields and Show details keep the name, else the problem, and the message exactly as they arrived",
+    rejectionObject,
+    (ex) => {
+        const { detail } = describeError(ex);
+        const label = ex.name ?? ex.problem ?? "";
+
+        expect(errorFields(ex)).toEqual({
+            name: ex.name ?? null,
+            problem: ex.problem ?? null,
+            message: ex.message ?? "",
+        });
+        if (label !== "") expect(detail.startsWith(label)).toBe(true);
+        if (ex.message !== undefined && ex.message !== "") expect(detail.endsWith(ex.message)).toBe(true);
+    },
+);
+
+property(
+    "a BlueZ error name other than Failed maps to one tier and sentence whatever its message says, and keeps the tier the page gives it",
+    fc.tuple(
+        fc.oneof(
+            fc.constantFrom(...NAME_TIERS),
+            fc
+                .constantFrom(...SUFFIXES)
+                .filter((suffix) => suffix !== "Failed")
+                .map((suffix): readonly [string, null] => [suffix, null]),
+        ),
+        message,
+        message,
+    ),
+    ([[suffix, expectedTier], one, other]) => {
+        const name = `org.bluez.Error.${suffix}`;
+        const { sentence, tier } = describeError({ name, message: one });
+
+        expect(describeError({ name, message: other })).toMatchObject({ sentence, tier });
+        if (expectedTier !== null) expect(tier).toBe(expectedTier);
+    },
+);
+
+// Both prefixes are composed for every reason on purpose: the page strips either, whichever transport BlueZ names.
+property(
+    "a Failed reason reads the same under the br-connection- and le-connection- prefixes, and a reason BlueZ sends keeps its tier",
+    fc.oneof(
+        fc.constantFrom(...REASON_TIERS),
+        fc.string().map((text): readonly [string, null] => [text, null]),
+    ),
+    ([reason, expectedTier]) => {
+        const name = "org.bluez.Error.Failed";
+        const { sentence, tier } = describeError({ name, message: `br-connection-${reason}` });
+
+        expect(describeError({ name, message: `le-connection-${reason}` })).toMatchObject({ sentence, tier });
+        if (expectedTier !== null) expect(tier).toBe(expectedTier);
+    },
+);
+
+// Cockpit's own calls reject with DBusError or BasicError objects; the bare problem string is the second shape errors.ts
+// accepts by decision.
+property(
+    "a Cockpit problem reads the same as a bare string and inside a rejection object",
+    fc.tuple(fc.oneof(fc.constantFrom(...PROBLEMS), fc.string()), fc.string()),
+    ([problem, message]) => {
+        const { sentence, tier } = describeError(problem);
+
+        expect(describeError({ problem, message })).toMatchObject({ sentence, tier });
+    },
+);
