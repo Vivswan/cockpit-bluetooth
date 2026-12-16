@@ -4,6 +4,7 @@
 // always tears down. The exit code is Playwright's. The knobs, all optional:
 //   HARNESS_IMAGE     the Containerfile.<image> to build: ubuntu (default), debian or fedora
 //   HARNESS_USER      who the Cockpit session runs as: root (default), or limited, a plain user without administrative access
+//   HARNESS_PORT      the host port Cockpit answers on (default 9090); set a different port for each concurrent run
 //   PODMAN_RUN_ARGS   extra arguments for the engine's run command, whitespace-split; the packaging harness reads the same
 //                     knob. A rootless podman without CAP_SYS_ADMIN needs "-v /proc:/proc" here and BUILDAH_ISOLATION=chroot,
 //                     which podman build reads itself; the CI runner needs neither.
@@ -29,8 +30,9 @@ const IMAGE = process.env.HARNESS_IMAGE ?? "ubuntu";
 const IMAGE_TAG = `localhost/cockpit-bluetooth-harness:${IMAGE}`;
 const USER = parseSessionUser(process.env.HARNESS_USER);
 const RUN_ARGS = (process.env.PODMAN_RUN_ARGS ?? "").split(/\s+/).filter((arg) => arg !== "");
-const PORT = 9090;
-const READY_URL = `http://127.0.0.1:${PORT}/`;
+const PORT = Number(process.env.HARNESS_PORT ?? 9090);
+const BASE_URL = `http://127.0.0.1:${PORT}`;
+const READY_URL = `${BASE_URL}/`;
 const READY_TIMEOUT_MS = 120_000;
 const READY_POLL_MS = 500;
 
@@ -94,6 +96,8 @@ async function runSpec(engine: Engine, spec: string): Promise<number> {
         `${DIST}:${DIST_IN_CONTAINER}:ro,z`,
         "--env",
         `HARNESS_USER=${USER}`,
+        "--env",
+        `HARNESS_PORT=${PORT}`,
         IMAGE_TAG,
     ]);
 
@@ -108,7 +112,7 @@ async function runSpec(engine: Engine, spec: string): Promise<number> {
             {
                 cwd: ROOT,
                 stdio: "inherit",
-                env: { ...process.env, HARNESS_CONTAINER: container, HARNESS_ENGINE: engine, HARNESS_USER: USER },
+                env: { ...process.env, BASE_URL, HARNESS_CONTAINER: container, HARNESS_ENGINE: engine, HARNESS_USER: USER },
             },
         );
 

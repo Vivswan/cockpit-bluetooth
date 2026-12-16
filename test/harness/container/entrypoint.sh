@@ -16,4 +16,4 @@ done
 # --reset-env gives the session a login's environment for that user: its HOME, SHELL, USER, LOGNAME and PATH.
 exec setpriv --reuid="${HARNESS_USER:-root}" --regid="${HARNESS_USER:-root}" --init-groups --reset-env \
     env XDG_DATA_DIRS=/src/dist-root:/usr/local/share:/usr/share \
-    "$COCKPIT_WS" --no-tls -p 9090 -a 0.0.0.0 --local-session=cockpit-bridge
+    "$COCKPIT_WS" --no-tls -p "${HARNESS_PORT:-9090}" -a 0.0.0.0 --local-session=cockpit-bridge
