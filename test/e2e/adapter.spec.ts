@@ -1,7 +1,7 @@
 // The adapter card, the scan bar and the host state against the fake BlueZ. 00_adapter.py's hci0 ("Test box",
 // 00:01:02:03:04:05) is the adapter under test; the tests share one page and run in order.
 import type { Locator } from "@playwright/test";
-import { expect, expectAccessible, pageFrame, test, toggleOf } from "./fixtures";
+import { expect, expectAccessible, pageFrame, setPowered, test, toggleOf } from "./fixtures";
 
 const ADAPTER = "hci0";
 const ADAPTER_PATH = "/org/bluez/hci0";
@@ -60,10 +60,10 @@ test("the power switch writes Powered, and the card follows Powered from outside
     await expect(card).toHaveAttribute("data-powered", "true");
     await expect(scan).toBeEnabled();
 
-    mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Powered", "b", "false");
+    setPowered(mock, ADAPTER, false);
     await expect(card).toHaveAttribute("data-powered", "false");
     await expect(power).not.toBeChecked();
-    mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Powered", "b", "true");
+    setPowered(mock, ADAPTER, true);
     await expect(card).toHaveAttribute("data-powered", "true");
     await expect(power).toBeChecked();
 });

@@ -16,19 +16,24 @@ Added to org.freedesktop.systemd1.Manager, which the stock template leaves witho
 
 Overridden on it:
 
-    StartUnit(ss) -> o            the stock one, behind a caller check: root starts the unit, any other caller gets
+    StartUnit(ss) -> o            a Type=dbus start behind a caller check: the manager's own user (root, where the
+                                  harness runs the mock) gets a job that puts the unit in activating and ends (active,
+                                  JobRemoved) once org.bluez has an owner, as systemd ends the real bluetooth.service's
+                                  start only when BlueZ is on the bus; any other caller gets
                                   org.freedesktop.DBus.Error.AccessDenied, as polkit refuses a plain user on a real host
 """
 
+import os
 import sys
 from pathlib import Path
 
 import dbus
-from dbusmock import MOCK_IFACE, BusType
+from dbusmock import MOCK_IFACE, BusType, mockobject
 from dbusmock.mockobject import DBusMockObject
 from dbusmock.templates import systemd
 
 UNIT = "bluetooth.service"
+BLUEZ_NAME = "org.bluez"
 ACCESS_DENIED = "org.freedesktop.DBus.Error.AccessDenied"
 NO_SUCH_UNIT = "org.freedesktop.systemd1.NoSuchUnit"
 WAIT_SECONDS = 30.0
@@ -36,12 +41,28 @@ WAIT_SECONDS = 30.0
 
 # dbusmock registers a template's method under its Python name, so the two below are spelled as D-Bus spells them.
 @dbus.service.method(systemd.MAIN_IFACE, in_signature="ss", out_signature="o", sender_keyword="sender")
-def StartUnit(self: DBusMockObject, name: str, mode: str, sender: str | None = None) -> str:  # noqa: N802
-    """The stock start for root; AccessDenied for anyone else."""
-    if self.connection.get_unix_user(sender) != 0:
+def StartUnit(self: DBusMockObject, name: str, _mode: str, sender: str | None = None) -> str:  # noqa: N802
+    """A Type=dbus start for the manager's own user, AccessDenied for anyone else; the job ends once org.bluez has an owner."""
+    if self.connection.get_unix_user(sender) != os.getuid():
         raise dbus.exceptions.DBusException("Interactive authentication required.", name=ACCESS_DENIED)
 
-    return systemd.StartUnit(self, name, mode)
+    job_id = self.next_job_id
+    self.next_job_id += 1
+    job_path = f"{systemd.PATH_PREFIX}/Job/{job_id}"
+    unit = mockobject.objects[self.units[str(name)]]
+    unit.UpdateProperties(systemd.UNIT_IFACE, {"ActiveState": "activating"})
+    self.EmitSignal(systemd.MAIN_IFACE, "JobNew", "uos", [job_id, job_path, name])
+
+    def owned(owner: str) -> None:
+        # dbus-python reports the current owner first, then every change; the job ends on the first owner it sees
+        if owner == "":
+            return
+        watch.cancel()
+        unit.UpdateProperties(systemd.UNIT_IFACE, {"ActiveState": "active"})
+        self.EmitSignal(systemd.MAIN_IFACE, "JobRemoved", "uoss", [job_id, job_path, name, "done"])
+
+    watch = self.connection.watch_name_owner(BLUEZ_NAME, owned)
+    return job_path
 
 
 @dbus.service.method(systemd.MAIN_IFACE, in_signature="s", out_signature="o")

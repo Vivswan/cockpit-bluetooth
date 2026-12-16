@@ -48,6 +48,11 @@ jobs:
       fail-fast: false
       matrix:
         image: [ubuntu, debian, fedora]
+        user: [root]
+        include:
+          # The whole suite once more as a plain user without administrative access: the admin-access tier on every action it gates.
+          - image: ubuntu
+            user: limited
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -58,6 +63,7 @@ jobs:
       - run: bun run e2e
         env:
           HARNESS_IMAGE: ${{ matrix.image }}
+          HARNESS_USER: ${{ matrix.user }}
 
   # The Python unit tests under the uv-managed interpreter (ruff runs in `check`, through `bun run check`). dbus-python and
   # PyGObject build from source against the apt packages' headers.

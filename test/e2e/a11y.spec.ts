@@ -5,16 +5,11 @@
 // spec checks the first paint for serious and critical violations. The details drawer is scanned open on a device
 // with services, its title holding focus; the device list's own rows are the devices spec's.
 import type { FrameLocator, Locator, Page } from "@playwright/test";
-import { type BluezMock, expect, expectAccessible, pageFrame, test } from "./fixtures";
+import { type BluezMock, expect, expectAccessible, pageFrame, setPowered, setUnit, test } from "./fixtures";
 
-const ADAPTER = "/org/bluez/hci0";
 const ADAPTER_NAME = "hci0";
 const ADAPTER_ALIAS = "Test box";
-const ADAPTER_IFACE = "org.bluez.Adapter1";
 const BLUEZ_MOCK_IFACE = "org.bluez.Mock";
-const DBUSMOCK_IFACE = "org.freedesktop.DBus.Mock";
-const UNIT = "/org/freedesktop/systemd1/unit/bluetooth_service";
-const UNIT_IFACE = "org.freedesktop.systemd1.Unit";
 const DEVICES = [
     ["00:11:22:33:44:01", "Example Keyboard"],
     ["00:11:22:33:44:02", "Example Headset"],
@@ -54,28 +49,6 @@ function readyControls(frame: FrameLocator): Locator[] {
         frame.getByRole("button", { name: "View logs" }),
         frame.getByRole("button", { name: "Scan for devices" }),
     ];
-}
-
-function setPowered(mock: { call: (...args: string[]) => string }, powered: boolean): void {
-    mock.call(
-        ADAPTER,
-        DBUSMOCK_IFACE,
-        "UpdateProperties",
-        "sa{sv}",
-        ADAPTER_IFACE,
-        "1",
-        "Powered",
-        "b",
-        String(powered),
-    );
-}
-
-function setUnit(
-    systemd: { call: (...args: string[]) => string },
-    property: "ActiveState" | "LoadState",
-    value: string,
-): void {
-    systemd.call(UNIT, DBUSMOCK_IFACE, "UpdateProperties", "sa{sv}", UNIT_IFACE, "1", property, "s", value);
 }
 
 test("ready: the adapter card with its settings open, and the scan bar", async ({ page }) => {
@@ -256,14 +229,14 @@ test("radio switched off", async ({ page, mock, rfkill }) => {
     const frame = pageFrame(page);
     rfkill.set({ soft: true, hard: false });
     // bluetoothd reports a blocked adapter as powered off; the page re-reads the switch on that change.
-    setPowered(mock, false);
+    setPowered(mock, ADAPTER_NAME, false);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "radio-off");
     await expect(frame.getByTestId("radio-off")).toBeVisible();
 
     await expectAccessibleAndNamed(page);
 
     rfkill.set({ soft: false, hard: false });
-    setPowered(mock, true);
+    setPowered(mock, ADAPTER_NAME, true);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
 });
 

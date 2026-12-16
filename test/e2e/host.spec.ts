@@ -1,0 +1,133 @@
+// The host state's recovery actions against what the session may do. A plain user (HARNESS_USER=limited) gets the
+// admin-access tier on Unblock and on Start: the alert offers Cockpit's administrative-access switch. Root's Unblock
+// clears a software block through rfkill and the page reads the switch again at once; a hardware block offers no
+// Unblock. Root's Start starts the unit, and the page is ready once org.bluez is owned again. View logs opens
+// Cockpit's own journal page filtered to bluetooth.service.
+import { expect, pageFrame, setPowered, setUnit, test, UNIT_IFACE, UNIT_PATH } from "./fixtures";
+
+const ADAPTER_NAME = "hci0";
+const ADMIN_ACCESS = "Turn on administrative access";
+const NO_PERMISSION = "You don't have permission for this action.";
+const UNBLOCK = '[data-action="unblock"]';
+
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(async ({ sharedPage }) => {
+    await sharedPage.goto("/bluetooth");
+});
+
+test.describe("a software block on the radio", () => {
+    test.beforeAll(({ mock, rfkill }) => {
+        rfkill.set({ soft: true, hard: false });
+        // bluetoothd reports a blocked adapter as powered off; the page re-reads the switch on that change.
+        setPowered(mock, ADAPTER_NAME, false);
+    });
+
+    test.afterAll(({ mock, rfkill }) => {
+        rfkill.set({ soft: false, hard: false });
+        setPowered(mock, ADAPTER_NAME, true);
+    });
+
+    test("the banner offers Unblock", async ({ page }) => {
+        const frame = pageFrame(page);
+
+        await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "radio-off");
+        await expect(frame.getByTestId("radio-off").locator(UNBLOCK)).toBeVisible();
+    });
+
+    test("a plain user's Unblock gets the administrative-access switch", async ({ page, sessionUser }) => {
+        test.skip(sessionUser !== "limited", "the admin-access tier needs a session without administrative access");
+        const frame = pageFrame(page);
+
+        await frame.getByTestId("radio-off").locator(UNBLOCK).click();
+
+        const alert = frame.getByTestId("action-alert").filter({ hasText: "Unblock" });
+        await expect(alert).toContainText(NO_PERMISSION);
+        await expect(alert.getByRole("button", { name: ADMIN_ACCESS })).toBeVisible();
+    });
+
+    test("root's Unblock clears the block, and the page reads the switch again", async ({
+        page,
+        rfkill,
+        sessionUser,
+    }) => {
+        test.skip(sessionUser !== "root", "rfkill unblock needs administrative access");
+        const frame = pageFrame(page);
+
+        await frame.getByTestId("radio-off").locator(UNBLOCK).click();
+
+        await expect.poll(() => rfkill.read().soft).toBe(false);
+        // bluetoothd would power the adapter on now; the fake leaves Powered alone, and the switch alone decides.
+        await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
+    });
+});
+
+test("a hardware block offers no Unblock", async ({ page, mock, rfkill }) => {
+    const frame = pageFrame(page);
+    // The software block's restore has landed: the page is ready and the card powered before the next block.
+    await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
+    await expect(frame.getByTestId("adapter-card")).toHaveAttribute("data-powered", "true");
+
+    rfkill.set({ soft: false, hard: true });
+    setPowered(mock, ADAPTER_NAME, false);
+    await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "radio-off");
+
+    await expect(frame.getByTestId("radio-off")).toBeVisible();
+    await expect(frame.getByTestId("radio-off").locator(UNBLOCK)).toHaveCount(0);
+
+    rfkill.set({ soft: false, hard: false });
+    setPowered(mock, ADAPTER_NAME, true);
+    await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
+});
+
+test.describe("nobody owns org.bluez", () => {
+    test.beforeAll(({ mock }) => {
+        mock.releaseName();
+    });
+
+    test.afterAll(({ mock, systemd }) => {
+        setUnit(systemd, "ActiveState", "inactive");
+        mock.claimName();
+    });
+
+    test("a plain user's Start gets the administrative-access switch", async ({ page, sessionUser }) => {
+        test.skip(sessionUser !== "limited", "the admin-access tier needs a session without administrative access");
+        const frame = pageFrame(page);
+        await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "no-service");
+
+        await frame.getByRole("button", { name: "Start Bluetooth service" }).click();
+
+        const alert = frame.getByTestId("action-alert");
+        await expect(alert).toContainText(NO_PERMISSION);
+        await expect(alert.getByRole("button", { name: ADMIN_ACCESS })).toBeVisible();
+    });
+
+    test("root's Start activates the unit; the page is ready once org.bluez is owned", async ({
+        page,
+        mock,
+        systemd,
+        sessionUser,
+    }) => {
+        test.skip(sessionUser !== "root", "the fake unit refuses StartUnit to anyone but root");
+        const frame = pageFrame(page);
+        await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "no-service");
+
+        await frame.getByRole("button", { name: "Start Bluetooth service" }).click();
+
+        // A Type=dbus unit: the start job runs until BlueZ owns its name, which the fake's bluetoothd does here.
+        await expect(frame.getByText("Starting the Bluetooth service...")).toBeVisible();
+        await expect.poll(() => systemd.property(UNIT_PATH, UNIT_IFACE, "ActiveState")).toBe('s "activating"');
+        mock.claimName();
+        await expect.poll(() => systemd.property(UNIT_PATH, UNIT_IFACE, "ActiveState")).toBe('s "active"');
+        await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
+    });
+});
+
+test("View logs opens Cockpit's journal filtered to bluetooth.service", async ({ page }) => {
+    const frame = pageFrame(page);
+    await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
+
+    await frame.locator('[data-action="view-logs"]').first().click();
+
+    await expect(page).toHaveURL(/\/system\/logs#\/\?prio=debug&service=bluetooth\.service$/);
+});

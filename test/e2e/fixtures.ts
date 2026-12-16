@@ -23,6 +23,10 @@ const PAGE_FRAME = `iframe[name="${FRAME_NAME}"]`;
 const BLUEZ_NAME = "org.bluez";
 const SYSTEMD_NAME = "org.freedesktop.systemd1";
 const BLUEZ_MOCK_IFACE = "org.bluez.Mock";
+const DBUSMOCK_IFACE = "org.freedesktop.DBus.Mock";
+/** The fake unit's object and interface, for the specs that read it back. */
+export const UNIT_PATH = "/org/freedesktop/systemd1/unit/bluetooth_service";
+export const UNIT_IFACE = "org.freedesktop.systemd1.Unit";
 // The template's own helpers (AddAdapter, AddDevice, ...) sit on /; test/fake-bluez's files put theirs (AddFixtureSet,
 // FailNext, ...) on /org/bluez.
 const HARNESS_PATH = "/org/bluez";
@@ -109,6 +113,16 @@ export async function expectAccessible(page: Page): Promise<void> {
         .filter((violation) => violation.impact === "serious" || violation.impact === "critical")
         .map((violation) => `${violation.id}: ${violation.help}`);
     expect(severe).toEqual([]);
+}
+
+/** Flips an adapter's Powered from outside the page through the fake's SetAdapterProperty, with the fake's own consequences. */
+export function setPowered(mock: BluezMock, adapter: string, powered: boolean): void {
+    mock.harness("SetAdapterProperty", "ssv", adapter, "Powered", "b", String(powered));
+}
+
+/** Moves the fake unit: dbusmock's UpdateProperties on the unit object emits the PropertiesChanged Cockpit's service proxy follows. */
+export function setUnit(systemd: Mock, property: "ActiveState" | "LoadState", value: string): void {
+    systemd.call(UNIT_PATH, DBUSMOCK_IFACE, "UpdateProperties", "sa{sv}", UNIT_IFACE, "1", property, "s", value);
 }
 
 function mockOf(destination: string): Mock {
