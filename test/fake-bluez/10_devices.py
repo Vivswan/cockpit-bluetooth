@@ -14,6 +14,9 @@ to show a device in any state the page renders and to make one operation fail th
     ExpireDevice(s device)                           a temporary device goes, as bluetoothd's expiry removes one after discovery
     FailNext(ssss path, operation, error, message)   the next <method> or "Set <property>" on the adapter or device raises error once
     SetAdapterProperty(ssv adapter, name, value)     an Adapter1 property changes from outside the page
+    ArmNearby(uuu count, delay_ms, expire_ms)        while discovering, count nearby devices arrive one per delay_ms, their RSSI wandering;
+                                                     expire_ms after discovery ends, those bluetoothd would drop go
+    DisarmNearby()                                   no more arrivals; the present ones still expire
 
 The template's own org.bluez.Mock methods stay on /: AddAdapter, AddDevice, PairDevice, ConnectDevice, DisconnectDevice,
 BlockDevice. AddDeviceFull creates through AddDevice, so a hook another harness file puts on it applies to these
@@ -24,11 +27,11 @@ Properties.Set, Connect, Disconnect, StartDiscovery, StopDiscovery and RemoveDev
 adapter and device, so they answer and cascade as bluetoothd does (BlueZ 5.50's wording), and the template's
 ConnectDevice, DisconnectDevice and BlockDevice take the same transitions. The template's versions fall short: Connect
 and Disconnect emit a hidden attribute without storing it, StartDiscovery needs a filter property first, RemoveDevice
-names Device1 alone.
+names Device1 alone. Nothing arrives on its own unless ArmNearby armed it, so a test that never arms sees a still world.
 
 The mock loads this file as a module, with dbusmock's own template loader (main() ships that one call), so the helpers
-are plain functions; 20_pairing.py ships its install() source instead, which is why its helpers nest. Python stdlib, dbus-python and dbusmock only.
-Idempotent: a second run changes nothing.
+are plain functions; 20_pairing.py ships its install() source instead, which is why its helpers nest. Python stdlib,
+dbus-python, PyGObject (GLib's clock) and dbusmock only. Idempotent: a second run changes nothing.
 """
 
 from __future__ import annotations
@@ -37,10 +40,12 @@ import sys
 from collections.abc import Callable, Iterable
 from functools import partial
 from pathlib import Path
+from typing import NamedTuple
 
 import dbus
 import dbus.service
 from dbusmock.mockobject import DBusMockObject, objects
+from gi.repository import GLib
 
 BLUEZ = "org.bluez"
 MANAGER_PATH = "/org/bluez"
@@ -141,6 +146,28 @@ FIXTURES: tuple[tuple[str, str, Properties], ...] = (
     ("CA:BB:CC:DD:EE:04", "Round watch", {"AddressType": "random", "Appearance": 0x00C0}),
     ("AA:BB:CC:DD:EE:05", "Unknown gadget", {}),
 )
+# The nearby devices ArmNearby brings: the fixture kinds without their state, named "Nearby <kind>", at the public
+# addresses of one example block, up to sixteen (an AA: address cannot be a random one: its top bits are reserved).
+NEARBY_ADDRESS_BLOCK = "AA:BB:CC:DD:EE:2"
+NEARBY_LIMIT = 16
+NEARBY_OMITTED = frozenset({"AddressType", "Paired", "Trusted", "Connected", "WakeAllowed"})
+NEARBY_KINDS: tuple[tuple[str, Properties], ...] = tuple(
+    (alias.split()[-1], {name: value for name, value in properties.items() if name not in NEARBY_OMITTED})
+    for _address, alias, properties in FIXTURES
+)
+RSSI_FIRST = -48
+# How every present nearby device's RSSI moves on each arrival, kept inside a synthetic band of dBm readings.
+RSSI_WANDER = (-2, 1, 3, -1, -3, 2)
+RSSI_FLOOR = -90
+RSSI_CEILING = -30
+
+
+class Arming(NamedTuple):
+    """What ArmNearby asked for: how many devices arrive per scan, how often, and how long they outlive the scan."""
+
+    count: int
+    delay_ms: int
+    expire_ms: int
 
 
 def error(name: str, text: str) -> dbus.exceptions.DBusException:
@@ -165,6 +192,18 @@ def typed(table: dict[str, Converter], iface: str, name: str, value: object) -> 
 
 def root() -> DBusMockObject:
     return objects["/"]
+
+
+def manager() -> DBusMockObject:
+    return objects[MANAGER_PATH]
+
+
+def adapters() -> list[DBusMockObject]:
+    return [obj for obj in objects.values() if ADAPTER_IFACE in obj.props]
+
+
+def device_path(adapter: DBusMockObject, address: str) -> str:
+    return adapter.path + "/dev_" + str(address).replace(":", "_").upper()
 
 
 def target(path: str) -> tuple[DBusMockObject, str]:
@@ -203,7 +242,7 @@ def device_of(adapter_name: str, address: str) -> DBusMockObject:
     """The template's lookup behind ConnectDevice, DisconnectDevice and BlockDevice, with its error names."""
 
     adapter = adapter_named(adapter_name)
-    device = objects.get(adapter.path + "/dev_" + str(address).replace(":", "_").upper())
+    device = objects.get(device_path(adapter, address))
     if device is None:
         raise error(BLUEZ_MOCK_IFACE + ".NoSuchDevice", f"Device {address} does not exist.")
 
@@ -276,6 +315,127 @@ def drop_scan_properties(device: DBusMockObject) -> None:
     publish(device, DEVICE_IFACE, {}, ("RSSI", "TxPower"))
 
 
+def remove(device: DBusMockObject) -> None:
+    root().object_manager_emit_removed(device.path)
+    root().RemoveObject(device.path)
+
+
+def add_device_full(
+    _manager: DBusMockObject, adapter_name: str, address: str, alias: str, properties: Properties
+) -> str:
+    values = {str(name): typed(DEVICE_TYPES, DEVICE_IFACE, name, value) for name, value in properties.items()}
+
+    # The live AddDevice, so a later harness file's hook on it covers this device too.
+    path = root().methods[BLUEZ_MOCK_IFACE]["AddDevice"][3](root(), adapter_name, address, alias)
+    publish(objects[path], DEVICE_IFACE, values, [name for name in TEMPLATE_EXTRAS if name not in values])
+
+    return path
+
+
+# -- nearby devices: arrivals while discovering, on dbusmock's GLib clock ------------------
+
+
+def nearby_devices(adapter: DBusMockObject) -> list[DBusMockObject]:
+    return [device for device in devices_of(adapter) if device.nearby]
+
+
+def nearby_address(index: int) -> str:
+    return f"{NEARBY_ADDRESS_BLOCK}{index:X}"
+
+
+def nearby_device(index: int) -> tuple[str, Properties]:
+    """The alias and properties of nearby device number index, counted from 0."""
+
+    kind, evidence = NEARBY_KINDS[index % len(NEARBY_KINDS)]
+    lap = index // len(NEARBY_KINDS) + 1
+    alias = f"Nearby {kind}" if lap == 1 else f"Nearby {kind} {lap}"
+
+    return alias, {**evidence, "RSSI": RSSI_FIRST - 2 * (index % 9)}
+
+
+def stop_clock(adapter: DBusMockObject, attribute: str) -> None:
+    source = getattr(adapter, attribute)
+    if source is not None:
+        GLib.source_remove(source)
+        setattr(adapter, attribute, None)
+
+
+def stop_clocks(adapter: DBusMockObject) -> None:
+    stop_clock(adapter, "nearby_tick")
+    stop_clock(adapter, "nearby_expiry")
+
+
+def still_registered(adapter: DBusMockObject) -> bool:
+    """Whether the adapter a clock was started for is still the one at its path, not a replacement."""
+
+    return objects.get(adapter.path) is adapter
+
+
+def wander_rssi(adapter: DBusMockObject) -> None:
+    for position, device in enumerate(nearby_devices(adapter)):
+        step = RSSI_WANDER[(position + adapter.nearby_added) % len(RSSI_WANDER)]
+        rssi = min(RSSI_CEILING, max(RSSI_FLOOR, int(device.props[DEVICE_IFACE].get("RSSI", RSSI_FIRST)) + step))
+        publish(device, DEVICE_IFACE, {"RSSI": dbus.Int16(rssi)})
+
+
+def add_nearby(adapter: DBusMockObject) -> bool:
+    """One tick of the arrivals clock: the present nearby devices wander, one more arrives; False ends the clock."""
+
+    if not still_registered(adapter):
+        return GLib.SOURCE_REMOVE
+
+    arming = manager().nearby
+    index = next((i for i in range(NEARBY_LIMIT) if device_path(adapter, nearby_address(i)) not in objects), None)
+    done = arming is None or not adapter.props[ADAPTER_IFACE]["Discovering"] or adapter.nearby_added >= arming.count
+    if done or index is None:
+        adapter.nearby_tick = None
+        return GLib.SOURCE_REMOVE
+
+    wander_rssi(adapter)
+    alias, properties = nearby_device(index)
+    path = add_device_full(manager(), Path(adapter.path).name, nearby_address(index), alias, properties)
+    objects[path].nearby = True
+    adapter.nearby_added += 1
+
+    return GLib.SOURCE_CONTINUE
+
+
+def expire_nearby(adapter: DBusMockObject) -> bool:
+    """The grace period after discovery is over: the nearby devices bluetoothd would drop go."""
+
+    adapter.nearby_expiry = None
+    if not still_registered(adapter):
+        return GLib.SOURCE_REMOVE
+
+    for device in nearby_devices(adapter):
+        if not device.props[DEVICE_IFACE]["Connected"] and temporary(device):
+            remove(device)
+
+    return GLib.SOURCE_REMOVE
+
+
+def start_nearby(adapter: DBusMockObject) -> None:
+    """Discovery began: when armed, arrivals start for this scan and a pending expiry is called off."""
+
+    arming = manager().nearby
+    if arming is None:
+        return
+
+    stop_clocks(adapter)
+    adapter.nearby_added = 0
+    adapter.nearby_expire_ms = arming.expire_ms
+    adapter.nearby_tick = GLib.timeout_add(arming.delay_ms, add_nearby, adapter)
+
+
+def stop_nearby(adapter: DBusMockObject) -> None:
+    """Discovery ended: no more arrivals, and what came expires after the grace period of its arming."""
+
+    stop_clock(adapter, "nearby_tick")
+    if nearby_devices(adapter):
+        stop_clock(adapter, "nearby_expiry")
+        adapter.nearby_expiry = GLib.timeout_add(adapter.nearby_expire_ms, expire_nearby, adapter)
+
+
 def set_discovering(adapter: DBusMockObject, discovering: bool) -> None:
     """The one transition of Discovering; its end takes every device's RSSI and TxPower, as discovery_cleanup does."""
 
@@ -283,14 +443,13 @@ def set_discovering(adapter: DBusMockObject, discovering: bool) -> None:
         return
 
     publish(adapter, ADAPTER_IFACE, {"Discovering": dbus.Boolean(discovering)})
-    if not discovering:
-        for device in devices_of(adapter):
-            drop_scan_properties(device)
+    if discovering:
+        start_nearby(adapter)
+        return
 
-
-def remove(device: DBusMockObject) -> None:
-    root().object_manager_emit_removed(device.path)
-    root().RemoveObject(device.path)
+    for device in devices_of(adapter):
+        drop_scan_properties(device)
+    stop_nearby(adapter)
 
 
 def alias_fallback(obj: DBusMockObject, iface: str) -> str:
@@ -407,11 +566,16 @@ def hook(obj: DBusMockObject) -> None:
     obj.failures = {}
     obj.AddMethod(dbus.PROPERTIES_IFACE, "Set", "ssv", "", set_property)
     if ADAPTER_IFACE in obj.props:
+        obj.nearby_tick = None
+        obj.nearby_expiry = None
+        obj.nearby_added = 0
+        obj.nearby_expire_ms = 0
         replace_code(obj, ADAPTER_IFACE, "StartDiscovery", start_discovery)
         replace_code(obj, ADAPTER_IFACE, "StopDiscovery", stop_discovery)
         replace_code(obj, ADAPTER_IFACE, "RemoveDevice", remove_device)
     if DEVICE_IFACE in obj.props:
         obj.temporary = True
+        obj.nearby = False
         replace_code(obj, DEVICE_IFACE, "Connect", connect)
         replace_code(obj, DEVICE_IFACE, "Disconnect", disconnect)
 
@@ -468,7 +632,9 @@ def wrap_root_methods(root_obj: DBusMockObject) -> None:
 
     @dbus.service.method(BLUEZ_MOCK_IFACE, in_signature="s", out_signature="")
     def remove_adapter_with_devices(manager: DBusMockObject, adapter_name: str) -> None:
-        for device in devices_of(adapter_named(adapter_name)):
+        adapter = adapter_named(adapter_name)
+        stop_clocks(adapter)
+        for device in devices_of(adapter):
             remove(device)
         remove_adapter_with_devices_template(manager, adapter_name)
 
@@ -481,18 +647,6 @@ def wrap_root_methods(root_obj: DBusMockObject) -> None:
 
 
 # -- the test-only surface on /org/bluez -------------------------------------------------
-
-
-def add_device_full(
-    _manager: DBusMockObject, adapter_name: str, address: str, alias: str, properties: Properties
-) -> str:
-    values = {str(name): typed(DEVICE_TYPES, DEVICE_IFACE, name, value) for name, value in properties.items()}
-
-    # The live AddDevice, so a later harness file's hook on it covers this device too.
-    path = root().methods[BLUEZ_MOCK_IFACE]["AddDevice"][3](root(), adapter_name, address, alias)
-    publish(objects[path], DEVICE_IFACE, values, [name for name in TEMPLATE_EXTRAS if name not in values])
-
-    return path
 
 
 def add_fixture_set(manager: DBusMockObject, adapter_name: str) -> list[str]:
@@ -584,6 +738,22 @@ def set_adapter_property(_manager: DBusMockObject, adapter_name: str, name: str,
     follow(adapter, ADAPTER_IFACE, name, value)
 
 
+def arm_nearby(_manager: DBusMockObject, count: int, delay_ms: int, expire_ms: int) -> None:
+    if not 1 <= int(count) <= NEARBY_LIMIT or int(delay_ms) < 1 or int(expire_ms) < 1:
+        raise invalid(f"count must be 1 to {NEARBY_LIMIT}, delay_ms and expire_ms at least 1")
+
+    manager().nearby = Arming(int(count), int(delay_ms), int(expire_ms))
+    for adapter in adapters():
+        if adapter.props[ADAPTER_IFACE]["Discovering"]:
+            start_nearby(adapter)
+
+
+def disarm_nearby(_manager: DBusMockObject) -> None:
+    manager().nearby = None
+    for adapter in adapters():
+        stop_clock(adapter, "nearby_tick")
+
+
 def install(bluez: DBusMockObject) -> None:
     """Install the device methods on the mock's /org/bluez object; runs inside the mock process.
 
@@ -595,6 +765,7 @@ def install(bluez: DBusMockObject) -> None:
         return
 
     bluez.devices_installed = True
+    bluez.nearby = None
     wrap_root_methods(root())
     for obj in list(objects.values()):
         if ADAPTER_IFACE in obj.props or DEVICE_IFACE in obj.props:
@@ -612,6 +783,8 @@ def install(bluez: DBusMockObject) -> None:
             ("ExpireDevice", "s", "", expire_device),
             ("FailNext", "ssss", "", fail_next),
             ("SetAdapterProperty", "ssv", "", set_adapter_property),
+            ("ArmNearby", "uuu", "", arm_nearby),
+            ("DisarmNearby", "", "", disarm_nearby),
         ],
     )
 

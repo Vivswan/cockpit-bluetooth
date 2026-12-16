@@ -16,6 +16,7 @@ import subprocess
 import time
 import unittest
 from collections.abc import Callable
+from itertools import pairwise
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -75,6 +76,9 @@ QUIET_SECONDS = 0.3
 FIRST = "AA:BB:CC:DD:EE:11"
 SECOND = "AA:BB:CC:DD:EE:12"
 THIRD = "AA:BB:CC:DD:EE:13"
+# 00_adapter.py's two example devices, present before every test.
+EXAMPLES = ("00:11:22:33:44:01", "00:11:22:33:44:02")
+NEARBY_BLOCK = "/dev_AA_BB_CC_DD_EE_2"
 
 
 def device_path(address: str, adapter_path: str = ADAPTER_PATH) -> str:
@@ -103,6 +107,12 @@ def every(_args: tuple) -> bool:
     """The signal matcher that takes any arguments."""
 
     return True
+
+
+def about(path: str) -> Callable[[tuple], bool]:
+    """The matcher for an ObjectManager signal about the object at path."""
+
+    return lambda args: str(args[0]) == path
 
 
 def disconnected(args: tuple) -> bool:
@@ -215,6 +225,9 @@ class FakeBluezDevices(DBusTestCase):
 
     def managed_paths(self) -> set[str]:
         return {str(path) for path in self.interface("/", OBJECT_MANAGER_IFACE).GetManagedObjects()}
+
+    def nearby_paths(self) -> list[str]:
+        return sorted(path for path in self.managed_paths() if NEARBY_BLOCK in path)
 
     def introspected_methods(self, path: str, iface: str) -> set[str]:
         xml = ElementTree.fromstring(str(self.interface(path, INTROSPECTABLE_IFACE).Introspect()))
@@ -689,6 +702,105 @@ class FakeBluezDevices(DBusTestCase):
         self.assertEqual(
             (sorted(swept[1]), bulk in self.managed_paths(), OTHER_ADAPTER_PATH in self.managed_paths()),
             ([BATTERY_IFACE, DEVICE_IFACE], False, False),
+        )
+
+    def test_every_fixture_device_is_removable(self) -> None:
+        fixtures = [str(path) for path in self.mock.AddFixtureSet(ADAPTER)]
+        examples = [device_path(address) for address in EXAMPLES]
+
+        # The page's Forget takes every one of them.
+        for path in fixtures + examples:
+            with self.subTest(path=path, through="RemoveDevice"):
+                self.adapter.RemoveDevice(dbus.ObjectPath(path))
+                self.signals.wait("InterfacesRemoved", "/", about(path))
+                self.assertNotIn(path, self.managed_paths())
+
+        # Expiry takes the temporary ones; bluetoothd keeps a paired device, and so does the fake.
+        fixtures = [str(path) for path in self.mock.AddFixtureSet(ADAPTER)]
+        for address in EXAMPLES:
+            self.root.AddDevice(ADAPTER, address, "Example again")
+        speaker, keyboard, phone, watch, unknown = fixtures
+        for path in (watch, unknown, *examples):
+            with self.subTest(path=path, through="ExpireDevice"):
+                self.mock.ExpireDevice(path)
+                self.assertNotIn(path, self.managed_paths())
+        for path in (speaker, keyboard, phone):
+            with self.subTest(path=path, through="ExpireDevice"):
+                self.assert_raises_dbus(INVALID_ARGUMENTS, self.mock.ExpireDevice, path)
+                self.assertIn(path, self.managed_paths())
+
+    def test_nearby_devices_come_while_discovering_and_go_after(self) -> None:
+        self.mock.ArmNearby(3, 50, 150)
+        self.adapter.StartDiscovery()
+
+        paths = [device_path(f"AA:BB:CC:DD:EE:2{index}") for index in range(3)]
+        for path in paths:
+            self.signals.wait("InterfacesAdded", "/", about(path))
+        first = self.props(paths[0])
+        self.assertEqual(
+            (type(first["RSSI"]), bool(first["Paired"]), str(first["Alias"])), (dbus.Int16, False, "Nearby speaker")
+        )
+        self.assertEqual([str(self.props(path)["Alias"]) for path in paths[1:]], ["Nearby keyboard", "Nearby phone"])
+
+        # The count holds, and the first arrival's RSSI moved on each of the two later arrivals: three readings, no repeat.
+        self.signals.pump(QUIET_SECONDS)
+        readings = [
+            int(args[1]["RSSI"])
+            for name, path, args in self.signals.seen
+            if (name, path) == ("PropertiesChanged", paths[0]) and "RSSI" in args[1]
+        ]
+        self.assertEqual(
+            (self.nearby_paths(), len(readings), all(a != b for a, b in pairwise(readings))), (paths, 3, True)
+        )
+
+        self.adapter.StopDiscovery()
+        for path in paths:
+            self.signals.wait("InterfacesRemoved", "/", about(path))
+        self.assertEqual(self.nearby_paths(), [])
+
+    def test_disarming_stops_arrivals_and_a_paired_arrival_stays(self) -> None:
+        self.mock.ArmNearby(5, 50, 150)
+        self.adapter.StartDiscovery()
+        for index in range(2):
+            self.signals.wait("InterfacesAdded", "/", about(device_path(f"AA:BB:CC:DD:EE:2{index}")))
+
+        self.mock.DisarmNearby()
+        present = self.nearby_paths()
+        self.signals.pump(QUIET_SECONDS)
+        self.assertEqual((self.nearby_paths(), len(present) >= 2), (present, True))
+
+        # The grace period still runs for what came: the paired arrival stays, the others go.
+        self.root.PairDevice(ADAPTER, "AA:BB:CC:DD:EE:20")
+        self.adapter.StopDiscovery()
+        for path in present[1:]:
+            self.signals.wait("InterfacesRemoved", "/", about(path))
+        self.assertEqual((self.nearby_paths(), bool(self.props(present[0])["Paired"])), ([present[0]], True))
+
+    def test_nearby_clocks_die_with_their_adapter(self) -> None:
+        self.mock.ArmNearby(2, 50, 150)
+        self.adapter.StartDiscovery()
+        self.signals.wait("InterfacesAdded", "/", about(device_path("AA:BB:CC:DD:EE:20")))
+
+        # The adapter goes and comes back at the same path, not discovering: the old clocks must not touch it.
+        self.root.RemoveAdapterWithDevices(ADAPTER)
+        self.root.AddAdapter(ADAPTER, "Replacement box")
+        self.signals.pump(QUIET_SECONDS)
+        self.assertEqual(
+            (self.nearby_paths(), bool(self.props(ADAPTER_PATH, ADAPTER_IFACE)["Discovering"])), ([], False)
+        )
+
+    def test_nothing_arrives_while_nothing_is_armed(self) -> None:
+        before = self.managed_paths()
+
+        # Checked during the scan too: an arrival that expired after the stop would leave the end state untouched.
+        self.adapter.StartDiscovery()
+        self.signals.pump(QUIET_SECONDS)
+        during = (self.nearby_paths(), self.managed_paths())
+        self.adapter.StopDiscovery()
+        self.signals.pump(QUIET_SECONDS)
+
+        self.assertEqual(
+            (during, self.managed_paths(), self.signals.count("InterfacesAdded", "/")), (([], before), before, 0)
         )
 
     def test_fixture_set_carries_the_kind_evidence(self) -> None:
