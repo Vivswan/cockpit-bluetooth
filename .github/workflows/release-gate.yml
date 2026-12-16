@@ -1,19 +1,66 @@
-# Runs this repository's release acceptance tests: the tier that is critical for a release but need not run on every
-# merge (slow, environment-heavy, or network-bound). The managed ci.yml calls it on the release PR and on a dispatch,
-# where all-green blocks on it; the nightly starter calls it on the schedule (docs/all-green.md, "The release-gate hook").
+# Runs this repository's release acceptance tests: the NixOS VM test and the sandboxed Nix build of the page. The managed
+# ci.yml calls it on the release PR and on a dispatch, where all-green blocks on it; the nightly starter calls it on the
+# schedule (docs/all-green.md, "The release-gate hook").
 #
 # This file is repo-owned, seeded once by the fleet sync and never overwritten by a later sync.
 #
-# Replace the no-op job with this repository's tiers; the caller passes the repository's secrets and caps at contents: read.
+# The caller passes the repository's secrets and caps at contents: read. The VM test needs /dev/kvm: a runner without it
+# fails the gate and never skips it.
 
 name: Release Gate
 
 on:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
-  noop:
+  # The probe uses GitHub's documented udev rule to grant the runner user access to /dev/kvm. A pool without the node
+  # fails here, by name, before the VM test spends its hour.
+  kvm-probe:
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
-      - run: echo "release-gate hook - nothing configured"
+      - name: Open /dev/kvm to every user
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Require a writable /dev/kvm
+        run: |
+          if ! test -w /dev/kvm; then
+            echo "::error::/dev/kvm is missing or not writable on this runner, so the NixOS VM test cannot run"
+            exit 1
+          fi
+
+  vm-test:
+    needs: [kvm-probe]
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The action opens /dev/kvm to the nix build users itself (its enable_kvm default).
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ secrets.REPO_PLATFORM_TOKEN || github.token }}
+      - name: Run the NixOS VM test
+        run: nix build .#checks.x86_64-linux.vm --print-build-logs
+
+  # The sandboxed build is the purity proof a local build cannot give: nothing outside the flake's inputs reaches the page.
+  nix-package:
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ secrets.REPO_PLATFORM_TOKEN || github.token }}
+      - name: Build the page with Nix
+        run: nix build .#default --print-out-paths
+      - name: List the installed page
+        run: ls result/share/cockpit/bluetooth
