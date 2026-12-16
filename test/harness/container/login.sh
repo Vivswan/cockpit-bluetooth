@@ -6,6 +6,9 @@ set -eu
 
 login="${HARNESS_LOGIN:-demo:bluetooth-demo}"
 user="${login%%:*}"
+# Resolved before the account exists: useradd gives a new user a private group of its name, which a login named
+# sudo would otherwise win here over wheel.
+admin_group=$(getent group sudo wheel | cut -d: -f1 | head -n 1)
 
 # The harness's own limited account is reused. Any other existing name is refused, root included: Cockpit denies
 # root's login (/etc/cockpit/disallowed-users), so its password would change for nothing.
@@ -23,7 +26,7 @@ printf '%s\n' "$login" | chpasswd
 
 if [ "${HARNESS_USER:-root}" != limited ]
 then
-    usermod --append --groups "$(getent group sudo wheel | cut -d: -f1 | head -n 1)" "$user"
+    usermod --append --groups "$admin_group" "$user"
 fi
 
 # cockpit-session gives the bridge a login environment, not the entrypoint's XDG_DATA_DIRS, and Cockpit serves a

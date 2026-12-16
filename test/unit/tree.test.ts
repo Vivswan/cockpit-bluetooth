@@ -35,10 +35,10 @@ function entriesUnder(dir: string, keep: (entry: Dirent) => boolean): string[] {
         .sort();
 }
 
-/** The names of the folders directly under src/. */
-function sourceFolders(): Set<string> {
-    const folders = readdirSync(join(ROOT, "src"), { withFileTypes: true }).filter((entry) => entry.isDirectory());
-    return new Set(folders.map((entry) => entry.name));
+/** The names of the folders directly under `root`'s src/, ignored names left out. */
+function sourceFolders(root: string): Set<string> {
+    const folders = readdirSync(join(root, "src"), { withFileTypes: true }).filter((entry) => entry.isDirectory());
+    return new Set(folders.map((entry) => entry.name).filter((name) => !IGNORED.has(name)));
 }
 
 /** The source a unit test's stem mirrors: test/harness/ under harness/, src/ otherwise. */
@@ -57,6 +57,14 @@ function orphanTests(root: string): string[] {
         .filter((stem) => stem !== "tree" && !hasSource(root, stem));
 }
 
+/** The e2e specs under `root` named after no src/ folder and not whole-page. */
+function straySpecs(root: string): string[] {
+    const folders = sourceFolders(root);
+    return entriesUnder(join(root, "test", "e2e"), (entry) => entry.isFile() && entry.name.endsWith(".spec.ts"))
+        .map((file) => file.slice(0, -".spec.ts".length))
+        .filter((name) => !WHOLE_PAGE_SPECS.has(name) && !folders.has(name));
+}
+
 /** The folders under `root`'s src/ with more than MAX_CHILDREN children, ignored names not counted. */
 function wideFolders(root: string): { folder: string; children: number }[] {
     const src = join(root, "src");
@@ -71,33 +79,35 @@ test("every test/unit/<path>.test.ts mirrors src/<path>.ts or .tsx; test/unit/ha
 
 // run.mts runs the specs directly under test/e2e, so a spec in a subfolder would never run: it is a stray too.
 test("every test/e2e/<name>.spec.ts sits directly under test/e2e and is a src/ folder, smoke, or a11y", () => {
-    const folders = sourceFolders();
-    const strays = entriesUnder(join(ROOT, "test", "e2e"), (entry) => entry.isFile() && entry.name.endsWith(".spec.ts"))
-        .map((file) => file.slice(0, -".spec.ts".length))
-        .filter((name) => !WHOLE_PAGE_SPECS.has(name) && !folders.has(name));
-
-    expect(strays).toEqual([]);
+    expect(straySpecs(ROOT)).toEqual([]);
 });
 
 test(`no folder under src/ has more than ${MAX_CHILDREN} children`, () => {
     expect(wideFolders(ROOT)).toEqual([]);
 });
 
-// The planted tree: src/wide has MAX_CHILDREN + 1 ordinary children and a __pycache__; test/unit has an ordinary
-// orphan and one under __pycache__. The guards report the ordinary ones and only those.
-test("a __pycache__ a pytest run leaves behind is no child of its folder and mirrors no test", () => {
+// A generated cache directory is no source folder and no test: counted, it would widen a folder, mirror a stray
+// test, or legitimize an e2e spec named after it. The ordinary offenders planted beside it stay reported.
+test("a __pycache__ a pytest run leaves behind is no child, no test and no source folder", () => {
     using copy = mkdtempDisposableSync(join(tmpdir(), "tree-test-"));
     const folder = join(copy.path, "src", "wide");
     const unit = join(copy.path, "test", "unit");
+    const e2e = join(copy.path, "test", "e2e");
     mkdirSync(join(folder, "__pycache__"), { recursive: true });
+    mkdirSync(join(copy.path, "src", "__pycache__"), { recursive: true });
     mkdirSync(join(unit, "__pycache__"), { recursive: true });
+    mkdirSync(e2e, { recursive: true });
     for (let n = 0; n <= MAX_CHILDREN; n += 1) {
         writeFileSync(join(folder, `part${n}.ts`), "");
     }
     writeFileSync(join(folder, "__pycache__", "part0.cpython-313.pyc"), "");
+    writeFileSync(join(copy.path, "src", "__pycache__", "one.pyc"), "");
     writeFileSync(join(unit, "stray.test.ts"), "");
     writeFileSync(join(unit, "__pycache__", "stray.test.ts"), "");
+    writeFileSync(join(e2e, "wide.spec.ts"), "");
+    writeFileSync(join(e2e, "__pycache__.spec.ts"), "");
 
     expect(wideFolders(copy.path)).toEqual([{ folder: "wide", children: MAX_CHILDREN + 1 }]);
     expect(orphanTests(copy.path)).toEqual(["stray"]);
+    expect(straySpecs(copy.path)).toEqual(["__pycache__"]);
 });
