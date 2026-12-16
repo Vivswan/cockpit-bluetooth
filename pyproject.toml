@@ -24,6 +24,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["test/unit"]
+markers = ["fuzz: hypothesis properties; the nightly fuzz run selects them with -m fuzz and sets SEED and ITERATIONS"]
 
 [tool.ruff]
 line-length = 120
