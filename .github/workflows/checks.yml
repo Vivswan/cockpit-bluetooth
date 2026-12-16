@@ -105,7 +105,7 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         if: steps.changed.outputs.count != '0'
         with:
-          github_access_token: ${{ github.token }}
+          github_access_token: ${{ secrets.REPO_PLATFORM_TOKEN || github.token }}
       # The flake's own update script, with its nixpkgs: a correct hash prints "No changes detected" and leaves the tree clean.
       - name: Rewrite the hashes nix-update finds stale
         if: steps.changed.outputs.count != '0'
