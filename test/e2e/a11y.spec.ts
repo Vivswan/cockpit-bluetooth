@@ -4,13 +4,9 @@
 // exposed control has an accessible name; Tab reaches the adapter card's controls and the scan button. The smoke
 // spec checks the first paint for serious and critical violations. The device list and the details drawer join this
 // file once the page has them.
-import AxeBuilder from "@axe-core/playwright";
 import type { FrameLocator, Locator, Page } from "@playwright/test";
-import { expect, test } from "./fixtures";
+import { expect, expectAccessible, pageFrame, test } from "./fixtures";
 
-// Cockpit names each page frame cockpit1:<host>/<package>; the shell keeps other frames mounted beside it.
-const FRAME_NAME = "cockpit1:localhost/bluetooth";
-const PAGE_FRAME = `iframe[name="${FRAME_NAME}"]`;
 const ADAPTER = "/org/bluez/hci0";
 const ADAPTER_NAME = "hci0";
 const ADAPTER_ALIAS = "Test box";
@@ -23,31 +19,17 @@ const DEVICES = [
     ["00:11:22:33:44:01", "Example Keyboard"],
     ["00:11:22:33:44:02", "Example Headset"],
 ] as const;
-const SEVERE = new Set(["serious", "critical"]);
 // The roles the page's controls carry; an exposed element of any of them needs a name.
 const CONTROL_ROLES = ["button", "link", "switch", "checkbox", "combobox", "textbox"] as const;
 const MAX_TABS = 20;
 
 test.describe.configure({ mode: "serial" });
 
-/**
- * The page frame is accessible: axe ran inside it (a `frame-tested` pass names the iframe; a frame axe could not
- * reach lands under `incomplete` with no violations, which is no pass), found nothing serious or critical, and
- * every exposed control has an accessible name.
- */
-async function expectAccessible(page: Page): Promise<void> {
-    const scan = await new AxeBuilder({ page }).include(PAGE_FRAME).analyze();
-    const testedFrames = (scan.passes.find((result) => result.id === "frame-tested")?.nodes ?? []).map((node) =>
-        node.target.flat().join(" "),
-    );
-    expect(testedFrames, "axe did not scan the page frame").toContainEqual(expect.stringContaining("cockpit1"));
+/** The shared axe check over the page frame, then this spec's own: every exposed control has an accessible name. */
+async function expectAccessibleAndNamed(page: Page): Promise<void> {
+    await expectAccessible(page);
 
-    const severe = scan.violations
-        .filter((violation) => SEVERE.has(violation.impact ?? ""))
-        .map((violation) => violation.id);
-    expect(severe).toEqual([]);
-
-    const frame = page.frameLocator(PAGE_FRAME);
+    const frame = pageFrame(page);
     for (const role of CONTROL_ROLES) {
         for (const control of await frame.getByRole(role).all()) {
             await expect(control).toHaveAccessibleName(/\S/);
@@ -89,18 +71,18 @@ function setUnit(
 
 test("ready: the adapter card with its settings open, and the scan bar", async ({ page }) => {
     await page.goto("/bluetooth");
-    const frame = page.frameLocator(PAGE_FRAME);
+    const frame = pageFrame(page);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
     await expect(frame.getByTestId("scan-bar")).toBeVisible();
     // The settings fold their controls away as hidden; open, they are exposed to axe and to the name check.
     await frame.getByRole("button", { name: /^Adapter settings/ }).click();
     await expect(frame.getByRole("button", { name: "Rename" })).toBeVisible();
 
-    await expectAccessible(page);
+    await expectAccessibleAndNamed(page);
 });
 
 test("Tab reaches the adapter card's controls and the scan button", async ({ page }) => {
-    const frame = page.frameLocator(PAGE_FRAME);
+    const frame = pageFrame(page);
     const focused = frame.locator(":focus");
     const waiting = new Set(readyControls(frame));
     // A click on the heading sets the keyboard's starting point at the top of the page frame.
@@ -117,14 +99,14 @@ test("Tab reaches the adapter card's controls and the scan button", async ({ pag
 });
 
 test("radio switched off", async ({ page, mock, rfkill }) => {
-    const frame = page.frameLocator(PAGE_FRAME);
+    const frame = pageFrame(page);
     rfkill.set({ soft: true, hard: false });
     // bluetoothd reports a blocked adapter as powered off; the page re-reads the switch on that change.
     setPowered(mock, false);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "radio-off");
     await expect(frame.getByTestId("radio-off")).toBeVisible();
 
-    await expectAccessible(page);
+    await expectAccessibleAndNamed(page);
 
     rfkill.set({ soft: false, hard: false });
     setPowered(mock, true);
@@ -132,11 +114,11 @@ test("radio switched off", async ({ page, mock, rfkill }) => {
 });
 
 test("no adapter", async ({ page, mock }) => {
-    const frame = page.frameLocator(PAGE_FRAME);
+    const frame = pageFrame(page);
     mock.call("/", BLUEZ_MOCK_IFACE, "RemoveAdapterWithDevices", "s", ADAPTER_NAME);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "no-adapter");
 
-    await expectAccessible(page);
+    await expectAccessibleAndNamed(page);
 
     mock.call("/", BLUEZ_MOCK_IFACE, "AddAdapter", "ss", ADAPTER_NAME, ADAPTER_ALIAS);
     for (const [address, alias] of DEVICES) {
@@ -157,33 +139,33 @@ test.describe("nobody owns org.bluez", () => {
     });
 
     test("the service is stopped", async ({ page }) => {
-        const frame = page.frameLocator(PAGE_FRAME);
+        const frame = pageFrame(page);
         await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "no-service");
         await expect(frame.getByRole("button", { name: "Start Bluetooth service" })).toBeVisible();
 
-        await expectAccessible(page);
+        await expectAccessibleAndNamed(page);
     });
 
     test("the service runs but does not answer", async ({ page, systemd }) => {
-        const frame = page.frameLocator(PAGE_FRAME);
+        const frame = pageFrame(page);
         setUnit(systemd, "ActiveState", "active");
         await expect(frame.getByText("The Bluetooth service is unavailable.")).toBeVisible();
 
-        await expectAccessible(page);
+        await expectAccessibleAndNamed(page);
     });
 
     test("the service is not installed", async ({ page, systemd }) => {
-        const frame = page.frameLocator(PAGE_FRAME);
+        const frame = pageFrame(page);
         setUnit(systemd, "ActiveState", "inactive");
         setUnit(systemd, "LoadState", "not-found");
         await expect(frame.getByText("Bluetooth support is not installed")).toBeVisible();
 
-        await expectAccessible(page);
+        await expectAccessibleAndNamed(page);
     });
 });
 
 test("back to ready once org.bluez is owned again", async ({ page }) => {
-    await expect(page.frameLocator(PAGE_FRAME).getByTestId("host-state")).toHaveAttribute("data-state", "ready");
+    await expect(pageFrame(page).getByTestId("host-state")).toHaveAttribute("data-state", "ready");
 
-    await expectAccessible(page);
+    await expectAccessibleAndNamed(page);
 });
