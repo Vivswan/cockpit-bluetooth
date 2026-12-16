@@ -1,21 +1,23 @@
 #!/bin/sh
-# One system bus, a fake bluetoothd, the harness scripts in name order (world.sh), then Cockpit serving the page. HARNESS_SESSION:
+# One system bus, a fake bluetoothd and a fake systemd, the harness scripts in name order (world.sh), then Cockpit
+# serving the page. HARNESS_SESSION:
 #   local (the default)  one --local-session as HARNESS_USER: root has administrative access, limited is a plain user without it
 #   login                cockpit-ws's login page, so several tabs work, as the user HARNESS_LOGIN names (user:password,
 #                        default demo:bluetooth-demo), set up by login.sh; HARNESS_USER=limited keeps it out of the admin group
-# dbusmock stays root either way.
+# The mocks stay root either way.
 set -eu
 
 mkdir -p /run/dbus
 dbus-daemon --system --fork
 
-# Login mode keeps the mock's call log in a file of its own, which the dev panel tails; local mode leaves it on stdout.
+# Login mode keeps the BlueZ mock's call log in a file of its own, which the dev panel tails; local mode leaves it on stdout.
 if [ "${HARNESS_SESSION:-local}" = login ]
 then
     python3 -m dbusmock --system --template bluez5 --logfile /run/dbusmock.log &
 else
     python3 -m dbusmock --system --template bluez5 &
 fi
+python3 -m dbusmock --system --template systemd &
 
 sh /world.sh
 

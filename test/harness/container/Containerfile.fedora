@@ -11,7 +11,9 @@ ENV COCKPIT_WS=/usr/libexec/cockpit-ws
 COPY harness/container/entrypoint.sh /entrypoint.sh
 COPY harness/container/login.sh /login.sh
 COPY harness/container/world.sh /world.sh
+COPY harness/container/rfkill /usr/local/bin/rfkill
 COPY fake-bluez/ /harness/
+COPY fake-systemd/ /harness/
 
 EXPOSE 9090
 ENTRYPOINT ["/bin/sh", "/entrypoint.sh"]

@@ -1,0 +1,21 @@
+#!/bin/sh
+# Stands in for util-linux rfkill inside the harness container, which has no /dev/rfkill. `unblock <index>` clears
+# the soft bit of the switch the harness puts under /sys/class/bluetooth/*/rfkill<index>, writable for root alone, so
+# a caller without administrative access fails as the real tool does.
+set -eu
+
+usage="rfkill: the harness stand-in supports 'unblock <index>' only"
+
+if [ "$#" -ne 2 ]; then
+    echo "$usage" >&2
+    exit 1
+fi
+
+if [ "$1" != unblock ]; then
+    echo "$usage" >&2
+    exit 1
+fi
+
+for soft in /sys/class/bluetooth/*/rfkill"$2"/soft; do
+    echo 0 > "$soft"
+done
