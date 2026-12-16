@@ -1,4 +1,4 @@
-modules: [bun, release-please, pr-title, nightly, fuzzer]
+modules: [bun, uv, release-please, pr-title, nightly, fuzzer]
 project:
   name: Cockpit Bluetooth
   slug: cockpit-bluetooth
