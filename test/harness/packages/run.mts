@@ -2,14 +2,15 @@
 /// <reference types="bun" />
 // Package install tests: builds the rpm and the deb through packaging.mk's container targets, then for each distro
 // starts a clean container that installs the package beside cockpit-ws, cockpit-bridge and cockpit-system and runs
-// cockpit-ws in local-session mode as its main process, and reads the bluetooth manifest back through it. Every step
-// is a row of the table, a failed one included, and the first failed step ends its distro; the exit code is 1 when
-// any row fails.
+// cockpit-ws in local-session mode as its main process, reads the bluetooth manifest back through it, and runs the
+// pairing helper once under the distro's own python (helper-start.ts). Every step is a row of the table, a failed
+// one included, and the first failed step ends its distro; the exit code is 1 when any row fails.
 //
-// Environment: PODMAN_RUN_ARGS, extra `podman run` flags (this workspace's rootless podman has no CAP_SYS_ADMIN and
-// needs -v /proc:/proc; a GitHub runner needs none); HARNESS_PORT, the port cockpit-ws answers on (default 9090); set
-// a different port for each concurrent run, as the e2e harness does (this workspace's podman shares the host's network
-// namespace, so every run's cockpit-ws binds the host's port).
+// Environment: PODMAN_RUN_ARGS, extra `podman run` flags (a rootless podman without CAP_SYS_ADMIN needs -v /proc:/proc;
+// a GitHub runner needs none); HARNESS_PORT, the port cockpit-ws answers on (default 9090); set a different port for
+// each concurrent run, as the e2e harness does (a podman on the host's network binds every run's cockpit-ws to the
+// host's port); HARNESS_PACKAGE_IMAGES, the distros to run, their names from DISTROS comma-separated (default: all of
+// them), so CI can shard them.
 
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -31,10 +32,15 @@ import {
     settle,
     verdict,
 } from "../reading";
+import { HELPER_SOURCE, helperStart, probeCommand, PYINVOKE, PYTHON_VERSION } from "./helper-start";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 const PORT = process.env.HARNESS_PORT ?? "9090";
 const PODMAN_RUN_ARGS = (process.env.PODMAN_RUN_ARGS ?? "").split(/\s+/).filter((flag) => flag !== "");
+const IMAGES = (process.env.HARNESS_PACKAGE_IMAGES ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name !== "");
 // A container build with its dependency installs.
 const BUILD_TIMEOUT_MS = 30 * 60_000;
 const PROBE_TIMEOUT_MS = 30_000;
@@ -42,17 +48,24 @@ const PROBE_TIMEOUT_MS = 30_000;
 const START_TIMEOUT_MS = 10 * 60_000;
 const POLL_MS = 1_000;
 const LOG_TAIL = 30;
+// The helper answers a hello within a second once its bus call fails; the wait covers a slow container.
+const HELPER_WAIT_S = 15;
+/** The helper inside the container: the repository is mounted at /src. */
+const HELPER_IN_CONTAINER = `/src/${HELPER_SOURCE}`;
 const MANIFESTS_URL = `http://127.0.0.1:${PORT}/cockpit/@localhost/manifests.json`;
 const PAGE_URL = `http://127.0.0.1:${PORT}/cockpit/@localhost/bluetooth/index.html`;
+
+/** A package file packaging.mk builds into the repository root: its make target and the name it writes for the Makefile's version. */
+interface Artifact {
+    target: string;
+    file: (version: string) => string;
+}
 
 interface Distro {
     name: string;
     image: string;
-    /** The packaging.mk target that builds the package into the repository root. */
-    target: string;
-    /** The package file that target writes for the Makefile's version. */
-    artifact: (version: string) => string;
-    /** The shell line that installs the package and Cockpit inside the container. */
+    artifact: Artifact;
+    /** The shell line that installs the package, Cockpit, and the bus the helper probe runs on, inside the container. */
     install: (artifact: string) => string;
     cockpitWs: string;
 }
@@ -61,38 +74,59 @@ interface Manifests {
     bluetooth?: { menu?: { index?: { label?: string } } };
 }
 
+// The rpm is built on packaging.mk's RPM_IMAGE, fedora:42, so its file carries fc42 wherever it installs.
+const RPM: Artifact = { target: "rpm", file: (version) => `cockpit-bluetooth-${version}-1.fc42.noarch.rpm` };
+const DEB: Artifact = { target: "deb", file: (version) => `cockpit-bluetooth_${version}-1_all.deb` };
+
 const DISTROS: Distro[] = [
     {
         name: "fedora:42",
         image: "registry.fedoraproject.org/fedora:42",
-        target: "rpm",
-        artifact: (version) => `cockpit-bluetooth-${version}-1.fc42.noarch.rpm`,
-        install: (artifact) => `dnf install -y ${artifact} cockpit-ws cockpit-bridge cockpit-system curl`,
+        artifact: RPM,
+        install: (artifact) => `dnf install -y ${artifact} cockpit-ws cockpit-bridge cockpit-system dbus-daemon curl`,
         cockpitWs: "/usr/libexec/cockpit-ws",
     },
     {
         name: "debian:trixie",
         image: "docker.io/library/debian:trixie",
-        target: "deb",
-        artifact: (version) => `cockpit-bluetooth_${version}-1_all.deb`,
+        artifact: DEB,
         install: (artifact) =>
-            `apt-get update --error-on=any && apt-get install -y --no-install-recommends ${artifact} cockpit-ws cockpit-bridge cockpit-system curl`,
+            `apt-get update --error-on=any && apt-get install -y --no-install-recommends ${artifact} cockpit-ws cockpit-bridge cockpit-system dbus-daemon curl`,
         cockpitWs: "/usr/lib/cockpit/cockpit-ws",
+    },
+    {
+        // RHEL 9's userland: cockpit 372, bluez 5.87 and python 3.9, all from baseos. The image's curl-minimal
+        // serves the probes; the curl package conflicts with it.
+        name: "centos:stream9",
+        image: "quay.io/centos/centos:stream9",
+        artifact: RPM,
+        install: (artifact) => `dnf install -y ${artifact} cockpit-ws cockpit-bridge cockpit-system dbus-daemon`,
+        cockpitWs: "/usr/libexec/cockpit-ws",
     },
 ];
 
-/** The container build, streamed to this process's stdio since its log is long: a failed reading carries the command and its exit status or signal, the log itself sits above it in the output. */
+/** The builds this run made, by target: the rpm installs on fedora:42 and on el9 from the one fedora-built file. */
+const BUILDS = new Map<string, Reading<string>>();
+
+/** The container build, once per target, streamed to this process's stdio since its log is long: a failed reading carries the command and its exit status or signal, the log itself sits above it in the output. */
 function build(target: string): Reading<string> {
+    const earlier = BUILDS.get(target);
+    if (earlier !== undefined) return earlier;
+
+    let reading: Reading<string>;
     try {
         execFileSync("make", ["-C", REPO, target], { stdio: "inherit", timeout: BUILD_TIMEOUT_MS });
-        return ok("built");
+        reading = ok("built");
     } catch (error) {
         const result = error as Error & { status?: number | null; signal?: string | null };
-        return failed(
+        reading = failed(
             `${result.message} (exit ${result.status ?? (result.signal || "unknown")})`,
             result.status ?? null,
         );
     }
+
+    BUILDS.set(target, reading);
+    return reading;
 }
 
 /** What one attached podman run left for its distro's rows: the client, the name, podman's cidfile, the run's log file and the container's own token. */
@@ -283,7 +317,7 @@ function describeStop(stopped: Stopped): string {
     return stopped.reading.ok ? stopped.reading.value : stopped.reading.error;
 }
 
-// Host networking is the only podman mode on some hosts (this workspace's), and there the container's 127.0.0.1 is the
+// Host networking is the only podman mode on some hosts, and there the container's 127.0.0.1 is the
 // host's: a Cockpit already on the port would answer the HTTP probes for a container whose install has not finished.
 // Two facts close that: the port is free on the host before the run (else the run fails here, before any container
 // exists), and the HTTP rows come only after cockpit-ws served the container's own token out of the container's page
@@ -298,6 +332,19 @@ async function portFree(port: number): Promise<Reading<string>> {
         const code = (error as { code?: string }).code;
         return code === "ECONNREFUSED" ? ok("free") : failed(`port ${port}: ${describe(error)}`);
     }
+}
+
+/** The distros this run covers: all of them, or those HARNESS_PACKAGE_IMAGES names; a name not in the list is a failed reading, so a typo never runs an empty set as a pass. */
+function selected(): Reading<Distro[]> {
+    const names = DISTROS.map((distro) => distro.name);
+    const unknown = IMAGES.filter((name) => !names.includes(name));
+    if (unknown.length > 0) {
+        return failed(`HARNESS_PACKAGE_IMAGES names ${unknown.join(", ")}; the images are ${names.join(", ")}`);
+    }
+
+    if (IMAGES.length === 0) return ok(DISTROS);
+
+    return ok(DISTROS.filter((distro) => IMAGES.includes(distro.name)));
 }
 
 /** Removes what an earlier run of this checkout left behind (a SIGKILL, a lost host): one podman command over the label, no ids in between; podman prints what it removed. */
@@ -316,8 +363,8 @@ const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143 } as const;
 /** One distro's row builder: the row joins the table under the distro's name and its verdict comes back. */
 type Row = <T>(name: string, reading: Reading<T>, accept: (value: T) => boolean) => boolean;
 
-/** The page rows of a container whose cockpit-ws runs: the manifests (with the log tail beside a failure), the page, the label. */
-async function pageRows(started: Started, row: Row, rows: Check[], distro: Distro): Promise<void> {
+/** The page rows of a container whose cockpit-ws runs: the manifests (with the log tail beside a failure), the page, the label; true when all three passed. */
+async function pageRows(started: Started, row: Row, rows: Check[], distro: Distro): Promise<boolean> {
     const manifests = await settle(
         () => status(started, MANIFESTS_URL, "/tmp/manifests.json"),
         (code) => code === "200",
@@ -327,18 +374,45 @@ async function pageRows(started: Started, row: Row, rows: Check[], distro: Distr
     if (!manifests.ok || manifests.value !== "200") {
         rows.push(failedRow(`${distro.name}: container log`, logTail(started.log)));
     }
-    if (!row("manifests.json", manifests, (code) => code === "200")) return;
+    if (!row("manifests.json", manifests, (code) => code === "200")) return false;
 
-    const page = row("bluetooth/index.html", status(started, PAGE_URL, "/dev/null"), (code) => code === "200");
-    if (page) row("bluetooth manifest label", label(started.container), (text) => text === "Bluetooth");
+    if (!row("bluetooth/index.html", status(started, PAGE_URL, "/dev/null"), (code) => code === "200")) return false;
+
+    return row("bluetooth manifest label", label(started.container), (text) => text === "Bluetooth");
+}
+
+/**
+ * The helper-floor row: the first line src/pairing/agent.py writes under the container's own interpreter, whose
+ * version the row's name carries. A tree without the helper gets a skip that reads as one in the table and in the
+ * job log, never a pass by silence.
+ */
+function helperRow(started: Started, row: Row, distro: Distro): void {
+    const version = ["exec", started.container, "sh", "-ec", PYINVOKE, "--", PYTHON_VERSION];
+    const python = parse(run("podman", version, PROBE_TIMEOUT_MS), (output) => output.stdout);
+    const name = `helper starts under ${python.ok ? python.value : "the system python"}`;
+    if (!python.ok) {
+        row(name, python, () => true);
+        return;
+    }
+
+    if (!existsSync(join(REPO, HELPER_SOURCE))) {
+        const skipped = `skipped: ${HELPER_SOURCE} is not in this tree`;
+        console.log(`::notice::${distro.name}: helper-floor row ${skipped}`);
+        row(name, ok(skipped), () => true);
+        return;
+    }
+
+    const [shell, args] = probeCommand(HELPER_IN_CONTAINER, HELPER_WAIT_S);
+    const probe = ["exec", started.container, "dbus-run-session", "--", shell, ...args];
+    row(name, helperStart(run("podman", probe, PROBE_TIMEOUT_MS)), () => true);
 }
 
 /** The distro's rows, up to its first failed step; once podman run was started with this run's name, the container's stop is a row on every path. */
 async function probe(distro: Distro, version: string, scratch: string): Promise<Check[]> {
-    const artifact = distro.artifact(version);
+    const artifact = distro.artifact.file(version);
     // the pid and a random suffix make the name this run's own: a container by it is this run's to stop, and no
     // container of an earlier run or of another tool shares it (--replace stays off)
-    const container = `cockpit-bluetooth-pkgtest-${distro.target}-${process.pid}-${randomBytes(4).toString("hex")}`;
+    const container = `cockpit-bluetooth-pkgtest-${distro.artifact.target}-${process.pid}-${randomBytes(4).toString("hex")}`;
     const rows: Check[] = [];
     const row: Row = (name, reading, accept) => {
         const check = verdict(`${distro.name}: ${name}`, reading, accept);
@@ -346,7 +420,7 @@ async function probe(distro: Distro, version: string, scratch: string): Promise<
         return check.passed;
     };
 
-    if (!row(`build ${artifact}`, build(distro.target), () => true)) return rows;
+    if (!row(`build ${artifact}`, build(distro.artifact.target), () => true)) return rows;
 
     let started: Started;
     try {
@@ -371,8 +445,9 @@ async function probe(distro: Distro, version: string, scratch: string): Promise<
                 START_TIMEOUT_MS,
                 POLL_MS,
             );
-            if (row("cockpit-ws serves this container's token", served, (text) => text === "matched"))
-                await pageRows(started, row, rows, distro);
+            const token = row("cockpit-ws serves this container's token", served, (text) => text === "matched");
+            const page = token && (await pageRows(started, row, rows, distro));
+            if (page) helperRow(started, row, distro);
         }
     } finally {
         // the pass needs three facts, none of them the client's exit code: the client was still attached when the stop
@@ -413,17 +488,26 @@ async function main(): Promise<number> {
 
     try {
         const checks: Check[] = [verdict("leftover containers of this checkout", sweep(), () => true)];
+        const distros = selected();
+        checks.push(
+            verdict(
+                "images",
+                distros,
+                () => true,
+                (list) => list.map((distro) => distro.name).join(", "),
+            ),
+        );
         const port = verdict(`port ${PORT} free on the host`, await portFree(Number(PORT)), (text) => text === "free");
         checks.push(port);
         const version = parse(
             run("make", ["-C", REPO, "-s", "print-version"], PROBE_TIMEOUT_MS),
             (output) => output.stdout,
         );
-        for (const distro of DISTROS) {
-            if (!port.passed) break;
-
-            if (version.ok) checks.push(...(await probe(distro, version.value, scratch)));
-            else checks.push(verdict(`${distro.name}: version`, version, () => true));
+        if (distros.ok && port.passed) {
+            for (const distro of distros.value) {
+                if (version.ok) checks.push(...(await probe(distro, version.value, scratch)));
+                else checks.push(verdict(`${distro.name}: version`, version, () => true));
+            }
         }
 
         report(checks);
