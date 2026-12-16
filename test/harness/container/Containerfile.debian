@@ -1,7 +1,16 @@
 FROM public.ecr.aws/docker/library/debian:trixie
 
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends cockpit-ws cockpit-bridge cockpit-system python3-dbusmock bluez dbus python3-gi gir1.2-glib-2.0 util-linux systemd sudo && rm -rf /var/lib/apt/lists/*
+# The mirrors fail mid-sync now and then (an index of unexpected size, a 404 from the pool for a version the index
+# lists) and a rerun passes: three tries with doubling waits, apt-get update inside each so a stale index is refetched.
+RUN for wait in 10 20 40; do \
+    apt-get update \
+    && apt-get install -y --no-install-recommends cockpit-ws cockpit-bridge cockpit-system python3-dbusmock \
+        bluez dbus python3-gi gir1.2-glib-2.0 util-linux systemd sudo \
+    && rm -rf /var/lib/apt/lists/* && exit 0; \
+    echo "apt setup failed; waiting $wait s" >&2; \
+    sleep $wait; \
+    done; exit 1
 
 # The plain user a HARNESS_USER=limited session runs as. It reaches org.bluez only through the bus policy the bluez
 # package installs, as on a real host, so the build fails here when that file is gone.
