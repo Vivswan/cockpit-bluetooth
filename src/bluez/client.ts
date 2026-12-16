@@ -21,12 +21,17 @@ declare module "cockpit" {
 }
 
 const BUS_NAME = "org.bluez";
+const BUS_DAEMON_NAME = "org.freedesktop.DBus";
+const BUS_DAEMON_PATH = "/org/freedesktop/DBus";
 const ROOT_PATH = "/org/bluez";
 // BlueZ's ObjectManager sits at the root, and the bridge calls GetManagedObjects on the exact namespace it is given.
 const OBJECT_MANAGER_PATH = "/";
 const PROPERTIES_IFACE = "org.freedesktop.DBus.Properties";
 const PROPERTY_WRITE_TIMEOUT_MS = 15000;
 const ACCESS_DENIED_NAME = "org.freedesktop.DBus.Error.AccessDenied";
+const NO_OWNER_NAME = "org.freedesktop.DBus.Error.NameHasNoOwner";
+// The seed waits this long for the bus daemon; a silent bus is a dead stream, which Check again restarts.
+const SEED_TIMEOUT_MS = 30000;
 const NO_SERVICE_NAMES: ReadonlySet<string> = new Set([
     "org.freedesktop.DBus.Error.ServiceUnknown",
     "org.freedesktop.DBus.Error.NameHasNoOwner",
@@ -164,7 +169,10 @@ function trackInterface<T>(
     );
 }
 
-function connectionAfterClose(options: { problem?: string; message?: string }): Connection {
+/** The connection states a read or a close can end in; the store supplies "opening" and "ready" itself. */
+type ReadFailure = Exclude<Connection, { state: "opening" | "ready" }>;
+
+function connectionAfterClose(options: { problem?: string; message?: string }): ReadFailure {
     const problem = options.problem ?? "disconnected";
 
     if (problem === "not-found") {
@@ -178,7 +186,7 @@ function connectionAfterClose(options: { problem?: string; message?: string }): 
     return { state: "closed", error: { ...options, problem } };
 }
 
-function connectionAfterFailedRead(ex: unknown): Connection {
+function connectionAfterFailedRead(ex: unknown): ReadFailure {
     const { name } = errorFields(ex);
 
     if (name === ACCESS_DENIED_NAME) {
@@ -192,78 +200,232 @@ function connectionAfterFailedRead(ex: unknown): Connection {
     return { state: "closed", error: ex };
 }
 
-function createStore(): Store {
+/** How a client generation's first read ended: the objects read, or the connection state that stopped it. */
+type ClientResult = "read" | ReadFailure;
+
+/** What one client generation needs of the store. */
+interface ClientHost {
+    /** The next generation number; the earlier generations' callbacks are ignored from then on. */
+    readonly nextGeneration: () => number;
+    readonly isCurrent: (generation: number) => boolean;
+    /** Objects read or changed; published while the generation's daemon owns the name, dropped otherwise. */
+    readonly publishData: (patch: Partial<BluezSnapshot>) => void;
+    /** The generation's first read ended, or its channel closed. */
+    readonly settled: (generation: number, result: ClientResult) => void;
+}
+
+/**
+ * One client generation: a named channel to org.bluez and its first read. The ownership stream says who owns the
+ * name; the channel's own owner events decide nothing here (the bridge still needs them for its cache). Once the
+ * channel closed, or its read ended in a connection failure, the generation is retired: every later callback of it is
+ * ignored, the proxies' included.
+ */
+function openClient(host: ClientHost): cockpit.DBusClient {
+    const mine = host.nextGeneration();
+    const next = cockpit.dbus(BUS_NAME, { bus: "system", superuser: "try" });
+    let gone = false;
+    const live = (): boolean => host.isCurrent(mine) && !gone;
+
+    next.addEventListener("close", (_event, options: { problem?: string; message?: string }) => {
+        if (!live()) return;
+        gone = true;
+        host.settled(mine, connectionAfterClose(options));
+    });
+
+    trackInterface<Adapter1>(next, ADAPTER_IFACE, (adapters) => {
+        if (live()) host.publishData({ adapters });
+    });
+    trackInterface<Device1>(next, DEVICE_IFACE, (devices) => {
+        if (live()) host.publishData({ devices });
+    });
+    trackInterface<Battery1>(next, BATTERY_IFACE, (batteries) => {
+        if (live()) host.publishData({ batteries });
+    });
+
+    next.watch({ path_namespace: OBJECT_MANAGER_PATH }).then(
+        () => {
+            if (live()) host.settled(mine, "read");
+        },
+        (ex: unknown) => {
+            // A closed channel rejects the watch too; the close listener above owns that case.
+            if (!live() || errorFields(ex).problem !== null) return;
+            const failure = connectionAfterFailedRead(ex);
+            if (failure.state !== "no-owner") gone = true;
+            host.settled(mine, failure);
+        },
+    );
+
+    return next;
+}
+
+/** What the ownership stream tells its store. */
+interface OwnershipEvents {
+    /** The seed answered: the data client may open under its generation. */
+    readonly seeded: () => void;
+    /** A signal after the seed moved the owner or the generation. */
+    readonly moved: () => void;
+    /** The stream is dead, and this is the connection state the page shows for it. */
+    readonly failed: (connection: ReadFailure) => void;
+}
+
+/**
+ * Who owns org.bluez, from one channel to the bus daemon (named for it: the bridge sends a nameless channel's calls
+ * nowhere), whose replies and signals arrive in order: GetNameOwner seeds it, every NameOwnerChanged after the reply
+ * moves it, `generation` counting the acquisitions. A seed refused, silent past its bound, or a closed channel is a
+ * dead stream, which Check again restarts.
+ */
+class Ownership {
+    owner: string | null = null;
+    generation = 0;
+    state: "seeding" | "seeded" | "failed" | "closed" = "seeding";
+    private readonly bus: cockpit.DBusClient;
+
+    constructor(private readonly on: OwnershipEvents) {
+        this.bus = cockpit.dbus(BUS_DAEMON_NAME, { bus: "system" });
+        this.bus.subscribe(
+            { interface: BUS_DAEMON_NAME, member: "NameOwnerChanged", path: BUS_DAEMON_PATH, arg0: BUS_NAME },
+            (_path, _iface, _member, args) => {
+                if (this.state !== "seeded") return;
+                const [, , newOwner] = args as [string, string, string];
+                this.owner = newOwner === "" ? null : newOwner;
+                if (this.owner !== null) this.generation += 1;
+                this.on.moved();
+            },
+        );
+        // The bridge closes a named channel with not-found once its owner tracking ends with no owner (GetNameOwner
+        // failed, a denial included, and activation did not help); for the daemon's name that means the stream died,
+        // never that BlueZ is unowned, so the close keeps its error.
+        this.bus.addEventListener("close", (_event, options: { problem?: string; message?: string }) => {
+            if (this.state === "closed") return;
+            this.state = "failed";
+            const problem = options.problem ?? "disconnected";
+            const error = { ...options, problem };
+            this.on.failed(problem === "access-denied" ? { state: "denied", error } : { state: "closed", error });
+        });
+        this.bus
+            .call(BUS_DAEMON_PATH, BUS_DAEMON_NAME, "GetNameOwner", [BUS_NAME], { type: "s", timeout: SEED_TIMEOUT_MS })
+            .then(
+                (reply) => this.seed((reply as [string])[0]),
+                (ex: unknown) => {
+                    if (this.state !== "seeding") return;
+                    if (errorFields(ex).name === NO_OWNER_NAME) {
+                        this.seed(null);
+                    } else {
+                        this.state = "failed";
+                        this.on.failed(connectionAfterFailedRead(ex));
+                    }
+                },
+            );
+    }
+
+    private seed(owner: string | null): void {
+        if (this.state !== "seeding") return;
+        this.state = "seeded";
+        this.owner = owner;
+        this.on.seeded();
+    }
+
+    /** Replaced by a fresh stream: nothing of this one is heard again. */
+    close(): void {
+        this.state = "closed";
+        this.bus.close();
+    }
+}
+
+/** The data client: the ownership generation it was opened under, and how its read ended. */
+interface LiveClient {
+    readonly ownershipGeneration: number;
+    result: ClientResult | null;
+}
+
+/**
+ * A store of its own, with a client of its own: the page shares one through bluezStore(); a test runs a fresh sequence
+ * on one of these.
+ */
+export function createStore(): Store {
     const listeners = new Set<() => void>();
     let snapshot = EMPTY_SNAPSHOT;
     let generation = 0;
-    let client = open();
+    let ownership = follow();
+    let live: LiveClient | null = null;
+    let client: cockpit.DBusClient | null = null;
+    const host: ClientHost = {
+        nextGeneration: () => ++generation,
+        isCurrent: (mine) => mine === generation,
+        publishData(patch) {
+            if (ownership.state === "seeded" && ownership.owner !== null && generationMatches()) publish(patch);
+        },
+        settled(mine, result) {
+            if (mine !== generation || live === null) return;
+            live.result = result;
+            reconcile();
+        },
+    };
+
+    function follow(): Ownership {
+        return new Ownership({
+            seeded: openData,
+            moved: reconcile,
+            failed: (connection) => publish({ connection }),
+        });
+    }
+
+    function generationMatches(): boolean {
+        return live !== null && live.ownershipGeneration === ownership.generation;
+    }
+
+    /** A data client under the stream's current generation; the one before it, if any, is closed. */
+    function openData(): void {
+        const previous = client;
+        publish(EMPTY_SNAPSHOT);
+        live = { ownershipGeneration: ownership.generation, result: null };
+        client = openClient(host);
+        previous?.close();
+        reconcile();
+    }
+
+    // After every move of the stream and every result of the data client: nobody owns the name, and the page says
+    // so, whatever the client read; somebody does under another generation, and a fresh client reads that daemon
+    // (the bridge never re-reads a channel's objects, so a restart needs a fresh channel); else the client's result
+    // stands, a close for another reason included, until the stream moves again.
+    function reconcile(): void {
+        if (ownership.state !== "seeded" || live === null) return;
+        if (ownership.owner === null) {
+            publish({
+                connection: { state: "no-owner" },
+                adapters: new Map(),
+                devices: new Map(),
+                batteries: new Map(),
+            });
+        } else if (!generationMatches()) {
+            openData();
+        } else if (live.result !== null) {
+            publish({ connection: live.result === "read" ? { state: "ready", owner: ownership.owner } : live.result });
+        }
+    }
 
     function publish(patch: Partial<BluezSnapshot>): void {
         snapshot = { ...snapshot, ...patch };
         for (const listener of listeners) listener();
     }
 
-    function open(): cockpit.DBusClient {
-        const mine = ++generation;
-        const next = cockpit.dbus(BUS_NAME, { bus: "system", superuser: "try" });
-        let owner: string | null = null;
-        let read = false;
-        const live = (): boolean => mine === generation;
-
-        // After the first read, a new owner means a restarted bluetoothd: the bridge never re-reads its objects, and
-        // Cockpit's cache still holds the old daemon's, so only a fresh client sees the new daemon alone.
-        next.addEventListener("owner", (_event, name: string | null) => {
-            if (!live()) return;
-            owner = name;
-            if (!read) return;
-            if (name === null) {
-                publish({
-                    connection: { state: "no-owner" },
-                    adapters: new Map(),
-                    devices: new Map(),
-                    batteries: new Map(),
-                });
-            } else {
-                reopen();
-            }
-        });
-        next.addEventListener("close", (_event, options: { problem?: string; message?: string }) => {
-            if (live()) publish({ connection: connectionAfterClose(options) });
-        });
-
-        trackInterface<Adapter1>(next, ADAPTER_IFACE, (adapters) => {
-            if (live()) publish({ adapters });
-        });
-        trackInterface<Device1>(next, DEVICE_IFACE, (devices) => {
-            if (live()) publish({ devices });
-        });
-        trackInterface<Battery1>(next, BATTERY_IFACE, (batteries) => {
-            if (live()) publish({ batteries });
-        });
-
-        next.watch({ path_namespace: OBJECT_MANAGER_PATH }).then(
-            () => {
-                if (!live()) return;
-                read = true;
-                publish({ connection: owner === null ? { state: "no-owner" } : { state: "ready", owner } });
-            },
-            (ex: unknown) => {
-                // A closed channel rejects the watch too; the close listener above owns that case.
-                if (live() && errorFields(ex).problem === null) publish({ connection: connectionAfterFailedRead(ex) });
-            },
-        );
-
-        return next;
-    }
-
-    function reopen(): void {
-        const previous = client;
+    /** Check again, and the superuser reconnect: a fresh stream, then a fresh data client once it answered. */
+    function restart(): void {
+        ownership.close();
+        client?.close();
+        client = null;
+        live = null;
         publish(EMPTY_SNAPSHOT);
-        client = open();
-        previous.close();
+        ownership = follow();
     }
 
-    superuser.addEventListener("reconnect", reopen);
+    /** The data client, for a call; none is open before the stream answered or while a restart runs. */
+    function data(): cockpit.DBusClient {
+        if (client === null) throw new Error("the BlueZ client is not open");
+        return client;
+    }
+
+    superuser.addEventListener("reconnect", restart);
 
     return {
         subscribe(listener) {
@@ -271,14 +433,14 @@ function createStore(): Store {
             return () => listeners.delete(listener);
         },
         getSnapshot: () => snapshot,
-        call: (path, iface, method, args, timeoutMs) =>
-            client.call(path, iface, method, [...args], { timeout: timeoutMs }),
+        call: async (path, iface, method, args, timeoutMs) =>
+            data().call(path, iface, method, [...args], { timeout: timeoutMs }),
         setProperty: async (path, iface, name, variant) => {
-            await client.call(path, PROPERTIES_IFACE, "Set", [iface, name, variant], {
+            await data().call(path, PROPERTIES_IFACE, "Set", [iface, name, variant], {
                 timeout: PROPERTY_WRITE_TIMEOUT_MS,
             });
         },
-        reopen,
+        reopen: restart,
     };
 }
 
