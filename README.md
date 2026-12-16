@@ -2,6 +2,8 @@
 
 Manage Bluetooth from [Cockpit](https://cockpit-project.org): scan, pair, trust, connect, block, rename and forget devices from the browser.
 
+![The Bluetooth page in Cockpit: the adapter card and the device list](docs/screenshot.png)
+
 ## Install
 
 Download the package for your system from the [releases page](https://github.com/Vivswan/cockpit-bluetooth/releases).
@@ -50,8 +52,26 @@ Then reload Cockpit and open "Bluetooth" in the menu.
 - **`uv sync`** installs the Python test environment alone; building it needs `build-essential`, `pkg-config`, `libdbus-1-dev`, `libgirepository-2.0-dev` and `libcairo2-dev`
 - **`uv run pytest`** runs the Python unit tests
 - **`bun run e2e`** builds the page and runs the browser tests against a real Cockpit in a container with a fake BlueZ
+- **`bun run test:packages`** builds the RPM and the DEB and installs them into clean `fedora:42`, `debian:trixie` and `centos:stream9` containers, then loads the page from each; `HARNESS_PACKAGE_IMAGES=fedora:42,debian:trixie` picks a subset
+- **`bun run test:host-bluez`** runs the real-BlueZ tier against virtual controllers; it loads the `hci_vhci` module through sudo, so it needs passwordless sudo and runs in the nightly
 - **`bun run dev`** keeps the page built on every source change, runs that container behind Cockpit's login page and serves a control panel for the fake world on the loopback (reach it by port forward from another machine), printing both URLs and the login, with Ctrl-C removing the container; verified on Linux podman, unverified on macOS podman machine and Docker, which publish the container's port
 - **`make devel-install`** links the built page into `~/.local/share/cockpit` for a running Cockpit
+
+## Troubleshooting
+
+| The page says | What it means | What to do |
+|---|---|---|
+| Bluetooth service is stopped | bluetoothd is installed and not running; Cockpit requests D-Bus activation when the page opens with no service owner | Start Bluetooth service; this usually needs administrative access |
+| Bluetooth support is not installed | the `bluez` package is missing | Install Bluetooth support, when Cockpit's package dialog offers it, or install `bluez` yourself |
+| The Bluetooth service is disabled by system policy | `bluetooth.service` is masked | `systemctl unmask bluetooth.service` |
+| The Bluetooth service could not be checked | systemd did not answer about `bluetooth.service` | Check again; View logs if it repeats |
+| The Bluetooth service cannot load | the unit has an error | View logs |
+| The Bluetooth service is unavailable | the unit reports running, but nothing answers on the bus | View logs; restart the service |
+| You don't have permission to manage Bluetooth | access to the Bluetooth service was denied, by this host's D-Bus policy or by BlueZ | turn on administrative access, which retries through the privileged bridge; Check again retries as you are |
+| Connection to this computer was lost | Cockpit lost contact with Bluetooth, or the system bus did not reply | Check again, or reconnect the session |
+| No Bluetooth adapter found | no adapter is present | connect one and Check again |
+| Radio switched off by a hardware or software switch | an rfkill block | Unblock lifts a software block and needs administrative access; a hardware switch is the machine's own; the page reads the switch again every few seconds while the adapter is off |
+| Limited access in the top bar | the session has no administrative access | scanning, pairing and connecting work without it where the host's BlueZ policy allows them (the tested distributions do); starting the service usually needs it; unblocking the radio always does |
 
 ## Licence
 
