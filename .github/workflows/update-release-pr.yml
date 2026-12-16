@@ -1,8 +1,8 @@
-# Regenerate here the files that must ride in the release commit, on the release PR's branch.
+# Adds the release entry to the metainfo on the release PR's branch, so the release commit ships it.
 #
 # This file is repo-owned, seeded once by the fleet sync and never overwritten by a later sync.
 #
-# Releases never wait on this path. A push made with github.token does not re-trigger the PR's checks.
+# Releases never wait on this path.
 
 name: Update Release PR
 
@@ -18,22 +18,59 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   update-release-pr:
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
-      contents: write # enough to push regenerated files back to the PR branch
+      contents: write # pushes the regenerated file back to the PR branch
+    env:
+      # With the PAT the push re-triggers the PR's checks; with github.token it does not.
+      GH_TOKEN: ${{ secrets.REPO_PLATFORM_TOKEN || github.token }}
+      METAINFO: src/org.cockpit_project.bluetooth.metainfo.xml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.head_branch }}
-      - name: Update the release PR
+          token: ${{ env.GH_TOKEN }}
+          persist-credentials: false
+      # release-please wrote the version into package.json on this branch; the entry carries it and today's date, once:
+      # a re-run finds the version already listed and changes nothing.
+      - name: Add the release entry to the metainfo
+        run: |
+          version=$(jq -r .version package.json)
+          python3 - "$METAINFO" "$version" "$(date -u +%Y-%m-%d)" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          path, version, date = sys.argv[1:]
+          tree = ET.parse(path)
+          component = tree.getroot()
+          releases = component.find("releases")
+
+          if releases is None:
+              releases = ET.SubElement(component, "releases")
+
+          if releases.find(f"release[@version='{version}']") is None:
+              releases.insert(0, ET.Element("release", version=version, date=date))
+
+          ET.indent(tree, space="  ")
+          with open(path, "wb") as metainfo:
+              metainfo.write(b'<?xml version="1.0" encoding="UTF-8"?>\n')
+              tree.write(metainfo, encoding="UTF-8")
+              metainfo.write(b"\n")
+          PY
+      - name: Commit and push what changed
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ inputs.pr_number }}
           HEAD_BRANCH: ${{ inputs.head_branch }}
-        # Repository-specific release-PR preparation goes here, e.g.:
-        #   ./regenerate-versioned-files.sh
-        #   git commit -am "chore: regenerate for release" && git push origin "$HEAD_BRANCH"
-        run: echo "nothing to add to release PR $PR_NUMBER yet"
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git add "$METAINFO"
+          git diff --cached --quiet && echo "release PR $PR_NUMBER already carries the metainfo entry" && exit 0
+          git -c user.name='github-actions[bot]' -c user.email='github-actions[bot]@users.noreply.github.com' commit -m "chore(release): add the release entry to the metainfo"
+          git push "$remote" HEAD:"$HEAD_BRANCH"
+          git ls-remote "$remote" "refs/heads/$HEAD_BRANCH" | grep -F "$(git rev-parse HEAD)"
