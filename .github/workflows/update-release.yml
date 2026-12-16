@@ -1,8 +1,13 @@
-# Prepare the draft release here: packaging, asset uploads, and note edits.
+# Builds the release assets and attaches them to the draft release: the source and node tarballs, the rendered PKGBUILD,
+# the rpms, the deb, and the AUR push behind its switch.
 #
 # This file is repo-owned, seeded once by the fleet sync and never overwritten by a later sync.
 #
-# Publishing waits for every job, and every asset uploaded here is attested at publish time.
+# Publishing waits for every job here, and every asset uploaded here is attested at publish time.
+#
+#   PACKAGER_IDENTITY (repository variable)  the RPM changelog, Debian changelog and PKGBUILD Maintainer identity; unset, packaging.mk's example one
+#   AUR_ENABLED (repository variable)        "true" runs the aur job
+#   AUR_SSH_KEY (secret)                     the deploy key the aur job pushes with
 
 name: Update Release
 
@@ -14,21 +19,130 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+
 jobs:
-  update-release:
+  # The Makefile names both tarballs after the tag's version (make print-version); the jobs below spell the names from it.
+  tarballs:
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
-      contents: write # also what makes the draft visible to gh
+      contents: write # uploads to the draft; also what makes the draft visible to gh
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag }}
-      - name: Update the draft release
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      # envsubst renders the spec, the PKGBUILD and the Debian changelog; appstream-util validates the metainfo inside make dist.
+      - name: Install the packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends appstream-util gettext
+      - run: bun install --frozen-lockfile
+      - id: version
+        run: echo "version=$(make -s print-version)" >> "$GITHUB_OUTPUT"
+      - name: Build the tarballs and render the spec, the PKGBUILD and the Debian files
         env:
-          GH_TOKEN: ${{ github.token }}
+          PACKAGER_IDENTITY: ${{ vars.PACKAGER_IDENTITY || 'example-user <example-user@example.com>' }}
+        run: make dist node-cache spec pkgbuild debian
+      # The PKGBUILD carries both tarballs' sha256, so makepkg -si works from this one download.
+      - name: Upload the tarballs and the PKGBUILD to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.REPO_PLATFORM_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
-        # Repository-specific release preparation goes here, e.g.:
-        #   ./build.sh
-        #   gh release upload "$RELEASE_TAG" ./artifact --clobber
-        run: echo "nothing to add to $RELEASE_TAG yet"
+          VERSION: ${{ steps.version.outputs.version }}
+        run: gh release upload "$RELEASE_TAG" "cockpit-bluetooth-$VERSION.tar.xz" "cockpit-bluetooth-node-$VERSION.tar.xz" packaging/arch/PKGBUILD --clobber
+      # What the package builds below consume: the tarballs beside the packaging tree with its rendered files.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-inputs
+          path: |
+            cockpit-bluetooth-*.tar.xz
+            packaging/
+          if-no-files-found: error
+
+  rpm:
+    needs: [tarballs]
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    permissions:
+      contents: write # uploads the rpms to the draft
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-inputs
+      # The container line of packaging.mk's rpm target, run on the release's own tarballs instead of a rebuild.
+      - name: Build the source and binary rpm in the Fedora container
+        env:
+          RPM_IMAGE: registry.fedoraproject.org/fedora:42 # packaging.mk's RPM_IMAGE
+        run: podman run --rm --volume "$PWD:/src" --workdir /src "$RPM_IMAGE" sh packaging/rpm/build.sh -ba packaging/rpm/cockpit-bluetooth.spec /src /src
+      - name: Upload the rpms to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.REPO_PLATFORM_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: gh release upload "$RELEASE_TAG" cockpit-bluetooth-*.noarch.rpm cockpit-bluetooth-*.src.rpm --clobber
+
+  deb:
+    needs: [tarballs]
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    permissions:
+      contents: write # uploads the deb to the draft
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-inputs
+      # The container line of packaging.mk's deb target; build.sh ends with lintian --fail-on error.
+      - name: Build the deb in the Debian container
+        env:
+          DEB_IMAGE: docker.io/library/debian:trixie # packaging.mk's DEB_IMAGE
+          VERSION: ${{ needs.tarballs.outputs.version }}
+        run: podman run --rm --volume "$PWD:/src" --workdir /src "$DEB_IMAGE" sh packaging/debian/build.sh "$VERSION" "cockpit-bluetooth-$VERSION.tar.xz" "cockpit-bluetooth-node-$VERSION.tar.xz" packaging/debian /src
+      - name: Upload the deb to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.REPO_PLATFORM_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: gh release upload "$RELEASE_TAG" cockpit-bluetooth_*_all.deb --clobber
+
+  # The AUR repository takes the PKGBUILD, its .SRCINFO and the PKGBUILD's own licence; the tarballs stay on the release.
+  # Waits for both package builds, so a failed build cannot leave the AUR pointing at an unpublished release.
+  aur:
+    if: vars.AUR_ENABLED == 'true'
+    needs: [tarballs, rpm, deb]
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-inputs
+      # makepkg refuses to run as root, so the container runs as the runner's own user.
+      - name: Render .SRCINFO
+        run: podman run --rm --userns=keep-id --volume "$PWD/packaging/arch:/pkg" --workdir /pkg docker.io/library/archlinux:base makepkg --printsrcinfo > packaging/arch/.SRCINFO
+      - name: Push to the AUR and read the branch back
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+          AUR_REPOSITORY: ssh://aur@aur.archlinux.org/cockpit-bluetooth.git
+          # The Ed25519 host key aur.archlinux.org publishes on its front page, SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4.
+          AUR_HOST_KEY: aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN
+          GIT_SSH_COMMAND: ssh -i ~/.ssh/aur -o UserKnownHostsFile=~/.ssh/aur_known_hosts -o IdentitiesOnly=yes
+          VERSION: ${{ needs.tarballs.outputs.version }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          printf '%s\n' "$AUR_HOST_KEY" > ~/.ssh/aur_known_hosts
+          git clone "$AUR_REPOSITORY" "$RUNNER_TEMP/aur"
+          cp packaging/arch/PKGBUILD packaging/arch/.SRCINFO packaging/arch/LICENSE "$RUNNER_TEMP/aur/"
+          git -C "$RUNNER_TEMP/aur" add PKGBUILD .SRCINFO LICENSE
+          git -C "$RUNNER_TEMP/aur" diff --cached --quiet || git -C "$RUNNER_TEMP/aur" -c user.name='github-actions[bot]' -c user.email='github-actions[bot]@users.noreply.github.com' commit -m "Update to $VERSION"
+          git -C "$RUNNER_TEMP/aur" push origin HEAD:master
+          git -C "$RUNNER_TEMP/aur" ls-remote origin refs/heads/master | grep -F "$(git -C "$RUNNER_TEMP/aur" rev-parse HEAD)"
