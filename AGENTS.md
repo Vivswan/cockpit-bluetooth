@@ -27,6 +27,7 @@ Cockpit Bluetooth: Manage Bluetooth from Cockpit: scan, pair, trust, connect, bl
 - bun: `bun install`, `bun run <script>` (scripts in `package.json`)
 - `.bun-version` is managed by sync; pin another version in a repo-owned workflow's version input, not in the dotfile.
 - `biome.json` is managed by sync and holds the fleet's lint floor; the repository's own biome settings and per-path exceptions go in `biome.local.jsonc`.
+- Python with uv: `uv sync`, `uv run <command>` (metadata and dependencies in `pyproject.toml`)
 
 ## Repository-specific guidance
 

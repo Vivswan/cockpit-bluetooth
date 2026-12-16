@@ -23,7 +23,13 @@ repository:
   allow_update_branch: true
   squash_merge_commit_title: PR_TITLE
   squash_merge_commit_message: BLANK
-  topics: []
+  topics:
+    - cockpit
+    - cockpit-plugin
+    - bluetooth
+    - bluez
+    - linux
+    - nix
   enable_vulnerability_alerts: true
   enable_automated_security_fixes: true
 labels:
@@ -65,6 +71,9 @@ labels:
     - name: parked
       color: c2e0c6
       description: Ready and mergeable, kept open by the owner on purpose; do not merge
+    - name: python:uv
+      color: 2b67c6
+      description: Pull requests that update python:uv code
     - name: release-blocker
       color: B60205
       description: Blocks releases while open - release-health fails release PRs and
