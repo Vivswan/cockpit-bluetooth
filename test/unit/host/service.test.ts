@@ -29,6 +29,7 @@ function stubProxy(iface: string, path: string): Record<string, unknown> {
     return iface === "org.freedesktop.systemd1.Unit" ? { ...base, ...scenario, UnitFileState: "enabled" } : base;
 }
 
+// src/host/service imports Cockpit's hooks module for real, and that module asks cockpit for the user at load
 mock.module("cockpit", () => ({
     default: {
         gettext: (text: string) => text,
@@ -37,9 +38,9 @@ mock.module("cockpit", () => ({
         event_target: (target: Record<string, unknown>) =>
             Object.assign(target, listeners(), { dispatchEvent: () => undefined }),
         jump: () => undefined,
+        user: () => Promise.resolve(null),
     },
 }));
-mock.module("hooks", () => ({ useObject: <T>(create: () => T) => create() }));
 
 const { proxy } = await import("service");
 const { unitStatus } = await import("../../../src/host/service");

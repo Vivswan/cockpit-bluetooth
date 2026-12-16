@@ -26,9 +26,6 @@ mock.module("cockpit", () => ({
     },
 }));
 mock.module("superuser", () => ({ superuser: { addEventListener: () => undefined } }));
-// the alert's admin-access button is never rendered here, and its module reaches Cockpit's hooks module, which
-// another test file in the same run may have mocked without the exports it needs
-mock.module("superuser-dialogs", () => ({ SuperuserButton: () => null }));
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
