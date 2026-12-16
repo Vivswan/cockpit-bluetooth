@@ -56,6 +56,7 @@ Then reload Cockpit and open "Bluetooth" in the menu.
 - **`bun run test:host-bluez`** runs the real-BlueZ tier against virtual controllers; it loads the `hci_vhci` module through sudo, so it needs passwordless sudo and runs in the nightly
 - **`bun run dev`** keeps the page built on every source change, runs that container behind Cockpit's login page and serves a control panel for the fake world on the loopback (reach it by port forward from another machine), printing both URLs and the login, with Ctrl-C removing the container; verified on Linux podman, unverified on macOS podman machine and Docker, which publish the container's port
 - **`make devel-install`** links the built page into `~/.local/share/cockpit` for a running Cockpit
+- **`make clean-containers`** removes every container of this checkout, a running `make rpm` or `make deb` build or browser run included, so a build a killed make left behind goes too
 
 ## Troubleshooting
 

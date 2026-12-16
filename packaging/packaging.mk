@@ -22,10 +22,17 @@ PODMAN_RUN_ARGS ?=
 RPM_IMAGE ?= registry.fedoraproject.org/fedora:42
 DEB_IMAGE ?= public.ecr.aws/docker/library/debian:trixie
 
-# The checkout path single-quoted for the shell, an apostrophe closed and reopened, so the source mount sees it exactly.
+# The checkout path single-quoted for the shell, an apostrophe closed and reopened, so mount and hash see it exactly.
 CHECKOUT_PATH := '$(subst ','\'',$(CURDIR))'
 
-CONTAINER_RUN = $(PODMAN) run --rm $(PODMAN_RUN_ARGS) --volume $(CHECKOUT_PATH):/src --workdir /src
+# Make's build containers carry this checkout's id and the make kind, as the harness helper labels them, so they sit
+# apart from other checkouts' and other kinds' containers. The id mirrors CHECKOUT_ID in the harness's
+# test/harness/container/engine.ts: sha256 over the checkout path, 8 hex digits.
+# Deferred so goals that never expand CHECKOUT_ID gain no sha256sum dependency.
+CHECKOUT_ID = $(or $(shell printf '%s' $(CHECKOUT_PATH) | sha256sum | cut -c1-8),$(error cockpit-bluetooth: sha256sum printed no checkout id))
+CONTAINER_LABELS = --label cockpit-bluetooth-harness=$(CHECKOUT_ID) --label cockpit-bluetooth-run=$(CHECKOUT_ID)-make
+
+CONTAINER_RUN = $(PODMAN) run --rm $(PODMAN_RUN_ARGS) $(CONTAINER_LABELS) --volume $(CHECKOUT_PATH):/src --workdir /src
 
 .DELETE_ON_ERROR:
 # The parent and the recursive production make both build dist/ and the node archive: the parent runs its recipes one at a time, so the submake never overlaps a sibling.
@@ -89,14 +96,24 @@ srpm rpm: dist $(NODE_CACHE) $(SPEC)
 deb: dist $(NODE_CACHE)
 	$(CONTAINER_RUN) $(DEB_IMAGE) sh packaging/debian/build.sh $(VERSION) $(TARFILE) $(NODE_CACHE) packaging/debian /src
 
+# The id the label carries, for the unit test that holds it equal to the harness's own.
+print-checkout-id:
+	@echo "$(CHECKOUT_ID)"
+
 packages: rpm deb pkgbuild
 
 clean-packaging:
 	rm -f $(SPEC) $(PKGBUILD) $(SRCINFO) $(DEB_CHANGELOG) $(DEB_COPYRIGHT)
 	rm -f $(RPM_NAME)-*.tar.xz $(RPM_NAME)-*.rpm $(RPM_NAME)_*.deb $(RPM_NAME)_*.changes $(RPM_NAME)_*.buildinfo $(RPM_NAME)-*.pkg.tar.zst
 
+# No harness run sweeps the make kind (a run must never remove a developer's live build), so this is the one removal:
+# every container of this checkout, running or not, by the harness label that names this checkout alone; with none
+# present it exits 0.
+clean-containers:
+	$(PODMAN) rm --force --ignore --filter label=cockpit-bluetooth-harness=$(CHECKOUT_ID)
+
 clean: clean-packaging
 
 FORCE:
 
-.PHONY: node-cache spec pkgbuild debian srpm rpm deb packages clean-packaging FORCE
+.PHONY: node-cache spec pkgbuild debian srpm rpm deb print-checkout-id packages clean-packaging clean-containers FORCE
