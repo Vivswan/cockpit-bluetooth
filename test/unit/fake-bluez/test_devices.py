@@ -409,6 +409,25 @@ class FakeBluezDevices(DBusTestCase):
         adapter = self.props(ADAPTER_PATH, ADAPTER_IFACE)
         self.assertEqual(str(adapter["Alias"]), str(adapter["Name"]))
 
+    def test_a_device_added_without_an_alias_is_known_by_its_name_else_its_address(self) -> None:
+        path = self.add(FIRST, "", {})
+        props = self.props(path)
+        self.assertEqual(str(props["Alias"]), FIRST.replace(":", "-"))
+        self.assertNotIn("Name", props)
+
+        device_props = self.interface(path, PROPERTIES_IFACE)
+        device_props.Set(DEVICE_IFACE, "Alias", dbus.String("Nickname"))
+        self.assertEqual(str(self.props(path)["Alias"]), "Nickname")
+        device_props.Set(DEVICE_IFACE, "Alias", dbus.String(""))
+        self.assertEqual(str(self.props(path)["Alias"]), FIRST.replace(":", "-"))
+
+        # a Name given with the empty alias stays and names the device; the signal never lists it as invalidated
+        named = self.add(SECOND, "", {"Name": "Watch"})
+        changed = self.signals.wait("PropertiesChanged", named, lambda args: "Alias" in args[1])
+        self.assertEqual((str(changed[1]["Name"]), str(changed[1]["Alias"])), ("Watch", "Watch"))
+        self.assertNotIn("Name", [str(name) for name in changed[2]])
+        self.assertEqual(str(self.props(named)["Name"]), "Watch")
+
     def test_battery_comes_and_goes_as_an_interface(self) -> None:
         path = self.add(FIRST, "Battery one", {"Paired": True, "Connected": True})
 

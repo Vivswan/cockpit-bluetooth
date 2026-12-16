@@ -5,7 +5,8 @@ Runs after 00_adapter.py and before 20_pairing.py. It installs, on the running m
 to show a device in any state the page renders and to make one operation fail the way bluetoothd would:
 
     org.bluez.Mock on /org/bluez                     what it does
-    AddDeviceFull(sssa{sv} adapter, address, alias, properties) -> s   a Device1 with exactly the optional properties given
+    AddDeviceFull(sssa{sv} adapter, address, alias, properties) -> s   a Device1 with exactly the optional properties given;
+                                                     alias "" leaves no Name unless one is given; Alias is then the Name, else the dashed address
     AddFixtureSet(s adapter) -> as                   the five devices the kind badge tells apart: speaker, LE keyboard, phone, watch, unknown
     AddBattery(sys device, percentage, source)       org.bluez.Battery1 on the device, or a new reading; "" leaves Source out
     RemoveBattery(s device)                          the Battery1 interface goes
@@ -324,10 +325,18 @@ def add_device_full(
     _manager: DBusMockObject, adapter_name: str, address: str, alias: str, properties: Properties
 ) -> str:
     values = {str(name): typed(DEVICE_TYPES, DEVICE_IFACE, name, value) for name, value in properties.items()}
+    invalidated = [name for name in TEMPLATE_EXTRAS if name not in values]
 
     # The live AddDevice, so a later harness file's hook on it covers this device too.
     path = root().methods[BLUEZ_MOCK_IFACE]["AddDevice"][3](root(), adapter_name, address, alias)
-    publish(objects[path], DEVICE_IFACE, values, [name for name in TEMPLATE_EXTRAS if name not in values])
+    if not str(alias):
+        # the template named the device after its empty alias; bluetoothd keeps no Name unless one was given, and
+        # shows the Name, else the address
+        if "Name" not in values:
+            invalidated.append("Name")
+        effective = {**objects[path].props[DEVICE_IFACE], **values}
+        values.setdefault("Alias", dbus.String(alias_fallback(effective, DEVICE_IFACE)))
+    publish(objects[path], DEVICE_IFACE, values, invalidated)
 
     return path
 
@@ -452,10 +461,9 @@ def set_discovering(adapter: DBusMockObject, discovering: bool) -> None:
     stop_nearby(adapter)
 
 
-def alias_fallback(obj: DBusMockObject, iface: str) -> str:
+def alias_fallback(props: Properties, iface: str) -> str:
     """What bluetoothd shows once the alias is cleared: the name, or for a device without one its address with dashes."""
 
-    props = obj.props[iface]
     if iface == DEVICE_IFACE and not props.get("Name"):
         return str(props["Address"]).replace(":", "-")
 
@@ -499,7 +507,7 @@ def set_property(obj: DBusMockObject, interface_name: str, property_name: str, v
     fail_if_armed(obj, "Set " + name)
     refuse_write(obj, iface, name)
     if name == "Alias" and str(value) == "":
-        value = dbus.String(alias_fallback(obj, iface))
+        value = dbus.String(alias_fallback(obj.props[iface], iface))
 
     DBusMockObject.Set(obj, interface_name, property_name, value)
     if iface == DEVICE_IFACE:
