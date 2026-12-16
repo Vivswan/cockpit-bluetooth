@@ -1,5 +1,4 @@
-// The adapter's rfkill switch, read from sysfs. This module reads the switch and never writes it; lifting a block
-// is a privileged action with its own confirmation, outside this module.
+// The adapter's rfkill switch, read from sysfs; `rfkill unblock` lifting a software block is the one write here.
 //   /sys/class/bluetooth/<hci>/rfkill<N>/{soft,hard}   N is the rfkill index
 
 import cockpit from "cockpit";
@@ -23,6 +22,9 @@ export type RadioState =
     | { readonly kind: "on"; readonly index: number }
     | { readonly kind: "soft-blocked"; readonly index: number }
     | { readonly kind: "hard-blocked"; readonly index: number; readonly soft: boolean };
+
+/** The one state `rfkill unblock` lifts; a hard block is a hardware switch no command clears, so the type excludes it. */
+type SoftBlocked = Extract<RadioState, { kind: "soft-blocked" }>;
 
 /** The radio state plus a way to read it again after the user changed a switch. */
 export interface RadioReading {
@@ -88,6 +90,17 @@ async function readRadioState(adapter: ObjectPath): Promise<RadioState> {
     }
 
     return radioState(Number(match[1]), soft, hard);
+}
+
+/**
+ * Lift a software block with `rfkill unblock`. bluetoothd reads the rfkill event and powers the adapter back on by
+ * itself (BlueZ src/rfkill.c), so Powered is left alone here.
+ *
+ * @param radio - the soft-blocked switch, whose index names the rfkill entry
+ * @returns resolves once rfkill exited 0; rejects with Cockpit's access-denied problem while administrative access is off
+ */
+export async function unblockRadio(radio: SoftBlocked): Promise<void> {
+    await cockpit.spawn(["rfkill", "unblock", String(radio.index)], { superuser: "require", err: "message" });
 }
 
 /**
