@@ -5,6 +5,7 @@ runtime-npm-modules.txt
 po/LINGUAS
 po/*.pot
 po/.catalogs
+__pycache__/
 .sources
 test-results/
 result
