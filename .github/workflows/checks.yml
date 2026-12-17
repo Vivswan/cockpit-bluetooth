@@ -64,6 +64,13 @@ jobs:
         env:
           HARNESS_IMAGE: ${{ matrix.image }}
           HARNESS_USER: ${{ matrix.user }}
+      # The gallery spec's captures, which the visual pass reads (test/e2e/gallery.md); a red run keeps them too.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gallery-${{ matrix.image }}-${{ matrix.user }}
+          path: test-results/gallery/
+          if-no-files-found: error
 
   # The Python unit tests under the uv-managed interpreter (ruff runs in `check`, through `bun run check`). dbus-python and
   # PyGObject build from source against the apt packages' headers.

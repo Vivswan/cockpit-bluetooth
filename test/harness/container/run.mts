@@ -92,7 +92,7 @@ interface SpecRun {
     readonly problems: number;
 }
 
-/** Runs one spec against a container of its own; the engine, the container, the session user and the switch reach the spec as HARNESS_*. */
+/** Runs one spec against a container of its own; the engine, the container, the image, the session user and the switch reach the spec as HARNESS_*. */
 async function runSpec(engine: Engine, image: HarnessImage, spec: string): Promise<SpecRun> {
     const container = `cockpit-bluetooth-harness-${randomBytes(4).toString("hex")}`;
     using scratch = mkdtempDisposableSync(join(tmpdir(), "cockpit-bluetooth-run-"));
@@ -123,6 +123,7 @@ async function runSpec(engine: Engine, image: HarnessImage, spec: string): Promi
                     HARNESS_CONTAINER: container,
                     HARNESS_ENGINE: engine,
                     HARNESS_USER: USER,
+                    HARNESS_IMAGE: IMAGE,
                     HARNESS_RFKILL_SWITCH: rfkillSwitch,
                 },
             },

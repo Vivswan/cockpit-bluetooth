@@ -101,8 +101,10 @@ interface WorkerFixtures {
     sharedPage: Page;
 }
 
-/** The variables run.mts exports: the container engine it chose, this spec's container, and the rfkill switch's directory. */
-function harnessVariable(name: "HARNESS_ENGINE" | "HARNESS_CONTAINER" | "HARNESS_RFKILL_SWITCH"): string {
+/** The variables run.mts exports: the container engine it chose, this spec's container, the image it runs, and the rfkill switch's directory. */
+export function harnessVariable(
+    name: "HARNESS_ENGINE" | "HARNESS_CONTAINER" | "HARNESS_IMAGE" | "HARNESS_RFKILL_SWITCH",
+): string {
     const value = process.env[name];
     if (!value) {
         throw new Error(`${name} is unset: bun run e2e starts the container and names it to the suite`);

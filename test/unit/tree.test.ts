@@ -13,7 +13,7 @@ import { join, relative, sep } from "node:path";
 const ROOT = join(import.meta.dir, "..", "..");
 
 // e2e specs that cover the whole page rather than one src/ folder
-const WHOLE_PAGE_SPECS = new Set(["smoke", "a11y"]);
+const WHOLE_PAGE_SPECS = new Set(["smoke", "a11y", "gallery"]);
 // What a pytest, ruff or uv run leaves in the tree and git ignores. Counted, it fails the cap and the mirror for
 // whoever ran the tool last (src/pairing/__pycache__ did). The pre-commit hook checks a scratch copy that is no git
 // repository, so the names are listed here rather than asked of git.
@@ -91,7 +91,7 @@ test("every test/unit/<path>.test.ts mirrors src/<path>.ts or .tsx; harness/ mir
 });
 
 // run.mts runs the specs directly under test/e2e, so a spec in a subfolder would never run: it is a stray too.
-test("every test/e2e/<name>.spec.ts sits directly under test/e2e and is a src/ folder, smoke, or a11y", () => {
+test("every test/e2e/<name>.spec.ts sits directly under test/e2e and is a src/ folder, smoke, a11y, or gallery", () => {
     expect(straySpecs(ROOT)).toEqual([]);
 });
 
