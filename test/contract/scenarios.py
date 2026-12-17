@@ -11,7 +11,7 @@ which makes the order part of the contract.
     pairable              Pairable off and on
     alias                 Alias set, and reset with "" (bluetoothd shows Name again)
     discovery             StartDiscovery, the peer the scan finds, a second StartDiscovery, StopDiscovery
-    device                the found peer: introspection, the properties always shown, its state, its refusals, RemoveDevice
+    device                the found peer: Device1's methods, the properties always shown, its state, its refusals, RemoveDevice
     refusals              StopDiscovery with none started, RemoveDevice on an unknown path
     rfkill                Powered on under a software block, where the session can set one
 
@@ -193,7 +193,9 @@ def device(session: Session) -> Answers:
     if not session.present(peer):
         raise UnavailableError("the scan left no peer device to ask")
 
-    answers = introspected(session, "device", peer)
+    # Peer profiles determine MediaControl1 (profiles/audio/control.c), and bearers determine Bearer.BREDR1 and
+    # Bearer.LE1 (src/bearer.c, since 5.84).
+    answers: Answers = {"device org.bluez.Device1 methods": session.introspect(peer).get(DEVICE_IFACE, [])}
     names = session.property_names(peer, DEVICE_IFACE)
     answers["properties always shown"] = [name for name in names if name not in CONDITIONAL_DEVICE_PROPERTIES]
     for name in STATE_PROPERTIES:
