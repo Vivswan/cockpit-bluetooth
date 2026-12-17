@@ -374,7 +374,7 @@ function helperReading(value: Record<string, unknown>): { readonly handled: bool
 describe("parseLine", () => {
     test.each(REQUESTS)("a %s request parses to its typed shape and nothing more", (_kind, line, expected) => {
         expect(parseLine(line)).toEqual(expected);
-        expect(parseLine(line.replace("}", ',"extra":1}'))).toEqual(expected);
+        expect(parseLine(JSON.stringify({ ...JSON.parse(line), extra: 1 }))).toEqual(expected);
     });
 
     test.each(OTHERS)("a %s message parses to its typed shape", (_name, line, expected) => {
