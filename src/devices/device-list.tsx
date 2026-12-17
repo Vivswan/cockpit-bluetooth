@@ -150,7 +150,9 @@ function DeviceTable({
         <Table aria-label={label} variant="compact" data-testid="device-table">
             <Thead>
                 <Tr>
-                    <Th>{_("Device")}</Th>
+                    {/* Half the table for the names in both cards: sized by its own names and Battery column, each card's
+                        Device column differs and the two Status headers sit 94 px apart at 2000. */}
+                    <Th width={50}>{_("Device")}</Th>
                     <Th>{_("Status")}</Th>
                     {columns.battery && <Th modifier="fitContent">{_("Battery")}</Th>}
                     {columns.signal && <Th modifier="fitContent">{_("Signal")}</Th>}

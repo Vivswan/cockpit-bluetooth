@@ -20,6 +20,22 @@
     gap: var(--pf-t--global--spacer--sm);
 }
 
+/* A row's main action button holds every label it can show, stacked in one grid cell: it is as wide as the widest
+   label in the locale's font whatever the device's state, so the buttons line up down a card. The labels not in
+   force are out of sight here and, by their aria-hidden, out of the accessibility tree. */
+.bluetooth-page .main-action {
+    display: inline-grid;
+    justify-items: center;
+}
+
+.bluetooth-page .main-action > * {
+    grid-area: 1 / 1;
+}
+
+.bluetooth-page .main-action > [aria-hidden="true"] {
+    visibility: hidden;
+}
+
 /* Stacked, PatternFly puts a table's actions cell in a column beside the labelled cells, sized for a kebab; with a
    row's main button in it, the cells keep some 40 px at 375 px. The cell takes a row of its own under them instead.
    The query is the table's own stacking condition. */

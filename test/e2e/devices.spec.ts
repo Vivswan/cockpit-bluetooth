@@ -136,17 +136,21 @@ test("the fixture set fills both cards, connected first then by name; Scan is th
     await expect(paired.nth(2)).toHaveAttribute("data-address", SPEAKER);
 });
 
-test("a row says what its device is doing and offers the next step", async ({ page }) => {
+// The main button holds every label it can show and sizes itself by the widest; its name is the shown label alone.
+test("a row says what its device is doing and offers the next step, by name", async ({ page }) => {
     const keyboard = deviceRow(page, KEYBOARD);
     await expect(keyboard.getByTestId("device-status")).toContainText("Connected");
     await expect(keyboard.getByTestId("device-status")).toContainText("Trusted");
     await expect(keyboard.locator('[data-action="disconnect"]')).toBeVisible();
+    await expect(keyboard.locator('[data-action="disconnect"]')).toHaveAccessibleName("Disconnect");
 
     const speaker = deviceRow(page, SPEAKER);
     await expect(speaker.getByTestId("device-status")).toContainText("Disconnected");
     await expect(speaker.locator('[data-action="connect"]')).toBeVisible();
+    await expect(speaker.locator('[data-action="connect"]')).toHaveAccessibleName("Connect");
 
     await expect(deviceRow(page, WATCH).locator('[data-action="pair"]')).toBeVisible();
+    await expect(deviceRow(page, WATCH).locator('[data-action="pair"]')).toHaveAccessibleName("Pair");
 });
 
 test("Connect and Disconnect call the device; the row follows", async ({ page, mock }) => {
@@ -271,6 +275,7 @@ test("Trust and Block through the menu; Block asks first; Unblock is the main ac
     await expect(phone.getByTestId("device-status")).toContainText("Blocked");
     await expect.poll(() => mock.property(path, DEVICE_IFACE, "Blocked")).toBe("b true");
 
+    await expect(phone.locator('[data-action="unblock"]')).toHaveAccessibleName("Unblock");
     await phone.locator('[data-action="unblock"]').click();
     await expect(phone).toHaveAttribute("data-blocked", "false");
     await expect.poll(() => mock.property(path, DEVICE_IFACE, "Blocked")).toBe("b false");
@@ -378,6 +383,9 @@ test("powering off reports the connected-device count and leaves every row with 
     await expect(frame.getByTestId("device-row")).toHaveCount(FIXTURE_ROWS);
     await expect(frame.locator('[data-testid="device-row"] [data-action="menu"]')).toHaveCount(FIXTURE_ROWS);
     await expect(frame.locator('[data-testid="device-row"] button[data-action="details"]')).toHaveCount(FIXTURE_ROWS);
+    for (const details of await frame.locator('[data-testid="device-row"] button[data-action="details"]').all()) {
+        await expect(details).toHaveAccessibleName("Details");
+    }
     await expect(
         frame.locator(
             '[data-testid="device-row"] button[data-action]:not([data-action="menu"]):not([data-action="details"])',
@@ -879,6 +887,85 @@ test("the Hide unnamed checkbox is centred on the search field and stays put whe
 
     await search.fill("");
     await expect(rows).toHaveCount(shown);
+});
+
+// Every main action button shares one width and both cards' Status headers one x. A button sized to its own text
+// (Disconnect 118 px, Connect 102, Pair 72) leaves the left edges ragged down a card and across the cards; a Device
+// column sized by each table's own content puts the two Status headers 94 px apart at 2000. Beside the open drawer at
+// 1280 both tables are at their narrowest, the paired one with its Battery column, where a header or an address is the
+// first to clip.
+test("the main action buttons share one width and the cards' Status columns one x; nothing clips beside the open drawer", async ({
+    page,
+    mock,
+}) => {
+    const frame = pageFrame(page);
+    const mainButton = 'td:last-child button[data-action]:not([data-action="menu"])';
+    const statusHead = (group: "paired" | "unpaired"): Locator =>
+        card(frame, group).locator("thead th", { hasText: "Status" });
+    const widthsOf = (buttons: Locator): Promise<number[]> =>
+        buttons.evaluateAll((all) => all.map((button) => button.getBoundingClientRect().width));
+    // per card: its main buttons, all one width, and that width the widest label's and not a number: one button's
+    // content box against the widest label text in its stack (a Range over each span's contents, not the span's
+    // box); then one width across the two cards
+    const aligned = async (): Promise<void> => {
+        for (const group of ["paired", "unpaired"] as const) {
+            const buttons = card(frame, group).locator(mainButton);
+            expect(await buttons.count()).toBeGreaterThan(0);
+            const widths = await widthsOf(buttons);
+            expect(new Set(widths).size, `${group} button widths ${widths.join(", ")}`).toBe(1);
+            const { content, widest } = await buttons.first().evaluate((button) => {
+                const style = getComputedStyle(button);
+                const edges = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth];
+                const inner = edges.reduce((sum, edge) => sum + Number.parseFloat(edge), 0);
+                const texts = [...button.querySelectorAll(".main-action > span")].map((span) => {
+                    const range = document.createRange();
+                    range.selectNodeContents(span);
+                    return range.getBoundingClientRect().width;
+                });
+
+                return {
+                    content: button.getBoundingClientRect().width - inner,
+                    widest: texts.length === 0 ? Number.NaN : Math.max(...texts),
+                };
+            });
+            expect(Math.abs(content - widest), `${group} content ${content}, widest label ${widest}`).toBeLessThanOrEqual(1);
+        }
+        const across = await widthsOf(frame.locator(`[data-testid="device-row"] ${mainButton}`));
+        expect(new Set(across).size, `button widths across the cards ${across.join(", ")}`).toBe(1);
+        expect(await leftOf(statusHead("unpaired"))).toBe(await leftOf(statusHead("paired")));
+    };
+    // each card's header and body cells whose content is wider than the cell, by their text; a card read with no cell
+    // in it would pass for the wrong reason
+    const clipped = async (): Promise<string[]> => {
+        const found: string[] = [];
+        for (const group of ["paired", "unpaired"] as const) {
+            const cells = card(frame, group).locator("th, td");
+            expect(await cells.count()).toBeGreaterThan(0);
+            found.push(
+                ...(await cells.evaluateAll((all) =>
+                    all.filter((cell) => cell.scrollWidth > cell.clientWidth).map((cell) => cell.textContent ?? ""),
+                )),
+            );
+        }
+
+        return found;
+    };
+
+    // the keyboard's battery gives the paired table its Battery column for the checks; the rows after expect none
+    mock.harness("AddBattery", "sys", devicePath(KEYBOARD), "77", "");
+    try {
+        await expect(deviceRow(page, KEYBOARD).getByTestId("device-battery")).toHaveText("77%");
+        await aligned();
+        await atViewport(page, WIDE, aligned);
+        await openDetails(frame, deviceRow(page, LONG_NAMED));
+        await panelSettled(frame, frame.getByTestId("device-details"));
+        expect(await clipped()).toEqual([]);
+        await expectNoHorizontalScroll(page);
+        await closeDetails(frame);
+    } finally {
+        mock.harness("RemoveBattery", "s", devicePath(KEYBOARD));
+        await expect(frame.getByTestId("device-battery")).toHaveCount(0);
+    }
 });
 
 test("the list has no serious or critical axe violations", async ({ page }) => {

@@ -219,7 +219,7 @@ function NameCell({
     );
 }
 
-/** The actions cell: the main button and the menu, at the end of the row. */
+/** The actions cell: the main button, holding every main-action label with the one in force shown, and the menu. */
 function ActionsCell({
     busy,
     main,
@@ -236,7 +236,13 @@ function ActionsCell({
             <Flex flexWrap={{ default: "nowrap" }} justifyContent={{ default: "justifyContentFlexEnd" }}>
                 <FlexItem>
                     <Button variant="secondary" isDisabled={busy} onClick={onMain} data-action={main}>
-                        {MAIN_ACTION_LABELS[main]}
+                        <span className="main-action">
+                            {Object.entries(MAIN_ACTION_LABELS).map(([action, label]) => (
+                                <span key={action} {...(action !== main && { "aria-hidden": true })}>
+                                    {label}
+                                </span>
+                            ))}
+                        </span>
                     </Button>
                 </FlexItem>
                 <FlexItem>
