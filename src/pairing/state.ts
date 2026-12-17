@@ -7,6 +7,7 @@
 import cockpit from "cockpit";
 
 import { describeError } from "../bluez/errors";
+import { deviceAddress } from "../bluez/object-path";
 import type { ObjectPath } from "../bluez/types";
 import type { HelperExit } from "./agent";
 import type { HelperMessage } from "./protocol";
@@ -263,6 +264,11 @@ function withoutPair(state: State, device: ObjectPath): State {
     return { ...state, pairs };
 }
 
+/** What a notice calls the device of a Pair: its alias once read, else the address its path carries. */
+export function pairName(pair: Pick<PairInFlight, "alias">, device: ObjectPath): string {
+    return pair.alias === "" ? deviceAddress(device) : pair.alias;
+}
+
 /** The outcome of one Pair; the row stays busy while a cancel for it is still out. */
 function pairOutcome(state: State, id: string, device: ObjectPath, failure: Failure | null): State {
     const pair = state.pairs.get(device);
@@ -271,7 +277,7 @@ function pairOutcome(state: State, id: string, device: ObjectPath, failure: Fail
     }
 
     const next = pair.cancel === null ? withoutPair(state, device) : withPair(state, device, { ...pair, ended: true });
-    const name = pair.alias === "" ? device : pair.alias;
+    const name = pairName(pair, device);
 
     if (failure === null) {
         return withNotice(next, "success", cockpit.format(_("$0 paired."), name));

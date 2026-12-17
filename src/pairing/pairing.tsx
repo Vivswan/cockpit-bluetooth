@@ -28,6 +28,7 @@ import {
     type PairInFlight,
     type PairPhase,
     type PairingState,
+    pairName,
     pairPhase,
     reduce,
     type Sent,
@@ -175,7 +176,7 @@ function StatusNotice({ state, onRetry }: StatusProps): JSX.Element | null {
 
 /** One Pair of ours: cancellable while it plainly runs; once the device is bonded, only the finish is left. */
 function ProgressNotice({ device, pair, onCancel }: ProgressProps): JSX.Element {
-    const name = pair.alias === "" ? device : pair.alias;
+    const name = pairName(pair, device);
     const phase = pairPhase(pair);
     const body = {
         pairing: null,

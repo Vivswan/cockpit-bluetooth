@@ -402,6 +402,11 @@ describe("pairs in flight", () => {
         expect([done.pairs.size, titles(done)]).toEqual([0, ["success: Test phone paired."]]);
     });
 
+    test("a Pair finishing before its alias read names the device by the address its path carries", () => {
+        const done = run([paired("m3"), result("m3")], PAIRING);
+        expect(titles(done)).toEqual(["success: 00:11:22:33:44:03 paired."]);
+    });
+
     test("a cancel names its Pair: cancelling until it settles, the device busy until both have", () => {
         expect(phase(CANCELLING)).toBe("cancelling");
         expect(declines(CANCELLING, DEVICE)).toBe(true);
@@ -615,10 +620,16 @@ const LATE = "late";
 type Notice = readonly [variant: Variant, title: string, detail: string];
 type Board = State["notices"][number];
 
+/** The address each generated device's path carries: the name a success notice uses while the alias read is pending. */
+const ADDRESSES: Readonly<Record<string, string>> = {
+    [DEVICE]: "00:11:22:33:44:03",
+    [OTHER]: "00:11:22:33:44:04",
+};
+
 /** A Pair's outcome: its success, or its failure's sentence, with the raw error behind an alarm. */
 function pairNotice(d: ObjectPath, ok: boolean, name: (typeof ERROR_NAMES)[number]): Notice {
     if (ok) {
-        return ["success", `${d} paired.`, ""];
+        return ["success", `${ADDRESSES[d]} paired.`, ""];
     }
     const [variant, sentence] = OUTCOME_NOTICES[name];
 
