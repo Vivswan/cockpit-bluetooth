@@ -6,10 +6,9 @@ import { describe, expect, mock, test } from "bun:test";
 import type { Device1, ObjectPath } from "../../../../src/bluez/types";
 import type { ProfileOutcome } from "../../../../src/devices/details/model";
 import { format } from "../../cockpit-format";
+import { gettext } from "../../gettext";
 
-mock.module("cockpit", () => ({
-    default: { gettext: (text: string) => text, format, message: (problem: string) => problem },
-}));
+mock.module("cockpit", () => ({ default: { gettext, format, message: (problem: string) => problem } }));
 
 const { detailRows, profileOutcome, profiles, services } = await import("../../../../src/devices/details/model");
 
@@ -127,6 +126,20 @@ describe("services and profiles", () => {
             { uuid: "6e400001-b5a3-f393-e0a9-e50e24dcca9e", name: null },
             { uuid: "00001812-0000-1000-8000-00805f9b34fb", name: "HID over GATT" },
         ]);
+    });
+
+    test("a service's label goes through gettext when the rows are built; a number and a vendor UUID carry none", async () => {
+        await gettext.withImplementation(
+            (text) => `[${text}]`,
+            async () => {
+                expect(services({ UUIDs: uuids }).map(({ name }) => name)).toEqual([
+                    "[Audio Sink]",
+                    "0x1115",
+                    null,
+                    "[HID over GATT]",
+                ]);
+            },
+        );
     });
 
     test("Connect is offered for A2DP and PAN, not for HID over GATT or a vendor service", () => {

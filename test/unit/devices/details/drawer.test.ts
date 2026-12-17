@@ -5,12 +5,13 @@ import { afterAll, describe, expect, mock, spyOn, test } from "bun:test";
 import type { Battery1, Device1, ObjectPath } from "../../../../src/bluez/types";
 import type { DetailsSelection } from "../../../../src/devices/details/drawer";
 import { format } from "../../cockpit-format";
+import { gettext } from "../../gettext";
 import { device, KEYBOARD, PHONE, SPEAKER } from "../fixtures";
 
 // the alert's imports of Cockpit's hooks ask for the user at load time
 mock.module("cockpit", () => ({
     default: {
-        gettext: (text: string) => text,
+        gettext,
         format,
         message: (problem: string) => problem,
         user: () => Promise.resolve(null),

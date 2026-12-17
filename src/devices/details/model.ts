@@ -176,10 +176,11 @@ function baseRangeNumber(uuid: string): string | null {
     return number === undefined ? null : number.replace(/^0000/, "");
 }
 
+/** The name the page shows for a service: its label translated here, at render, else its Bluetooth base-range number, else null. */
 function serviceName(uuid: string): string | null {
     const label = uuidName(uuid);
     if (label !== null) {
-        return label;
+        return _(label);
     }
 
     const number = baseRangeNumber(uuid);
