@@ -1,18 +1,21 @@
-// The control panel's one table: every button `bun run dev` shows is a row here, and a new control is one row.
+// The control panel's one table: every control `bun run dev` shows is a row here, and a new control is one row.
 // A row runs one busctl call against the fake's control interface inside the container, or one host action
 // actions.ts implements. A row whose fake method the running tree lacks renders disabled, with the method named.
 //
-// Placeholders in a call's arguments, filled when the button is pressed:
-//   $device $adapter $hci $address   the device picked in the panel: its path, its adapter's path and name, its address
-//   $value                           the row's own input: a slider or a pick list, never typed text
+// Placeholders in a call's arguments, filled when the row is pressed:
+//   $device $adapter $hci $address   the device the row acts on: its path, its adapter's path and name, its address
+//   $<name>                          the row's own input of that name: a slider or a pick list, never typed text;
+//                                    a device-derived name is never an input (the route refuses a value so named)
 
 import { basename, dirname } from "cockpit-path";
 
+import { UUID_AUDIO_SOURCE } from "../../src/bluez/decode/uuids";
+import { BLUEZ_ERROR_SUFFIXES } from "../../src/bluez/types";
 import type { Phase } from "./container";
 import type { SessionUser } from "../../test/harness/container/session-user";
 
 /** The panel's groups, in the order it shows them. */
-export const GROUPS = ["Page states", "Devices", "Scan", "Pairing", "Adapter", "Host", "Faults", "Session"] as const;
+export const GROUPS = ["Page states", "Devices", "Scan", "Pairing", "Incoming requests", "Adapter", "Host", "Faults", "Session"] as const;
 
 const BLUEZ = "org.bluez";
 const SYSTEMD = "org.freedesktop.systemd1";
@@ -22,23 +25,15 @@ const ADAPTER = "/org/bluez/hci0";
 const UNIT = "/org/freedesktop/systemd1/unit/bluetooth_service";
 // the unit's state at start-up, as test/fake-systemd/00_bluetooth_unit.py loads it; a reset puts it back
 const UNIT_AT_START = "inactive";
-// What a fault row makes the fake raise: error names from BlueZ's doc/org.bluez.Device.rst and doc/org.bluez.Adapter.rst
-// (NotPermitted from doc/org.bluez.GattCharacteristic.rst), simulated, not what a real bluetoothd would pick for the call.
-const BLUEZ_ERRORS = [
-    "org.bluez.Error.Failed",
-    "org.bluez.Error.NotReady",
-    "org.bluez.Error.InProgress",
-    "org.bluez.Error.AlreadyConnected",
-    "org.bluez.Error.NotAvailable",
-    "org.bluez.Error.NotPermitted",
-    "org.bluez.Error.NotSupported",
-    "org.bluez.Error.AuthenticationFailed",
-    "org.bluez.Error.AuthenticationCanceled",
-    "org.bluez.Error.AuthenticationRejected",
-    "org.bluez.Error.AuthenticationTimeout",
-    "org.bluez.Error.ConnectionAttemptFailed",
-    "org.bluez.Error.InvalidArguments",
-] as const;
+// the message a fault row's error carries; the page shows it behind "Show details", and for Failed maps it (to its unknown-reason sentence)
+const FAULT_MESSAGE = "Simulated by the dev panel";
+// The names the page maps (src/bluez/types.ts is the one list, errors.ts the mapping): what a fault row makes the
+// fake raise, simulated, not what bluetoothd would pick for the call.
+const BLUEZ_ERRORS: readonly string[] = BLUEZ_ERROR_SUFFIXES.map((suffix) => `org.bluez.Error.${suffix}`);
+// The operations the page runs on a device and on an adapter, as the fake's FailNext names them: a Device1 or
+// Adapter1 method, or "Set <property>" for a Properties.Set (10_devices.py's writable set).
+const DEVICE_OPERATIONS = ["Connect", "Disconnect", "ConnectProfile", "DisconnectProfile", "Set Alias", "Set Trusted", "Set Blocked", "Set WakeAllowed"] as const;
+const ADAPTER_OPERATIONS = ["StartDiscovery", "StopDiscovery", "RemoveDevice", "Set Alias", "Set Powered", "Set Discoverable", "Set DiscoverableTimeout", "Set Pairable", "Set PairableTimeout"] as const;
 
 type Group = (typeof GROUPS)[number];
 
@@ -62,25 +57,25 @@ type Action =
     | { readonly action: "stop-container" }
     | { readonly action: "restart-session"; readonly user: SessionUser };
 
-/** The value a row sends beside the device: a slider over a range, or one of a list; `$value` stands for it. */
-type Input =
-    | { readonly kind: "range"; readonly min: number; readonly max: number }
+/** A row's own input: a slider, which sends the row when released (such a row has no button), or a pick the row's button sends. */
+export type Input =
+    | { readonly kind: "range"; readonly min: number; readonly max: number; readonly start: number }
     | { readonly kind: "select"; readonly options: readonly string[] };
 
-/** One button: `device` marks a row that acts on the device picked in the panel, `input` gives it a value of its own. */
+/** One row. `device`: `picked` acts on the device picked in the header, `each` repeats under every device the fake has. `inputs`: by placeholder name; an input's kind, options and bounds are fixed for the session (the panel reuses its element by key). */
 export interface Row {
     readonly id: string;
     readonly group: Group;
     readonly label: string;
     readonly run: BusctlCall | Action;
-    readonly device?: true;
-    readonly input?: Input;
+    readonly device?: "picked" | "each";
+    readonly inputs?: Readonly<Record<string, Input>>;
 }
 
-/** What fills a row's placeholders when its button is pressed. */
+/** What fills a row's placeholders when it is pressed: the device it acts on, and its inputs' values by name. */
 export interface Fill {
     readonly device?: string;
-    readonly value?: string;
+    readonly values?: Readonly<Record<string, string>>;
 }
 
 /** The fake's method a row needs, as introspection shows it: a bus, an object path, and `iface.method`. */
@@ -112,6 +107,19 @@ function unitState(state: string): BusctlCall {
 function setProperty(path: string, iface: string, name: string, type: string, value: string): BusctlCall {
     return mock(path, "UpdateProperties", "sa{sv}", iface, "1", name, type, value);
 }
+
+/** The fake's FailNext on the device or its adapter: the next `$operation` fails once with `$error`. */
+function failNext(path: "$device" | "$adapter"): BusctlCall {
+    return bluezMock("/org/bluez", "FailNext", "ssss", path, "$operation", "$error", FAULT_MESSAGE);
+}
+
+/** An incoming Agent1 request kind, as the fake simulates it against the default agent, on the device picked. */
+function incoming(method: string, signature: string, ...args: string[]): BusctlCall {
+    return bluezMock("/org/bluez", `Simulate${method}`, `s${signature}`, "$device", ...args);
+}
+
+/** The pick over the names the page maps. */
+const ERROR_PICK: Input = { kind: "select", options: BLUEZ_ERRORS };
 
 /** RemoveDevice on the device's own adapter (a device of hci1 is hci1's to remove), for the Remove row and the Empty list action alike. */
 const REMOVE_DEVICE: BusctlCall = { bus: BLUEZ, path: "$adapter", iface: "org.bluez.Adapter1", method: "RemoveDevice", signature: "o", args: ["$device"] };
@@ -171,55 +179,57 @@ export const CONTROLS: readonly Row[] = [
         id: "remove-device",
         group: "Devices",
         label: "Remove",
-        device: true,
+        device: "picked",
         run: REMOVE_DEVICE,
     },
     {
         id: "expire-device",
         group: "Devices",
         label: "Expire, as bluetoothd forgets a temporary device",
-        device: true,
+        device: "picked",
         run: bluezMock("/org/bluez", "ExpireDevice", "s", "$device"),
     },
-    { id: "pair-device", group: "Devices", label: "Mark paired", device: true, run: bluezMock("/", "PairDevice", "ss", "$hci", "$address") },
+    { id: "pair-device", group: "Devices", label: "Mark paired", device: "picked", run: bluezMock("/", "PairDevice", "ss", "$hci", "$address") },
     {
         id: "connect-device",
         group: "Devices",
         label: "Mark connected",
-        device: true,
+        device: "picked",
         run: bluezMock("/", "ConnectDevice", "ss", "$hci", "$address"),
     },
     {
         id: "disconnect-device",
         group: "Devices",
         label: "Mark disconnected",
-        device: true,
+        device: "picked",
         run: bluezMock("/", "DisconnectDevice", "ss", "$hci", "$address"),
     },
-    { id: "block-device", group: "Devices", label: "Mark blocked", device: true, run: bluezMock("/", "BlockDevice", "ss", "$hci", "$address") },
+    { id: "block-device", group: "Devices", label: "Mark blocked", device: "picked", run: bluezMock("/", "BlockDevice", "ss", "$hci", "$address") },
     {
         id: "unblock-device",
         group: "Devices",
         label: "Mark unblocked",
-        device: true,
+        device: "picked",
         run: setProperty("$device", "org.bluez.Device1", "Blocked", "b", "false"),
-    },
-    {
-        id: "set-rssi",
-        group: "Devices",
-        label: "RSSI (dBm)",
-        device: true,
-        input: { kind: "range", min: -100, max: 0 },
-        run: bluezMock("/org/bluez", "SetRSSI", "sn", "$device", "$value"),
     },
     {
         id: "set-battery",
         group: "Devices",
-        label: "Battery (%)",
-        device: true,
-        input: { kind: "range", min: 0, max: 100 },
+        label: "Battery %",
+        device: "each",
+        inputs: { value: { kind: "range", min: 0, max: 100, start: 100 } },
         run: bluezMock("/org/bluez", "AddBattery", "sys", "$device", "$value", ""),
     },
+    { id: "remove-battery", group: "Devices", label: "Remove the battery", device: "each", run: bluezMock("/org/bluez", "RemoveBattery", "s", "$device") },
+    {
+        id: "set-rssi",
+        group: "Devices",
+        label: "Signal dBm; the Signal column shows during the page's own scan only",
+        device: "each",
+        inputs: { value: { kind: "range", min: -100, max: 0, start: -60 } },
+        run: bluezMock("/org/bluez", "SetRSSI", "sn", "$device", "$value"),
+    },
+    { id: "clear-rssi", group: "Devices", label: "Clear the signal", device: "each", run: bluezMock("/org/bluez", "ClearRSSI", "s", "$device") },
     { id: "discovering-on", group: "Scan", label: "Discovering: on", run: adapterProperty("Discovering", "b", "true") },
     { id: "discovering-off", group: "Scan", label: "Discovering: off", run: adapterProperty("Discovering", "b", "false") },
     {
@@ -232,31 +242,25 @@ export const CONTROLS: readonly Row[] = [
         id: "arm-pin",
         group: "Pairing",
         label: "Next pair asks for a PIN; 0000 pairs",
-        device: true,
+        device: "picked",
         run: bluezMock("/org/bluez", "ArmNextPair", "sss", "$device", "RequestPinCode", "0000"),
     },
     {
         id: "arm-confirm",
         group: "Pairing",
         label: "Next pair asks to confirm 000000",
-        device: true,
+        device: "picked",
         run: bluezMock("/org/bluez", "ArmNextPair", "sss", "$device", "RequestConfirmation", "000000"),
     },
-    {
-        id: "incoming-confirm",
-        group: "Pairing",
-        label: "Incoming request: confirm 000000",
-        device: true,
-        run: bluezMock("/org/bluez", "SimulateRequestConfirmation", "su", "$device", "0"),
-    },
-    {
-        id: "incoming-pin",
-        group: "Pairing",
-        label: "Incoming request: enter a PIN",
-        device: true,
-        run: bluezMock("/org/bluez", "SimulateRequestPinCode", "s", "$device"),
-    },
-    { id: "cancel-prompt", group: "Pairing", label: "Cancel the open prompt", device: true, run: bluezMock("/org/bluez", "SimulateCancel", "s", "$device") },
+    { id: "incoming-pin", group: "Incoming requests", label: "Enter a PIN", device: "picked", run: incoming("RequestPinCode", "") },
+    { id: "incoming-display-pin", group: "Incoming requests", label: "Display the PIN 001234", device: "picked", run: incoming("DisplayPinCode", "s", "001234") },
+    { id: "incoming-passkey", group: "Incoming requests", label: "Enter a passkey", device: "picked", run: incoming("RequestPasskey", "") },
+    { id: "incoming-display-passkey", group: "Incoming requests", label: "Display the passkey 123456", device: "picked", run: incoming("DisplayPasskey", "uq", "123456", "0") },
+    { id: "incoming-confirm", group: "Incoming requests", label: "Confirm 000000", device: "picked", run: incoming("RequestConfirmation", "u", "0") },
+    { id: "incoming-authorize", group: "Incoming requests", label: "Allow pairing", device: "picked", run: incoming("RequestAuthorization", "") },
+    { id: "incoming-authorize-service", group: "Incoming requests", label: "Allow the audio source service", device: "picked", run: incoming("AuthorizeService", "s", UUID_AUDIO_SOURCE) },
+    { id: "cancel-prompt", group: "Incoming requests", label: "Cancel the open prompt", device: "picked", run: bluezMock("/org/bluez", "SimulateCancel", "s", "$device") },
+    { id: "release-agent", group: "Incoming requests", label: "bluetoothd releases the agent", run: bluezMock("/org/bluez", "SimulateRelease", "") },
     { id: "power-off", group: "Adapter", label: "hci0: power off", run: adapterProperty("Powered", "b", "false") },
     { id: "power-on", group: "Adapter", label: "hci0: power on", run: { action: "power-on" } },
     { id: "discoverable-on", group: "Adapter", label: "hci0: discoverable", run: adapterProperty("Discoverable", "b", "true") },
@@ -270,27 +274,28 @@ export const CONTROLS: readonly Row[] = [
     { id: "rfkill-hard-block", group: "Host", label: "rfkill: hard block hci0 (powered off)", run: { action: "rfkill", soft: false, hard: true } },
     { id: "rfkill-unblock", group: "Host", label: "rfkill: unblock hci0 (powered on)", run: { action: "rfkill", soft: false, hard: false } },
     {
-        id: "fail-connect",
+        id: "fail-device",
         group: "Faults",
-        label: "Fail the next Connect with",
-        device: true,
-        input: { kind: "select", options: BLUEZ_ERRORS },
-        run: bluezMock("/org/bluez", "FailNext", "ssss", "$device", "Connect", "$value", "Simulated by the dev panel"),
+        label: "Fail the device's next",
+        device: "picked",
+        inputs: { operation: { kind: "select", options: DEVICE_OPERATIONS }, error: ERROR_PICK },
+        run: failNext("$device"),
+    },
+    {
+        id: "fail-adapter",
+        group: "Faults",
+        label: "Fail its adapter's next",
+        device: "picked",
+        inputs: { operation: { kind: "select", options: ADAPTER_OPERATIONS }, error: ERROR_PICK },
+        run: failNext("$adapter"),
     },
     {
         id: "fail-pair",
         group: "Faults",
         label: "Fail the next Pair with",
-        device: true,
-        input: { kind: "select", options: BLUEZ_ERRORS },
-        run: bluezMock("/org/bluez", "FailNextPair", "ss", "$device", "$value"),
-    },
-    {
-        id: "fail-discovery",
-        group: "Faults",
-        label: "Fail the next StartDiscovery on hci0 with",
-        input: { kind: "select", options: BLUEZ_ERRORS },
-        run: bluezMock("/org/bluez", "FailNext", "ssss", ADAPTER, "StartDiscovery", "$value", "Simulated by the dev panel"),
+        device: "picked",
+        inputs: { error: ERROR_PICK },
+        run: bluezMock("/org/bluez", "FailNextPair", "ss", "$device", "$error"),
     },
     { id: "stop-container", group: "Session", label: "Stop the container", run: { action: "stop-container" } },
     { id: "restart-as-limited", group: "Session", label: "Restart as limited: no administrative access", run: { action: "restart-session", user: "limited" } },
@@ -341,7 +346,7 @@ export function needsOf(row: Row): Need[] {
 }
 
 /**
- * A busctl call with its placeholders filled from the panel's device pick and the row's input.
+ * A busctl call with its placeholders filled from the device the row acts on and its inputs' values.
  *
  * @throws {Error} a placeholder the fill does not cover
  */
@@ -354,8 +359,8 @@ export function fillCall(call: BusctlCall, fill: Fill): BusctlCall {
         values.set("$hci", basename(adapter));
         values.set("$address", device.slice("dev_".length).replaceAll("_", ":"));
     }
-    if (fill.value !== undefined) {
-        values.set("$value", fill.value);
+    for (const [name, value] of Object.entries(fill.values ?? {})) {
+        values.set(`$${name}`, value);
     }
 
     const substitute = (text: string): string => {

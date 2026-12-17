@@ -3,7 +3,8 @@
 What would drift silently: the enforcement of a non-empty armed PIN, which nothing else pins. The fake's other tests
 arm an empty value (test/unit/pairing/test_fake.py, test/e2e/pairing.spec.ts) and would stay green with the armed PIN
 ignored again, while the dev panel's row says 0000 pairs. The stored pin kind (SetPairingBehaviour) keeps its 0000,
-which the same instruction field carries.
+which the same instruction field carries. The DefaultAgent property the dev panel's incoming rows read follows the
+template's own moves of the default agent, which nothing but this property shows.
 
 Needs python-dbusmock, dbus-python and PyGObject, which the harness containers carry; a host without them skips.
 Run: uv run pytest test/unit/fake-bluez -q
@@ -19,11 +20,13 @@ from pathlib import Path
 
 try:
     import dbus
+    import dbus.mainloop.glib
     import gi
     from dbusmock import DBusTestCase, SpawnedMock
 
     gi.require_version("Gio", "2.0")
     from gi.repository import Gio, GLib
+    from test_devices import Signals
 
     MISSING = ""
 except ImportError as import_error:  # the containers have all three; elsewhere the class below skips
@@ -58,6 +61,12 @@ AGENT_XML = """
 PAIR_TIMEOUT_MS = 5000
 # One unpaired device per case, so a case never meets the pairing an earlier one left.
 ADDRESS_BLOCK = "AA:BB:CC:DD:EE:0"
+
+
+def default_agent_cleared(args: tuple) -> bool:
+    """A PropertiesChanged on org.bluez.Mock that carries DefaultAgent going empty."""
+
+    return args[0] == MOCK_IFACE and "DefaultAgent" in args[1] and str(args[1]["DefaultAgent"]) == ""
 
 
 class PinAgent:
@@ -132,7 +141,8 @@ class PinAgent:
         return outcome[0]
 
     def close(self) -> None:
-        self.bus.close_sync(None)
+        if not self.bus.is_closed():
+            self.bus.close_sync(None)
 
 
 @unittest.skipIf(dbus is None, f"needs python-dbusmock, dbus-python and PyGObject: {MISSING}")
@@ -141,6 +151,8 @@ class FakeBluezArmedPin(DBusTestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        # the signal recorder's receivers need dbus-python's GLib integration, set before any connection is made
+        dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
         cls.start_system_bus()
 
     def setUp(self) -> None:
@@ -162,6 +174,9 @@ class FakeBluezArmedPin(DBusTestCase):
         device = self.dbus_con.get_object(BLUEZ, path)
 
         return bool(dbus.Interface(device, PROPERTIES_IFACE).Get(DEVICE_IFACE, "Paired"))
+
+    def default_agent(self) -> str:
+        return str(self.properties.Get(MOCK_IFACE, "DefaultAgent"))
 
     def agent_calls(self) -> list[str]:
         """The mock's record of Agent1 calls, oldest first: "<method> <agent connection> <device>"."""
@@ -193,3 +208,25 @@ class FakeBluezArmedPin(DBusTestCase):
                 self.assertEqual(self.agent_calls()[-1], f"RequestPinCode {self.agent.bus.get_unique_name()} {path}")
                 self.assertEqual(str(self.properties.Get(MOCK_IFACE, "LastAgentReply")), f"RequestPinCode:{answer}")
                 self.assertEqual(self.paired(path), outcome is None)
+
+    def test_default_agent_follows_every_move_the_manager_makes(self) -> None:
+        manager = dbus.Interface(self.dbus_con.get_object(BLUEZ, MANAGER_PATH), AGENT_MANAGER_IFACE)
+        other = dbus.ObjectPath("/test/other_agent")
+
+        # the template makes the first agent registered the default; a second registration leaves it
+        self.assertEqual(self.default_agent(), AGENT_PATH)
+        manager.RegisterAgent(other, "NoInputNoOutput")
+        self.assertEqual(self.default_agent(), AGENT_PATH)
+
+        manager.RequestDefaultAgent(other)
+        self.assertEqual(self.default_agent(), str(other))
+
+        # the template hands the default to the last agent left
+        manager.UnregisterAgent(other)
+        self.assertEqual(self.default_agent(), AGENT_PATH)
+
+        # the agent's connection goes, as a closed page's does: the owner-change callback forgets it, and nobody is left
+        signals = Signals(self.dbus_con)
+        self.agent.close()
+        signals.wait("PropertiesChanged", MANAGER_PATH, default_agent_cleared)
+        self.assertEqual(self.default_agent(), "")

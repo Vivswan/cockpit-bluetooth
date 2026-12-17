@@ -64,30 +64,33 @@ export interface Battery1 {
     readonly Source?: string;
 }
 
-/** The suffixes BlueZ 5.50 to 5.87 put after org.bluez.Error. */
-export type BluezErrorSuffix =
-    | "AgentNotAvailable"
-    | "AlreadyConnected"
-    | "AlreadyExists"
-    | "AuthenticationCanceled"
-    | "AuthenticationFailed"
-    | "AuthenticationRejected"
-    | "AuthenticationTimeout"
-    | "BREDR.ProfileUnavailable"
-    | "Blocked"
-    | "Busy"
-    | "Canceled"
-    | "ConnectionAttemptFailed"
-    | "DoesNotExist"
-    | "Failed"
-    | "InProgress"
-    | "InvalidArguments"
-    | "NoSuchAdapter"
-    | "NotAuthorized"
-    | "NotAvailable"
-    | "NotConnected"
-    | "NotPermitted"
-    | "NotReady"
-    | "NotSupported"
-    | "Rejected"
-    | "Unsupported";
+/** The suffixes BlueZ 5.50 to 5.87 put after org.bluez.Error., as one list: the page maps each (errors.ts), the dev panel's fault rows offer each. */
+export const BLUEZ_ERROR_SUFFIXES = [
+    "AgentNotAvailable",
+    "AlreadyConnected",
+    "AlreadyExists",
+    "AuthenticationCanceled",
+    "AuthenticationFailed",
+    "AuthenticationRejected",
+    "AuthenticationTimeout",
+    "BREDR.ProfileUnavailable",
+    "Blocked",
+    "Busy",
+    "Canceled",
+    "ConnectionAttemptFailed",
+    "DoesNotExist",
+    "Failed",
+    "InProgress",
+    "InvalidArguments",
+    "NoSuchAdapter",
+    "NotAuthorized",
+    "NotAvailable",
+    "NotConnected",
+    "NotPermitted",
+    "NotReady",
+    "NotSupported",
+    "Rejected",
+    "Unsupported",
+] as const;
+
+export type BluezErrorSuffix = (typeof BLUEZ_ERROR_SUFFIXES)[number];

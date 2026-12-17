@@ -10,6 +10,8 @@ const BLUEZ = "org.bluez";
 const OBJECT_MANAGER = "org.freedesktop.DBus.ObjectManager";
 const DEVICE = "org.bluez.Device1";
 const ADAPTER = "org.bluez.Adapter1";
+const MANAGER = "/org/bluez";
+const BLUEZ_MOCK = "org.bluez.Mock";
 
 /** A row as the panel shows it: the table's row, and why it is disabled when it is. */
 export interface Control extends Row {
@@ -182,9 +184,17 @@ export function devicesIn(objects: Inventory): Device[] {
     return devices.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-/** The devices the fake has now, for the panel's picker: none while org.bluez is off the bus. */
-export async function devicesOf(exec: Exec): Promise<Device[]> {
-    return devicesIn((await inventory(exec)) ?? {});
+/** The fake's default agent: none registered, one by its path, or unavailable: no inventory to read it from (no container runs, org.bluez is off the bus) or no property in it. */
+export type DefaultAgent = { readonly kind: "none" } | { readonly kind: "agent"; readonly path: string } | { readonly kind: "unavailable" };
+
+/** The default agent in the fake's inventory: 20_pairing.py's DefaultAgent on /org/bluez, "" while none is registered; a read that found no such string is unavailable. */
+export function defaultAgentIn(objects: Inventory | undefined): DefaultAgent {
+    const data = objects?.[MANAGER]?.[BLUEZ_MOCK]?.DefaultAgent?.data;
+    if (typeof data !== "string") {
+        return { kind: "unavailable" };
+    }
+
+    return data === "" ? { kind: "none" } : { kind: "agent", path: data };
 }
 
 /** The adapters in an inventory, by name (hci0, hci1), in order. */

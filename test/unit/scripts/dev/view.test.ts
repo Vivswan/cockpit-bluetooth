@@ -5,16 +5,17 @@ import { expect, test } from "bun:test";
 
 import type { Control } from "../../../../scripts/dev/fake";
 import type { PanelState } from "../../../../scripts/dev/panel";
-import { type StateAnswer, type View, blockerOf, cockpitUrlOf, fetchState, headerOf, inputValueOf, mockLine, pressed, pressing, refreshesOn, withAnswer } from "../../../../scripts/dev/view";
+import { type StateAnswer, type View, blockerOf, cockpitUrlOf, fetchState, headerOf, inputKey, inputValueOf, mockLine, pressed, pressing, refreshesOn, withAnswer } from "../../../../scripts/dev/view";
 
-const RUNNING: PanelState = { cockpitPort: 9690, login: "demo / secret", phase: "running", user: "root", rows: [], devices: [{ path: "/org/bluez/hci0/dev_AA", alias: "Example Mouse" }] };
+const RUNNING: PanelState = { cockpitPort: 9690, login: "demo / secret", phase: "running", user: "root", rows: [], devices: [{ path: "/org/bluez/hci0/dev_AA", alias: "Example Mouse" }], defaultAgent: { kind: "none" } };
 const UP: View = { state: RUNNING, pending: undefined, ending: false, inputs: new Map() };
 /** What the lifecycle shows while it is at `phase` with nothing held. */
 const AT = (phase: PanelState["phase"]) => ({ phase, retryable: false, reason: undefined });
 const RUN = { action: "remove-devices" } as const;
-const FAULT: Control = { id: "fault", label: "Fault", group: "Faults", run: RUN, input: { kind: "select", options: ["none", "timeout", "refused"] } };
-const RSSI: Control = { id: "rssi", label: "RSSI", group: "Devices", run: RUN, input: { kind: "range", min: -100, max: 0 } };
-const REMOVE: Control = { id: "remove-device", label: "Remove", group: "Devices", run: RUN, device: true };
+const FAULT: Control = { id: "fault", label: "Fault", group: "Faults", run: RUN, inputs: { value: { kind: "select", options: ["none", "timeout", "refused"] } } };
+const RSSI: Control = { id: "rssi", label: "RSSI", group: "Devices", run: RUN, device: "each", inputs: { value: { kind: "range", min: -100, max: 0, start: -60 } } };
+const REMOVE: Control = { id: "remove-device", label: "Remove", group: "Devices", run: RUN, device: "picked" };
+const MOUSE = "/org/bluez/hci0/dev_AA";
 const STOP: Control = { id: "stop-container", label: "Stop the container", group: "Session", run: { action: "stop-container" } };
 const RESET: Control = { id: "devices-present", label: "Reset world", group: "Page states", run: { action: "reset-world" } };
 const EMPTY: Control = { id: "empty-list", label: "Empty list: every device goes", group: "Page states", run: RUN };
@@ -62,6 +63,10 @@ test.each([
     ["1700000000.123 RemoveDevice /org/bluez/hci0/dev_00_11_22_33_44_01", true],
     ['1700000000.123 SetAdapterProperty "hci0" "Powered" False', true],
     ["1700000000.123 emit /org/bluez/hci0 org.freedesktop.DBus.Properties.PropertiesChanged", true],
+    // the fake's bookkeeping moves on every bus event and agent answer (20_pairing.py); its default agent the panel shows
+    ['1700000000.123 emit /org/bluez org.freedesktop.DBus.Properties.PropertiesChanged "org.bluez.Mock" {"OwnerChangesSeen": 671} []', false],
+    ['1700000000.123 emit /org/bluez org.freedesktop.DBus.Properties.PropertiesChanged "org.bluez.Mock" {"LastAgentReply": "RequestPinCode:0000"} []', false],
+    ['1700000000.123 emit /org/bluez org.freedesktop.DBus.Properties.PropertiesChanged "org.bluez.Mock" {"DefaultAgent": "/org/cockpit/bluetooth/agent12"} []', true],
 ])("a mock-log line %j is a reason to fetch the state: %s", (line, worthy) => {
     expect(refreshesOn(mockLine(line).text)).toBe(worthy);
 });
@@ -135,10 +140,11 @@ test("a press answered 503 shows the end before the state refresh that follows i
     expect([view.ending, blockerOf(view, FAULT), shown.length]).toEqual([true, "the session is ending", 1]);
 });
 
-test.each<[string, Map<string, string>, Control, string | undefined]>([
-    ["a fault chosen before the press, kept", new Map([["fault", "refused"]]), FAULT, "refused"],
-    ["a chosen option the row no longer offers falls back to the row's own", new Map([["fault", "gone"]]), FAULT, "none"],
-    ["an RSSI set before the press, kept", new Map([["rssi", "-60"]]), RSSI, "-60"],
-])("input value: %s", (_name, inputs, row, value) => {
-    expect(inputValueOf({ ...UP, inputs }, row)).toBe(value);
+test.each<[string, Map<string, string>, Control, string | undefined, string | undefined]>([
+    ["a fault chosen before the press, kept", new Map([[inputKey(FAULT, "value"), "refused"]]), FAULT, undefined, "refused"],
+    ["a chosen option the row no longer offers falls back to the row's own", new Map([[inputKey(FAULT, "value"), "gone"]]), FAULT, undefined, "none"],
+    ["an RSSI set for the device, kept", new Map([[inputKey(RSSI, "value", MOUSE), "-30"]]), RSSI, MOUSE, "-30"],
+    ["an RSSI set for one device is not another's", new Map([[inputKey(RSSI, "value", MOUSE), "-30"]]), RSSI, "/org/bluez/hci0/dev_BB", "-60"],
+])("input value: %s", (_name, inputs, row, device, value) => {
+    expect(inputValueOf({ ...UP, inputs }, row, "value", device)).toBe(value);
 });

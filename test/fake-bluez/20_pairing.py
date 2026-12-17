@@ -16,6 +16,7 @@ to drive the page's pairing agent the way bluetoothd would:
     SimulateRelease()                      calls Agent1.Release on the default agent and forgets it, as a stopping bluetoothd does
     SetPairingBehaviour(os device, kind)   what a Pair on the device does when nothing is armed, until the device object is removed
     LastAgentReply (property, s)           "<method>:ok", "<method>:<value>" or "<method>:<error name>" of the latest agent answer
+    DefaultAgent (property, s)             the default agent's path, "" while none: what an incoming request would reach
     AgentCalls (property, as)              every Agent1 call made, oldest first: "<method> <agent connection> <device path>"
     OwnerChangesSeen (property, u)         NameOwnerChanged signals the agent receiver handled since the install: one per bus event
 
@@ -179,6 +180,11 @@ def install(bluez: DBusMockObject, objects: dict[str, DBusMockObject]) -> None:
     def set_last_reply(text: str) -> None:
         bluez.UpdateProperties(bluez_mock_iface, {"LastAgentReply": dbus.String(text)})
 
+    def publish_default_agent() -> None:
+        """The default agent as the manager has it now, for the dev panel's incoming rows; the template moves it on every manager call."""
+
+        bluez.UpdateProperties(bluez_mock_iface, {"DefaultAgent": dbus.String(bluez.default_agent or "")})
+
     def record_agent_call(method: str, sender: str, args: list[object]) -> None:
         device = str(args[0]) if args and isinstance(args[0], dbus.ObjectPath) else ""
         state["agent_calls"].append(f"{method} {sender} {device}".rstrip())
@@ -252,6 +258,7 @@ def install(bluez: DBusMockObject, objects: dict[str, DBusMockObject]) -> None:
         state["agents"].pop(sender, None)
         if path in bluez.agent_paths:
             unregister_template(bluez, path)
+            publish_default_agent()
 
         drop_agent_work((sender, path))
 
@@ -259,12 +266,14 @@ def install(bluez: DBusMockObject, objects: dict[str, DBusMockObject]) -> None:
 
     register_template = bluez.methods[agent_manager_iface]["RegisterAgent"][2]
     unregister_template = bluez.methods[agent_manager_iface]["UnregisterAgent"][2]
+    request_default_template = bluez.methods[agent_manager_iface]["RequestDefaultAgent"][2]
 
     @dbus.service.method(agent_manager_iface, in_signature="os", out_signature="", sender_keyword="sender")
     def register_agent(manager: DBusMockObject, agent_path: str, capability: str, sender: str | None = None) -> None:
         log_call(manager, register_agent, (agent_path, capability))
         register_template(manager, agent_path, capability)
         state["agents"][sender] = str(agent_path)
+        publish_default_agent()
 
     @dbus.service.method(agent_manager_iface, in_signature="o", out_signature="", sender_keyword="sender")
     def unregister_agent(manager: DBusMockObject, agent_path: str, sender: str | None = None) -> None:
@@ -272,6 +281,13 @@ def install(bluez: DBusMockObject, objects: dict[str, DBusMockObject]) -> None:
         unregister_template(manager, agent_path)
         state["agents"].pop(sender, None)
         drop_agent_work((sender, str(agent_path)))
+        publish_default_agent()
+
+    @dbus.service.method(agent_manager_iface, in_signature="o", out_signature="")
+    def request_default_agent(manager: DBusMockObject, agent_path: str) -> None:
+        log_call(manager, request_default_agent, (agent_path,))
+        request_default_template(manager, agent_path)
+        publish_default_agent()
 
     def on_name_owner_changed(name: str, _old_owner: str, new_owner: str) -> None:
         bus.pairing_owner_changes = getattr(bus, "pairing_owner_changes", 0) + 1
@@ -281,6 +297,7 @@ def install(bluez: DBusMockObject, objects: dict[str, DBusMockObject]) -> None:
 
     replace_method(bluez, agent_manager_iface, "RegisterAgent", register_agent)
     replace_method(bluez, agent_manager_iface, "UnregisterAgent", unregister_agent)
+    replace_method(bluez, agent_manager_iface, "RequestDefaultAgent", request_default_agent)
 
     # The receiver lives on the connection, which outlives a Reset; an earlier installation's goes before this one's,
     # so every bus event reaches one receiver and the count on the connection says how many handled it.
@@ -614,6 +631,7 @@ def install(bluez: DBusMockObject, objects: dict[str, DBusMockObject]) -> None:
         bluez_mock_iface,
         {
             "LastAgentReply": dbus.String(""),
+            "DefaultAgent": dbus.String(""),
             "AgentCalls": dbus.Array([], signature="s"),
             "OwnerChangesSeen": dbus.UInt32(0),
         },

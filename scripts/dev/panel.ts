@@ -1,20 +1,21 @@
-// The control panel's browser side: the table's rows as buttons, a click as one POST, the Cockpit page in a named
-// window that every "built" event re-navigates, and the two live logs over one websocket.
+// The control panel's browser side: the table's rows (rows.ts draws them), a press as one POST, the Cockpit page in a
+// named window that every "built" event re-navigates, and the two live logs over one websocket.
 import type { SessionUser } from "../../test/harness/container/session-user";
 import type { Phase, Shown } from "./container";
-import { basename } from "cockpit-path";
-import { GROUPS } from "./controls";
-import type { Control, Device } from "./fake";
+import type { Fill } from "./controls";
+import type { Control, DefaultAgent, Device } from "./fake";
 import { Refresher } from "./refresh";
-import { blockerOf, cockpitUrlOf, fetchState, headerOf, inputValueOf, mockLine, pressing, refreshesOn, withAnswer } from "./view";
+import { drawRows, type Panel } from "./rows";
+import { cockpitUrlOf, deviceName, fetchState, headerOf, mockLine, pressing, refreshesOn, withAnswer } from "./view";
 
 const WINDOW_NAME = "cockpit-bluetooth-dev";
 const MAX_LINES = 500;
 const RECONNECT_MS = { first: 500, cap: 8000 };
 const REFRESH_SOON_MS = 300;
 /** What the panel shows before any state was confirmed: nothing to act on. */
-const EMPTY_STATE: PanelState = { cockpitPort: 0, login: "", phase: "absent", user: undefined, rows: [], devices: [] };
+const EMPTY_STATE: PanelState = { cockpitPort: 0, login: "", phase: "absent", user: undefined, rows: [], devices: [], defaultAgent: { kind: "unavailable" } };
 // What view.ts draws from (state, pending, ending, inputs; its doc says what each is), plus the Cockpit window.
+// `inputs` is a Map on purpose: view.ts reads it as a ReadonlyMap, and rows.ts writes it through `setInput`.
 const view: { state: PanelState | undefined; cockpit: WindowProxy | null; pending: Shown | undefined; ending: boolean; inputs: Map<string, string> } = {
     state: undefined,
     cockpit: null,
@@ -28,7 +29,7 @@ function shown(): PanelState {
     return view.state ?? EMPTY_STATE;
 }
 
-/** What GET /api/state answers: the login as `user / password`; `user` is the session of a starting or running container. */
+/** What GET /api/state answers: the login as `user / password`; `user` is the session of a starting or running container; `defaultAgent` the fake's. */
 export interface PanelState {
     readonly cockpitPort: number;
     readonly login: string;
@@ -36,6 +37,7 @@ export interface PanelState {
     readonly user: SessionUser | undefined;
     readonly rows: readonly Control[];
     readonly devices: readonly Device[];
+    readonly defaultAgent: DefaultAgent;
 }
 
 /** What the websocket carries, server to panel. */
@@ -76,7 +78,7 @@ function renderHeader(): void {
 function renderDevices(): void {
     const select = byId<HTMLSelectElement>("device");
     const picked = select.value;
-    const options = shown().devices.map((device) => new Option(`${device.alias} (${basename(device.path)})`, device.path));
+    const options = shown().devices.map((device) => new Option(deviceName(device), device.path));
     select.replaceChildren(...options);
 
     if (shown().devices.some((device) => device.path === picked)) {
@@ -84,69 +86,18 @@ function renderDevices(): void {
     }
 }
 
-function inputElement(row: Control): HTMLInputElement | HTMLSelectElement | undefined {
-    if (row.input === undefined) {
-        return undefined;
-    }
-
-    // the value the developer set survives the re-render every refresh brings (view.ts keeps it by row ID)
-    const value = inputValueOf(view, row) ?? "";
-    if (row.input.kind === "select") {
-        const select = document.createElement("select");
-        select.replaceChildren(...row.input.options.map((option) => new Option(option)));
-        select.value = value;
-        return select;
-    }
-
-    const range = document.createElement("input");
-    range.type = "range";
-    range.min = String(row.input.min);
-    range.max = String(row.input.max);
-    range.value = value;
-    return range;
-}
-
-function rowElement(row: Control): HTMLElement {
-    const line = document.createElement("div");
-    line.className = "row";
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = row.label;
-    const input = inputElement(row);
-    const reason = blockerOf(view, row);
-    line.append(button);
-
-    if (input !== undefined) {
-        const shown = document.createElement("output");
-        shown.textContent = input.value;
-        input.addEventListener("input", () => {
-            shown.textContent = input.value;
-            view.inputs.set(row.id, input.value);
-        });
-        line.append(input, shown);
-    }
-
-    if (reason !== undefined) {
-        button.disabled = true;
-        const note = document.createElement("small");
-        note.textContent = reason;
-        line.append(note);
-    }
-
-    button.addEventListener("click", () => void press(row, input?.value));
-
-    return line;
+/** What rows.ts draws on: the view, the header's device pick, and the panel's two reactions to a row. */
+function panelOf(): Panel {
+    return {
+        view,
+        picked: () => byId<HTMLSelectElement>("device").value,
+        setInput: (key, value) => void view.inputs.set(key, value),
+        press: ({ row, fill }) => void press(row, fill),
+    };
 }
 
 function renderRows(): void {
-    const sections = GROUPS.map((group) => {
-        const section = document.createElement("section");
-        const heading = document.createElement("h2");
-        heading.textContent = group;
-        section.append(heading, ...shown().rows.filter((row) => row.group === group).map(rowElement));
-        return section;
-    });
-    byId("controls").replaceChildren(...sections);
+    drawRows(byId("controls"), shown(), panelOf());
 }
 
 function render(): void {
@@ -170,20 +121,11 @@ const refreshes = new Refresher(
     { first: RECONNECT_MS.first, cap: RECONNECT_MS.cap, soon: REFRESH_SOON_MS },
 );
 
-/** One press: the row's id with the device picked and the input's value; the reply lands in the log over the socket. */
-async function press(row: Control, value: string | undefined): Promise<void> {
-    const body: Record<string, string> = {};
-    if (row.device === true) {
-        body.device = byId<HTMLSelectElement>("device").value;
-    }
-
-    if (value !== undefined) {
-        body.value = value;
-    }
-
+/** One press: the row's id with what fills it (rows.ts gathered the device and the inputs); the reply lands in the log over the socket. */
+async function press(row: Control, fill: Fill): Promise<void> {
     // one guarded request; whatever it came to, the state is fetched once after it (a refresh like any other, stale
     // once a newer one began), the press never repeated; the press's own answer is shown as it comes
-    const post = () => fetch(`/api/call/${row.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const post = () => fetch(`/api/call/${row.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fill) });
     await pressing(row.label, post, () => refreshes.fetch(), {
         current: () => view,
         show: (next, line) => {

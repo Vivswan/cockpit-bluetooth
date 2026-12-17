@@ -1,10 +1,11 @@
 /// <reference types="bun" />
 // The two busctl output shapes the panel reads, which nothing in the repository enforces: the introspect table's
-// columns, and --json=short's GetManagedObjects; and the reason text a row shows for a method the fake lacks.
+// columns, and --json=short's GetManagedObjects (the devices, and the fake's own DefaultAgent on /org/bluez); and
+// the reason text a row shows for a method the fake lacks.
 import { expect, test } from "bun:test";
 
 import { type BusctlCall, CONTROLS, type Row } from "../../../../scripts/dev/controls";
-import { type Exec, busctlArgv, commandName, controlsOffered, devicesOf, membersOf, offeredMethods } from "../../../../scripts/dev/fake";
+import { type Exec, busctlArgv, commandName, controlsOffered, defaultAgentIn, devicesIn, inventory, membersOf, offeredMethods } from "../../../../scripts/dev/fake";
 import type { Outcome } from "../../../../scripts/dev/util";
 
 const INTROSPECT_TABLE = `NAME                                TYPE      SIGNATURE RESULT/VALUE FLAGS
@@ -21,7 +22,7 @@ const MANAGED_OBJECTS = JSON.stringify({
     type: "a{oa{sa{sv}}}",
     data: [
         {
-            "/org/bluez": { "org.bluez.AgentManager1": {} },
+            "/org/bluez": { "org.bluez.AgentManager1": {}, "org.bluez.Mock": { DefaultAgent: { type: "s", data: "/org/cockpit/bluetooth/agent12" } } },
             "/org/bluez/hci0": { "org.bluez.Adapter1": { Alias: { type: "s", data: "Test box" }, Powered: { type: "b", data: true } } },
             "/org/bluez/hci0/dev_00_11_22_33_44_02": { "org.bluez.Device1": { Alias: { type: "s", data: "Example Headset" } } },
             "/org/bluez/hci0/dev_00_11_22_33_44_01": { "org.bluez.Device1": { Alias: { type: "s", data: "Example Keyboard" } } },
@@ -82,7 +83,7 @@ test("a call without arguments passes busctl no signature, and `--` keeps a nega
     const device = "/org/bluez/hci0/dev_00_11_22_33_44_01";
 
     expect(busctlArgv(reset, {})).toEqual(["busctl", "--system", "--", "call", "org.bluez", "/", "org.freedesktop.DBus.Mock", "Reset"]);
-    expect(busctlArgv(row("set-rssi").run as BusctlCall, { device, value: "-60" })).toEqual([
+    expect(busctlArgv(row("set-rssi").run as BusctlCall, { device, values: { value: "-60" } })).toEqual([
         "busctl",
         "--system",
         "--",
@@ -111,14 +112,22 @@ test("an object of a bus name nobody owns offers nothing; an owned name's intros
     await expect(offeredMethods(busctlAnswering({}), rows)).rejects.toThrow("busctl list failed");
 });
 
-test("--json's GetManagedObjects, variants as {type, data}, yields the Device1 objects in path order; no org.bluez, none; a failure propagates", async () => {
-    expect(await devicesOf(busctlAnswering({ list: ok(OWNERS), call: ok(MANAGED_OBJECTS) }))).toEqual([
-        { path: "/org/bluez/hci0/dev_00_11_22_33_44_01", alias: "Example Keyboard" },
-        { path: "/org/bluez/hci0/dev_00_11_22_33_44_02", alias: "Example Headset" },
+test("--json's GetManagedObjects, variants as {type, data}, yields the Device1 objects in path order and the fake's default agent; no org.bluez, no inventory; a failure propagates", async () => {
+    const objects = await inventory(busctlAnswering({ list: ok(OWNERS), call: ok(MANAGED_OBJECTS) }));
+    expect([devicesIn(objects ?? {}), defaultAgentIn(objects)]).toEqual([
+        [
+            { path: "/org/bluez/hci0/dev_00_11_22_33_44_01", alias: "Example Keyboard" },
+            { path: "/org/bluez/hci0/dev_00_11_22_33_44_02", alias: "Example Headset" },
+        ],
+        { kind: "agent", path: "/org/cockpit/bluetooth/agent12" },
     ]);
-    expect(await devicesOf(busctlAnswering({ list: ok(JSON.stringify([{ name: "org.freedesktop.DBus" }])) }))).toEqual([]);
-    await expect(devicesOf(busctlAnswering({ list: ok(OWNERS), call: ENGINE_FAILURE }))).rejects.toThrow("GetManagedObjects failed");
-    await expect(devicesOf(busctlAnswering({}))).rejects.toThrow("busctl list failed");
+    // the empty string the fake publishes while no agent is registered is none; a property that is not there is a read that failed, never a confirmed none; no inventory (org.bluez off the bus) reads the same
+    expect(defaultAgentIn({ "/org/bluez": { "org.bluez.Mock": { DefaultAgent: { type: "s", data: "" } } } })).toEqual({ kind: "none" });
+    expect(defaultAgentIn({ "/org/bluez": { "org.bluez.AgentManager1": {} } })).toEqual({ kind: "unavailable" });
+    const released = await inventory(busctlAnswering({ list: ok(JSON.stringify([{ name: "org.freedesktop.DBus" }])) }));
+    expect([released, defaultAgentIn(released)]).toEqual([undefined, { kind: "unavailable" }]);
+    await expect(inventory(busctlAnswering({ list: ok(OWNERS), call: ENGINE_FAILURE }))).rejects.toThrow("GetManagedObjects failed");
+    await expect(inventory(busctlAnswering({}))).rejects.toThrow("busctl list failed");
 });
 
 // The name the session's ledger shows for a command still running at shutdown: what it does, not where it starts.

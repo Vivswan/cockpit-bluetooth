@@ -183,7 +183,7 @@ export async function runAction(actor: Actor, row: ActionRow): Promise<void> {
             // every adapter present, not hci0 alone: the page's "no adapter" state needs all of them gone
             const [remove] = callsOf(row);
             for (const adapter of adaptersIn(await present(actor))) {
-                await call(actor, remove, { value: adapter });
+                await call(actor, remove, { values: { value: adapter } });
             }
             return;
         }

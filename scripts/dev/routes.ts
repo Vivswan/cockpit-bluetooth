@@ -9,7 +9,7 @@ import { describe } from "../../test/harness/describe";
 import { type Actor, Refusal, call, runAction } from "./actions";
 import type { HarnessContainer } from "./container";
 import { CONTROLS, type Fill, isAction, sessionBlocker } from "./controls";
-import { type Control, controlsOffered, devicesOf, offeredMethods } from "./fake";
+import { type Control, controlsOffered, defaultAgentIn, devicesIn, inventory, offeredMethods } from "./fake";
 import type { PanelEvent, PanelState } from "./panel";
 import type { Session } from "./session";
 
@@ -113,6 +113,13 @@ function controlsNow(world: World): Control[] {
     });
 }
 
+/** The first name in `values` the row declares no input of: a placeholder the route derives from the device pick (device, adapter, hci, address), or any other, which must never reach a call. */
+function undeclaredValue(row: Control, fill: Fill): string | undefined {
+    const declared = new Set(Object.keys(row.inputs ?? {}));
+
+    return Object.keys(fill.values ?? {}).find((name) => !declared.has(name));
+}
+
 async function press(world: World, id: string, fill: Fill): Promise<Response> {
     const row = controlsNow(world).find((control) => control.id === id);
     if (row === undefined) {
@@ -121,6 +128,11 @@ async function press(world: World, id: string, fill: Fill): Promise<Response> {
 
     if (row.disabled !== undefined) {
         return new Response(row.disabled, { status: 409 });
+    }
+
+    const stray = undeclaredValue(row, fill);
+    if (stray !== undefined) {
+        return new Response(`values names ${JSON.stringify(stray)}, which ${id} has no input of`, { status: 400 });
     }
 
     try {
@@ -155,14 +167,18 @@ async function fillOf(request: Request): Promise<Fill | undefined> {
     return body as Fill;
 }
 
+/** The state the panel draws from; the fake's objects are read once, while a container runs (none while org.bluez is off the bus). */
 async function stateOf(world: World): Promise<PanelState> {
+    const objects = world.harness.phase === "running" ? await inventory(world.exec) : undefined;
+
     return {
         cockpitPort: world.cockpitPort,
         login: world.login,
         phase: world.harness.phase,
         user: world.harness.user,
         rows: controlsNow(world),
-        devices: world.harness.phase === "running" ? await devicesOf(world.exec) : [],
+        devices: devicesIn(objects ?? {}),
+        defaultAgent: defaultAgentIn(objects),
     };
 }
 
@@ -202,7 +218,7 @@ export async function route(world: World, request: Request, server: Pick<Server<
     if (pressed !== null && request.method === "POST") {
         const fill = await fillOf(request);
         if (fill === undefined) {
-            return new Response("the body is a JSON object: {device?, value?}", { status: 400 });
+            return new Response("the body is a JSON object: {device?, values?}", { status: 400 });
         }
 
         return press(world, pressed[1], fill);

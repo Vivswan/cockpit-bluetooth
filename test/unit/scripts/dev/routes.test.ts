@@ -1,5 +1,7 @@
 // The panel's server side driven as the browser and a probe drive it, over a session on the fake engine: the static
-// alive route, the API refused once the shutdown began, and the start-up discovery that yields to the session's end.
+// alive route, the API refused once the shutdown began, the start-up discovery that yields to the session's end, and
+// a press whose values name anything but the row's own inputs refused before any call (a "device" among the values
+// would otherwise overwrite the placeholder the device pick fills).
 import { expect, test } from "bun:test";
 
 import type { Shown } from "../../../../scripts/dev/container";
@@ -93,10 +95,36 @@ test("a removal row with org.bluez off the bus, and a power-on under a blocked s
 
 const SERVER = { upgrade: () => false };
 
-/** A press of `id` with an empty body, as the panel sends it. */
-function post(id: string): Request {
-    return new Request(`http://panel/api/call/${id}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+/** A press of `id` with the body given, as the panel sends it (empty by default). */
+function post(id: string, body: object = {}): Request {
+    return new Request(`http://panel/api/call/${id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 }
+
+const KEYBOARD = "/org/bluez/hci0/dev_00_11_22_33_44_01";
+const HEADSET = "/org/bluez/hci0/dev_00_11_22_33_44_02";
+const PICKS = { operation: "Connect", error: "org.bluez.Error.Busy" };
+
+// fillCall fills `$<name>` for every name in `values` after the device's own placeholders, so a "device" among them
+// would send the call to another device than the one picked; the route lets only the row's declared names through
+test.each([
+    ["the device pick overridden from the body", { device: KEYBOARD, values: { ...PICKS, device: HEADSET } }, 400, `values names "device", which fail-device has no input of`, []],
+    ["a name the row has no input of", { device: KEYBOARD, values: { ...PICKS, bogus: "x" } }, 400, `values names "bogus", which fail-device has no input of`, []],
+    ["the declared names alone", { device: KEYBOARD, values: PICKS }, 200, "ok", [`FailNext ssss ${KEYBOARD} Connect org.bluez.Error.Busy Simulated by the dev panel`]],
+])("a press with %s: the answer, and the calls made", async (_name, body, status, text, calls) => {
+    const made: string[] = [];
+    using over = worldOver(async (argv) => {
+        if (argv.includes("call")) made.push(argv.slice(argv.indexOf("call") + 4).join(" "));
+        return { status: 0, stdout: argv.includes("list") ? JSON.stringify([{ name: "org.bluez" }]) : "", stderr: "" };
+    });
+    const { world, session, fake } = over;
+    await up(fake, session.harness);
+    world.controls = CONTROLS;
+    world.startup = "done";
+
+    const answer = await route(world, post("fail-device", body), SERVER);
+
+    expect([answer?.status, await answer?.text(), made]).toEqual([status, text, calls]);
+});
 
 /**
  * The restart to the limited user pressed on a discovered world with `first` running, taken as far as the

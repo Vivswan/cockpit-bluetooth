@@ -152,12 +152,14 @@ test.each(CONTROLS.filter((row) => callsOf(row).length > 0))("$id: every call's 
 test.each(CONTROLS.flatMap((row) => (isAction(row.run) ? [] : [{ ...row, run: row.run }])))("$id: its placeholders are the ones its columns promise", (row) => {
     const call = row.run;
     const tokens = [call.path, ...call.args].filter((text) => text.startsWith("$"));
-    const unknown = tokens.filter((token) => !DEVICE_TOKENS.has(token) && token !== "$value");
+    const inputs = Object.keys(row.inputs ?? {}).map((name) => `$${name}`);
+    const unknown = tokens.filter((token) => !DEVICE_TOKENS.has(token) && !inputs.includes(token));
 
     expect(unknown).toEqual([]);
-    expect(tokens.some((token) => DEVICE_TOKENS.has(token))).toBe(row.device === true);
-    expect(tokens.includes("$value")).toBe(row.input !== undefined);
+    expect(tokens.some((token) => DEVICE_TOKENS.has(token))).toBe(row.device !== undefined);
+    expect(inputs.filter((name) => !tokens.includes(name))).toEqual([]);
 });
+
 
 test("every group of the panel has a row, and every id is unique", () => {
     const empty = GROUPS.filter((group) => !CONTROLS.some((row) => row.group === group));
@@ -178,7 +180,7 @@ describe("a device pick fills every device placeholder from BlueZ's path scheme,
     };
 
     test("filled", () => {
-        expect(fillCall(call, { device: DEVICE, value: "7" })).toEqual({
+        expect(fillCall(call, { device: DEVICE, values: { value: "7" } })).toEqual({
             ...call,
             path: "/org/bluez/hci0",
             args: [DEVICE, "hci0", "AA:BB:CC:DD:EE:01", "7"],
@@ -186,7 +188,7 @@ describe("a device pick fills every device placeholder from BlueZ's path scheme,
     });
 
     test("a placeholder without a pick is refused, not sent as text", () => {
-        expect(() => fillCall(call, { value: "7" })).toThrow("pick a device first");
+        expect(() => fillCall(call, { values: { value: "7" } })).toThrow("pick a device first");
         expect(() => fillCall(call, { device: "/org/bluez/hci0" })).toThrow("not a device path");
     });
 });

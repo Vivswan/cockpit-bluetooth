@@ -7,7 +7,7 @@ import { Refresher } from "../../../../scripts/dev/refresh";
 import type { StateAnswer } from "../../../../scripts/dev/view";
 
 const FAILED: StateAnswer = { kind: "failure", line: "! state: TypeError: Failed to fetch" };
-const STATE: StateAnswer = { kind: "state", state: { cockpitPort: 9690, login: "demo / secret", phase: "running", user: "root", rows: [], devices: [] } };
+const STATE: StateAnswer = { kind: "state", state: { cockpitPort: 9690, login: "demo / secret", phase: "running", user: "root", rows: [], devices: [], defaultAgent: { kind: "none" } } };
 const DELAYS = { first: 500, cap: 2000, soon: 300 };
 
 // fake timers are this file's alone: a later file in the same process must not inherit them

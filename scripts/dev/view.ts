@@ -1,13 +1,18 @@
 // The control panel's view: what panel.ts draws, computed from what the browser side knows; pure, so the gates and
 // the texts are tested without a DOM.
+import { basename } from "cockpit-path";
+
 import type { Shown } from "./container";
-import { isAction, sessionBlocker } from "./controls";
-import type { Control } from "./fake";
+import { isAction, type Row, sessionBlocker } from "./controls";
+import type { Control, Device } from "./fake";
 import type { PanelState } from "./panel";
 
 // the bus reads the panel and the page make themselves (the state fetch's GetManagedObjects, the page's property
 // reads, introspection): a mock-log line naming one changed nothing, so it is no reason to fetch the state again
 const READS = new Set(["GetManagedObjects", "Get", "GetAll", "Introspect", "Ping", "GetMachineId"]);
+// the fake's own bookkeeping on /org/bluez (20_pairing.py), changed by every bus event and agent answer and shown by
+// nothing in the panel: a refresh on each would chase the panel's own reads
+const BOOKKEEPING = /PropertiesChanged "org\.bluez\.Mock" \{"(?:OwnerChangesSeen|AgentCalls|LastAgentReply)": /;
 
 /** A mock-log line as dbusmock writes it, `<seconds>.<ms> <method><args>`, parsed once for the display and the classifier: its seconds (none on a line without the stamp) and the text after them. */
 export function mockLine(line: string): { readonly seconds: number | undefined; readonly text: string } {
@@ -16,11 +21,11 @@ export function mockLine(line: string): { readonly seconds: number | undefined; 
     return stamped === null ? { seconds: undefined, text: line } : { seconds: Number(stamped[1]), text: stamped[2] ?? "" };
 }
 
-/** Whether a mock-log line's text (after its stamp, as `mockLine` gives it) is a reason to fetch the state again: anything but a read is. */
+/** Whether a mock-log line's text (after its stamp, as `mockLine` gives it) is a reason to fetch the state again: anything but a read or the fake's bookkeeping is. */
 export function refreshesOn(text: string): boolean {
     const method = /^\w+/.exec(text)?.[0] ?? "";
 
-    return !READS.has(method);
+    return !READS.has(method) && !BOOKKEEPING.test(text);
 }
 
 /** A request the panel made: the server's answer, its body read when it could be (the status stands either way), or what failed before an answer came. */
@@ -111,7 +116,7 @@ export async function pressed(post: () => Promise<Pick<Response, "ok" | "status"
 
 /**
  * What the panel knows: the last state confirmed by GET /api/state (none before the first), the phase the socket
- * announced since it, whether the session answered its end, and the input values the developer set, by row ID.
+ * announced since it, whether the session answered its end, and the input values the developer set, by `inputKey`.
  */
 export interface View {
     readonly state: PanelState | undefined;
@@ -139,6 +144,11 @@ export function headerOf(view: View): { readonly login: string; readonly session
     return { login: state === undefined ? "" : `log in as ${state.login}`, session: `${current}${view.ending ? "; the session is ending" : ""}` };
 }
 
+/** A device as the panel names it, in the header's pick and over its block: its alias, then its path's last segment. */
+export function deviceName(device: Device): string {
+    return `${device.alias} (${basename(device.path)})`;
+}
+
 /** The Cockpit URL on the host the panel was reached by (a port forward and a direct visit both work); none before a confirmed state supplied the port. */
 export function cockpitUrlOf(hostname: string, state: PanelState | undefined): string | undefined {
     return state === undefined ? undefined : `http://${hostname}:${state.cockpitPort}/bluetooth`;
@@ -158,7 +168,7 @@ export function blockerOf(view: View, row: Control): string | undefined {
         return row.disabled;
     }
 
-    if (row.device === true && (view.state?.devices.length ?? 0) === 0) {
+    if (row.device !== undefined && (view.state?.devices.length ?? 0) === 0) {
         return "no device to act on";
     }
 
@@ -189,18 +199,24 @@ function pendingBlocker(pending: Shown, row: Control): string | undefined {
     return `the container is ${phase} now${reason === undefined ? "" : `: ${reason}`}; its state is on its way`;
 }
 
-/** The value the row's input shows: the one the developer set, while the row still offers it, else the row's own (a range's maximum, a select's first option); none for a row without an input. */
-export function inputValueOf(view: View, row: Control): string | undefined {
-    if (row.input === undefined) {
+/** Where a row's input keeps the value the developer set: by row and input name, and by device for a row that repeats under each. */
+export function inputKey(row: Pick<Row, "id">, name: string, device?: string): string {
+    return device === undefined ? `${row.id} ${name}` : `${row.id} ${name} ${device}`;
+}
+
+/** The value the row's named input shows: the one the developer set, while the row still offers it, else the row's own (a slider's start, a pick's first option); none for an input the row lacks. */
+export function inputValueOf(view: View, row: Control, name: string, device?: string): string | undefined {
+    const input = row.inputs?.[name];
+    if (input === undefined) {
         return undefined;
     }
 
-    const set = view.inputs.get(row.id);
-    if (row.input.kind === "select") {
-        return set !== undefined && row.input.options.includes(set) ? set : row.input.options[0];
+    const set = view.inputs.get(inputKey(row, name, device));
+    if (input.kind === "select") {
+        return set !== undefined && input.options.includes(set) ? set : input.options[0];
     }
 
-    return set ?? String(row.input.max);
+    return set ?? String(input.start);
 }
 
 /** The answer of a request, as the panel's fetch gives it. */
