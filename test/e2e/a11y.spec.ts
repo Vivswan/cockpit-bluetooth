@@ -234,8 +234,8 @@ test("the drawer's profile actions, their retry and the wake switch wait while t
     await expect(retry).toBeVisible();
 
     mock.harness("ArmNextPair", "sss", tabletPath, "DisplayPasskey", "654321");
-    // The open drawer covers the row's action column at this viewport, so the click is dispatched to the Pair button;
-    // the gate behind it is what this pins, not the pointer path.
+    // The click is dispatched to the Pair button, as the drawer's own controls take theirs here: the gate behind it
+    // is what this pins, not the pointer path.
     await nameButton(frame, PAIRING_TABLET)
         .locator("xpath=ancestor::tr")
         .locator('[data-action="pair"]')

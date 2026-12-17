@@ -388,9 +388,10 @@ export function DeviceDetails({
     }, [open, selection]);
 
     // The panel element stays mounted, so PatternFly animates it open; its contents are keyed by path, so another
-    // device starts with no action state of the last, and with Advanced folded.
+    // device starts with no action state of the last, and with Advanced folded. Inline, the panel takes its width from
+    // the list from PatternFly's md width up, the same width under which the table stacks; narrower, it overlays.
     return (
-        <Drawer isExpanded={shown !== null}>
+        <Drawer isExpanded={shown !== null} isInline>
             <DrawerContent
                 panelContent={
                     <DrawerPanelContent data-testid="device-details" widths={{ default: "width_33" }}>

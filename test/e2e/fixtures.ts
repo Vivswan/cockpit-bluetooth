@@ -193,6 +193,11 @@ export function leftOf(element: Locator): Promise<number> {
     return element.evaluate((node) => node.getBoundingClientRect().left);
 }
 
+/** An element's right edge in the page frame's own coordinates. */
+export function rightOf(element: Locator): Promise<number> {
+    return element.evaluate((node) => node.getBoundingClientRect().right);
+}
+
 /** An element's vertical centre in the page frame's own coordinates. */
 export function centreY(element: Locator): Promise<number> {
     return element.evaluate((node) => node.getBoundingClientRect().y + node.getBoundingClientRect().height / 2);

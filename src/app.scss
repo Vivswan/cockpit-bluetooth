@@ -17,7 +17,8 @@
     user-select: all;
 }
 
-/* PatternFly's overlay drawer lays the panel out past the pane and slides it back by a transform; a focus inside it would scroll a hidden-overflow main. */
+/* PatternFly lays the drawer's panel out past the pane, closed (and open, under the md width, where it overlays), and
+   slides it by a transform; a focus inside it would scroll a hidden-overflow main. */
 .bluetooth-page .pf-v6-c-drawer__main {
     overflow: clip;
 }

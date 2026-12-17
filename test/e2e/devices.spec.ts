@@ -13,6 +13,7 @@ import {
     expectNoHorizontalScroll,
     leftOf,
     pageFrame,
+    rightOf,
     rowsOf,
     skipOnReal,
     test,
@@ -46,6 +47,8 @@ const SELF_NAMED = "AA:BB:CC:DD:EE:11";
 const UNNAMED = Array.from({ length: 20 }, (_, i) => `AA:BB:CC:DD:F0:${(i + 1).toString(16).padStart(2, "0")}`);
 // The frame is narrower than PatternFly's md breakpoint: the panel takes the whole width and the table stacks
 const NARROW = { width: 900, height: 800 };
+// A wide frame: the panel takes a third of the drawer beside the table, which keeps its columns
+const WIDE = { width: 2000, height: 1000 };
 
 test.describe.configure({ mode: "serial" });
 skipOnReal("the fixture set is the fake's");
@@ -369,10 +372,10 @@ test("Forget asks with the address, Cancel focused, then removes the device; an 
     await expect(rows).toHaveCount(FIXTURE_ROWS - 2);
 });
 
-// PatternFly's drawer is an overlay: the panel is laid out past the list and slid over it. Focusing its title during
-// the slide once scrolled the hidden-overflow row around both by the panel's width, and the list stayed shifted off
-// the left edge after the drawer closed; the row is overflow: clip now, and this opens the drawer the way the row
-// did, twice per width, with the list at its widest.
+// PatternFly lays the closed panel out past the list and slides it in by a transform (over the list under the md
+// width, beside it from there). Focusing its title during the slide once scrolled the hidden-overflow row around
+// both by the panel's width, and the list stayed shifted off the left edge after the drawer closed; the row is
+// overflow: clip now, and this opens the drawer the way the row did, twice per width, with the list at its widest.
 test("the details drawer, opened and reopened at two widths, scrolls nothing sideways and keeps the card and the names in view", async ({
     page,
     mock,
@@ -400,6 +403,58 @@ test("the details drawer, opened and reopened at two widths, scrolls nothing sid
 
     await openTwiceAndCheck();
     await atViewport(page, NARROW, openTwiceAndCheck);
+});
+
+/** Waits for the open panel's slide to end: its right edge meets the list area's, where the expanded panel rests. */
+async function panelSettled(frame: FrameLocator, panel: Locator): Promise<void> {
+    const areaRight = await rightOf(frame.getByTestId("host-state"));
+    await expect.poll(() => rightOf(panel)).toBe(areaRight);
+}
+
+/** Of the device's Status and actions cells, Power and Scan, those whose right edge passes the open panel's left edge. */
+async function coveredByPanel(frame: FrameLocator, panel: Locator, device: Locator): Promise<string[]> {
+    const panelLeft = await leftOf(panel);
+    const parts: readonly (readonly [name: string, element: Locator])[] = [
+        ["status", device.getByTestId("device-status")],
+        ["actions", device.locator("td").last()],
+        ["power", toggleOf(frame.getByTestId("adapter-card").locator('[data-action="power"]'))],
+        ["scan", frame.getByTestId("scan-bar").locator('[data-action="scan"]')],
+    ];
+    const covered: string[] = [];
+    for (const [name, element] of parts) {
+        if ((await rightOf(element)) > panelLeft) covered.push(name);
+    }
+
+    return covered;
+}
+
+// Open over the list, the panel covered the actions column, Power and Scan whole, their right edges 288 px past its
+// left edge at 1280 and 525 at 2000, and 10 then 247 px of Status. Inline from PatternFly's md width, under which the
+// table stacks, the list gives the panel its width instead; the stacked list at 900 keeps the overlay.
+test("the open drawer sits beside the table at 1280 and 2000, covering no cell, Power or Scan; at 900 it overlays the stacked list", async ({
+    page,
+}) => {
+    const frame = pageFrame(page);
+    const device = deviceRow(page, LONG_NAMED);
+    const panel = frame.getByTestId("device-details");
+    const card = frame.getByTestId("adapter-card");
+    const beside = async (): Promise<void> => {
+        await openDetails(frame, device);
+        await panelSettled(frame, panel);
+        expect(await coveredByPanel(frame, panel, device)).toEqual([]);
+        await closeDetails(frame);
+    };
+
+    await beside();
+    await atViewport(page, WIDE, beside);
+    await atViewport(page, NARROW, async () => {
+        await openDetails(frame, device);
+        await panelSettled(frame, panel);
+        expect(await leftOf(panel)).toBe(await leftOf(card));
+        expect(await rightOf(panel)).toBe(await rightOf(card));
+        expect(await coveredByPanel(frame, panel, device)).toEqual(["status", "actions", "power", "scan"]);
+        await closeDetails(frame);
+    });
 });
 
 test("Details lists the services without a button; Advanced opens folded, then one Disconnect per service BlueZ connects alone", async ({
