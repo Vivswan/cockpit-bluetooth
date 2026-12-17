@@ -20,9 +20,10 @@
     gap: var(--pf-t--global--spacer--sm);
 }
 
-/* A row's main action button holds every label it can show, stacked in one grid cell: it is as wide as the widest
-   label in the locale's font whatever the device's state, so the buttons line up down a card. The labels not in
-   force are out of sight here and, by their aria-hidden, out of the accessibility tree. */
+/* A row's main action button holds the labels a row shows at rest, stacked in one grid cell: every idle row's button
+   is as wide as the widest of them in the locale's font, so the buttons line up down a card; a row offering Cancel
+   pairing is as wide as that label. The labels not in force are out of sight here and, by their aria-hidden, out of
+   the accessibility tree. */
 .bluetooth-page .main-action {
     display: inline-grid;
     justify-items: center;

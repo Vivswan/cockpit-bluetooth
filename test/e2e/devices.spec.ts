@@ -136,7 +136,7 @@ test("the fixture set fills both cards, connected first then by name; Scan is th
     await expect(paired.nth(2)).toHaveAttribute("data-address", SPEAKER);
 });
 
-// The main button holds every label it can show and sizes itself by the widest; its name is the shown label alone.
+// The main button holds the labels a row shows at rest and sizes itself by the widest; its name is the shown label alone.
 test("a row says what its device is doing and offers the next step, by name", async ({ page }) => {
     const keyboard = deviceRow(page, KEYBOARD);
     await expect(keyboard.getByTestId("device-status")).toContainText("Connected");

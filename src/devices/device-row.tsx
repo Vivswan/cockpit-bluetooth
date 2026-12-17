@@ -219,7 +219,12 @@ function NameCell({
     );
 }
 
-/** The actions cell: the main button, holding every main-action label with the one in force shown, and the menu. */
+/**
+ * The actions cell: the main button and the menu. The button holds the labels a row shows at rest, the one in force
+ * shown, so every idle row's button is as wide as the widest of them; Cancel pairing joins only while the row offers
+ * it, and the button takes its width for that time, since sizing every button to it leaves the paired table no room
+ * beside the open drawer at 1280.
+ */
 function ActionsCell({
     busy,
     main,
@@ -237,11 +242,13 @@ function ActionsCell({
                 <FlexItem>
                     <Button variant="secondary" isDisabled={busy} onClick={onMain} data-action={main}>
                         <span className="main-action">
-                            {Object.entries(MAIN_ACTION_LABELS).map(([action, label]) => (
-                                <span key={action} {...(action !== main && { "aria-hidden": true })}>
-                                    {label}
-                                </span>
-                            ))}
+                            {Object.entries(MAIN_ACTION_LABELS)
+                                .filter(([action]) => action === main || action !== "cancel-pairing")
+                                .map(([action, label]) => (
+                                    <span key={action} {...(action !== main && { "aria-hidden": true })}>
+                                        {label}
+                                    </span>
+                                ))}
                         </span>
                     </Button>
                 </FlexItem>
