@@ -15,9 +15,12 @@ import {
     type Attached,
     CONTAINER_LOG,
     containerGone,
+    endedOf,
+    endOf,
     keepLog,
     LOG_TAIL_LINES,
     logTail,
+    onEnd,
     problemsOf,
     startCaptured,
     stopContainer,
@@ -526,4 +529,23 @@ test("readiness: the probe ignores HTTP_PROXY, which must never answer for the l
         }
         server.stop(true);
     }
+});
+
+// The dev session's reducer (scripts/dev/container.ts) acts on a client's end as it is recorded; a reading that waits a
+// turn (endOf, waitForReady's next look) would reach it after the readiness failure the same end causes.
+test("onEnd delivers the recorded end in the recording microtask, before a later reaction on the exit and before a turn-based reading, and at once to a listener added later", async () => {
+    using scratch = mkdtempDisposableSync(join(tmpdir(), "cockpit-bluetooth-attached-"));
+    const child = startCaptured(["sh", "-c", "exit 3"], join(scratch.path, "run.log"));
+    const order: string[] = [];
+    onEnd(child, (end) => order.push(`listener: ${"exit" in end ? end.exit : end.unobserved}`));
+    // a reaction on the exit promise registered after the observer's: it runs in the next microtask, after the listener
+    void child.exited.then(() => order.push("reaction"));
+    const poll = endedOf(child)
+        .then(() => endOf(child))
+        .then((end) => order.push(`poll: ${end === null ? "attached" : "ended"}`));
+
+    await poll;
+    onEnd(child, (end) => order.push(`late: ${"exit" in end ? end.exit : end.unobserved}`));
+
+    expect(order).toEqual(["listener: exit 3", "reaction", "poll: ended", "late: exit 3"]);
 });

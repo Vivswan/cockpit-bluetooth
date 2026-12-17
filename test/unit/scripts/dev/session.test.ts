@@ -1,10 +1,13 @@
 // The session's end, decided once, at the session boundary: the driver's own tests cannot see that a container which
 // left running without an observed end would otherwise leave `done` pending for good.
 import { expect, test } from "bun:test";
+import { ROOT } from "../../../harness/container/engine";
+import { failed, ok, type Reading } from "../../../harness/reading";
 
-import type { Leftover } from "../../../../scripts/dev/container";
-import { type Preflight, type Probe, Session, type ValidPreflight, clearance, panelAnswers, preflight, validKnobs, validPort } from "../../../../scripts/dev/session";
+import type { CleanupOutcome, Leftover } from "../../../../scripts/dev/container";
+import { type Preflight, type Probe, STOPPING_EARLY, Session, type ValidPreflight, clearance, panelAnswers, preflight, validKnobs, validPort } from "../../../../scripts/dev/session";
 import { type Fake, type Record as Container, fakeEngine, flush, up } from "./fake-engine";
+
 
 function sessionOver(fake: Fake, deadlineMs = 30_000): { session: Session; reports: string[]; phases: string[]; abort: AbortController } {
     const reports: string[] = [];
@@ -13,6 +16,21 @@ function sessionOver(fake: Fake, deadlineMs = 30_000): { session: Session; repor
     const session = new Session(fake.engine, (text) => void reports.push(text), (shown) => void phases.push(shown.phase), { ms: deadlineMs, abort });
 
     return { session, reports, phases, abort };
+}
+
+/**
+ * Resolves once the shutdown entered the real abandon(), whose endOf() wait is then pending: the window a late answer
+ * lands in. Installed before the shutdown begins.
+ */
+function abandonEntered(session: Session): Promise<void> {
+    const entered = Promise.withResolvers<void>();
+    const original = session.harness.abandon.bind(session.harness);
+    session.harness.abandon = () => {
+        entered.resolve();
+        return original();
+    };
+
+    return entered.promise;
 }
 
 /** The deadline's line when the graceful phase passed it: the client's fate, the panel commands aborted, and the removal by ID of `ids` left unrun. */
@@ -44,7 +62,7 @@ test("a container whose exit cannot be observed and whose state the engine canno
     fake.stateUnknown(record, new Error("whether the container is still there is unknown: podman exited with 125"));
 
     expect(await session.done).toBe(1);
-    expect(reports).toEqual(["the container's exit could not be observed: waitpid failed; whether the container is still there is unknown: podman exited with 125"]);
+    expect(reports).toEqual(["the container's exit could not be observed: Error: waitpid failed; whether the container is still there is unknown: podman exited with 125"]);
     // the scope's end still stops the container: the engine is asked once more, and its answer is the code
     const ending = session[Symbol.asyncDispose]();
     await flush();
@@ -54,7 +72,7 @@ test("a container whose exit cannot be observed and whose state the engine canno
     await ending;
     expect([session.harness.phase, fake.log]).toEqual(["ended", ["run root", "ready?", "state? id1", "stop id1", "state? id1", "cleanup"]]);
     // the end names the loss no second time: its outcome alone
-    expect(reports).toEqual(["the container's exit could not be observed: waitpid failed; whether the container is still there is unknown: podman exited with 125", "the container is gone"]);
+    expect(reports).toEqual(["the container's exit could not be observed: Error: waitpid failed; whether the container is still there is unknown: podman exited with 125", "the container is gone"]);
 });
 
 test("a start-up failure from a lost exit observation, then an engine that cannot tell: the loss once, each disposition alone", async () => {
@@ -76,7 +94,7 @@ test("a start-up failure from a lost exit observation, then an engine that canno
     await flush();
     fake.gone(record);
     await ending;
-    expect([await session.done, reports]).toEqual([1, ["Error: the container's exit could not be observed: waitpid failed", "inspect failed", "the container is gone"]]);
+    expect([await session.done, reports]).toEqual([1, ["Error: the container's exit could not be observed: Error: waitpid failed", "inspect failed", "the container is gone"]]);
 });
 
 test("the container's own end before the announcement is reported once; the start-up rejection it caused adds no line and means the same 1", async () => {
@@ -91,7 +109,7 @@ test("the container's own end before the announcement is reported once; the star
     fake.stopped(record);
 
     const failure = await started.then(() => undefined, (error: unknown) => error);
-    expect([await session.failed(failure), await session.done, reports]).toEqual([1, 1, ["the container exited with 137"]]);
+    expect([await session.failed(failure), await session.done, reports]).toEqual([1, 1, ["the container's client ended: exit 137"]]);
     expect(await session[Symbol.asyncDispose]().then(() => session.harness.phase)).toBe("ended");
 });
 
@@ -173,6 +191,7 @@ function probesWith(ports: Record<number, Probe>, leftovers: readonly Leftover[]
                 return ports[port] ?? "free";
             },
             leftovers: async () => [...leftovers],
+            free: async () => ok("free"),
         },
     };
 }
@@ -349,7 +368,7 @@ test.each<[string, (abort: AbortController) => Promise<Leftover[]>, (abort: Abor
 ])("clearance: %s", async (_name, leftovers, remove, removed, outcome) => {
     const abort = new AbortController();
     const asked: string[] = [];
-    const probes = { probe: async () => FREE, leftovers: () => leftovers(abort) };
+    const probes = { probe: async () => FREE, leftovers: () => leftovers(abort), free: async () => ok("free") };
     const result = await clearance(valid(PREFLIGHT), probes, (id) => {
         asked.push(id);
         return remove(abort, id);
@@ -359,13 +378,122 @@ test.each<[string, (abort: AbortController) => Promise<Leftover[]>, (abort: Abor
 });
 
 test("clearance: an engine failure with no signal is the caller's to throw", async () => {
-    const probes = { probe: async () => FREE, leftovers: async (): Promise<Leftover[]> => Promise.reject(new Error("podman ps exited with 125: no socket")) };
+    const probes = { probe: async () => FREE, leftovers: async (): Promise<Leftover[]> => Promise.reject(new Error("podman ps exited with 125: no socket")), free: async () => ok("free") };
     await expect(clearance(valid(PREFLIGHT), probes, async () => undefined, new AbortController().signal)).rejects.toThrow("no socket");
 });
 
 // The one deadline for the whole shutdown: whatever stalls (a panel command, the stop, the state check, a child with
 // no cidfile and no exit), at the deadline the child and the commands are killed; the removal by ID runs under the
 // same signal, so it is left unrun and its containers named; the code is 1.
+// The harness port is probed once this port's leftovers are gone (a still-running leftover holds it and is what the preflight
+// reclaims): the removal goes first, then the probe on the harness port; anything else holding it refuses the start in the
+// probe's words.
+test("the harness port is probed after this port's leftovers are removed, and something else holding it refuses the start with the probe's words", async () => {
+    const calls: string[] = [];
+    const held = "port 9690 in use on the host: an unidentified listener holds it";
+    const probes = {
+        probe: async () => FREE,
+        leftovers: async (): Promise<Leftover[]> => [{ id: "left1", status: "running", panel: 9691 }],
+        free: async (port: number) => {
+            calls.push(`probe ${port}`);
+            return failed<string>(held);
+        },
+    };
+
+    const verdict = await clearance(valid(PREFLIGHT), probes, async (id) => void calls.push(`remove ${id}`), new AbortController().signal);
+
+    expect([verdict, calls]).toEqual([held, ["remove left1", "probe 9690"]]);
+});
+
+test("a signal that fired skips the harness-port probe, and one that fires during the probe ends the wait: stopping early either way", async () => {
+    const calls: string[] = [];
+    const fired = new AbortController();
+    fired.abort();
+    const skipping = {
+        probe: async () => FREE,
+        leftovers: async (): Promise<Leftover[]> => [],
+        free: async (port: number) => {
+            calls.push(`probe ${port}`);
+            return ok("free");
+        },
+    };
+    expect([await clearance(valid(PREFLIGHT), skipping, async () => undefined, fired.signal), calls]).toEqual([STOPPING_EARLY, []]);
+
+    const during = new AbortController();
+    const outstanding = { probe: async () => FREE, leftovers: async (): Promise<Leftover[]> => [], free: () => new Promise<Reading<string>>(() => undefined) };
+    const pending = clearance(valid(PREFLIGHT), outstanding, async () => undefined, during.signal);
+    await flush();
+    during.abort();
+    expect(await pending).toBe(STOPPING_EARLY);
+});
+
+// The deadline closes the lifecycle before anything is awaited: an answer landing during the kill's one wait (the engine's
+// word on a container, the removal's outcome) meets a closed lifecycle and a report already decided, so nothing acts or
+// speaks after the deadline; the client's kill, if any, still precedes the abort.
+test("the engine's word landing during the kill's wait reaches a closed lifecycle: no reclaim follows it, and the deadline's line stands alone", async () => {
+    const fake = fakeEngine();
+    const { session, reports } = sessionOver(fake, 50);
+    const started = session.harness.start("root").then(() => "resolved", (error: Error) => error.message);
+    await flush();
+    const record = fake.current();
+    fake.create(record);
+    fake.detach(record);
+    await flush();
+    const entered = abandonEntered(session);
+    const code = session.begin();
+    await entered;
+    fake.stillRunning(record);
+    await flush();
+
+    expect([await code, await started, fake.log.includes("reclaim id1")]).toEqual([1, "the session is ending", false]);
+    expect(reports).toEqual([passedBefore("no client left to kill", "id1")]);
+});
+
+test("the removal's outcome landing during the kill's wait reports nothing: the deadline's line, with the kill, stands last and alone", async () => {
+    const fake = fakeEngine();
+    const { session, reports } = sessionOver(fake, 50);
+    const record = await up(fake, session.harness);
+    const removal = Promise.withResolvers<CleanupOutcome[]>();
+    fake.engine.cleanup = () => removal.promise;
+    const entered = abandonEntered(session);
+    const code = session.begin();
+    await flush();
+    fake.stopRefused(record, new Error("podman stop exited with 125"));
+    await flush();
+    fake.stateUnknown(record, new Error("inspect failed"));
+    await entered;
+    removal.resolve([{ id: "id1", removal: undefined, presence: "present" }]);
+
+    expect([await code, record.killed]).toEqual([1, "SIGKILL"]);
+    expect([reports.filter((line) => line.startsWith("container id1 after the end")), reports.at(-1)]).toEqual([[], "the shutdown passed 0.05 s during the removal by ID of id1: its commands aborted; SIGKILL requested for the container's client"]);
+});
+
+// The deadline's line counts the panel commands still pending when the abort goes out, read after the kill's one wait: a
+// command that completed before the deadline, or during that wait, is no abort; only one still running is.
+test.each([
+    ["before the deadline", async (done: ReturnType<typeof Promise.withResolvers<void>>, _entered: Promise<void>) => done.resolve()],
+    [
+        "during the kill's wait",
+        async (done: ReturnType<typeof Promise.withResolvers<void>>, entered: Promise<void>) => {
+            await entered;
+            done.resolve();
+        },
+    ],
+])("a panel command completed %s is not counted among the aborted", async (_when, complete) => {
+    const fake = fakeEngine();
+    const { session, reports } = sessionOver(fake, 50);
+    const record = await up(fake, session.harness);
+    const done = Promise.withResolvers<void>();
+    void session.command("sh /world.sh", () => done.promise).catch(() => undefined);
+    // the stop goes unanswered, so the deadline decides the line; the client, still attached, is killed
+    const entered = abandonEntered(session);
+    const code = session.begin();
+    await complete(done, entered);
+
+    expect([await code, record.killed]).toEqual([1, "SIGKILL"]);
+    expect(reports).toEqual(["the shutdown passed 0.05 s: SIGKILL requested for the container's client; 0 panel command(s) aborted (); the removal by ID of id1 did not run"]);
+});
+
 test("a panel command that outlasts the deadline is sent its abort and named, and the code is 1", async () => {
     const fake = fakeEngine();
     const { session, reports, abort } = sessionOver(fake, 50);
@@ -424,7 +552,7 @@ test.each([
     stall(fake, record);
     await flush();
 
-    // nothing is awaited past the deadline: the removal is not run, its target named in the deadline's line
+    // past the deadline only the kill's reading is awaited: the removal is not run, its target named in the deadline's line
     expect([await code, record.killed, record.kills, fake.log.at(-1), fake.cleanup.calls]).toEqual([1, "SIGKILL", 1, lastCommand, 0]);
     expect(reports).toEqual([passedBefore("SIGKILL requested for the container's client", "id1")]);
 });
@@ -435,7 +563,8 @@ test.each([
 ])("the deadline wins with %s out for a client that left before Cockpit answered: the code 1, no client left to kill, the start rejects as ending", async (_name, before) => {
     const fake = fakeEngine();
     const { session, reports } = sessionOver(fake, 50);
-    const started = session.harness.start("root");
+    // the start's outcome is read as it comes: the deadline closes the lifecycle before any wait, so the rejection lands early
+    const started = session.harness.start("root").then(() => "resolved", (error: Error) => error.message);
     await flush();
     const record = fake.current();
     fake.create(record);
@@ -445,7 +574,7 @@ test.each([
     await flush();
     const code = session.begin();
 
-    expect([await code, record.killed, await started.then(() => "resolved", (error: Error) => error.message)]).toEqual([1, false, "the session is ending"]);
+    expect([await code, record.killed, await started]).toEqual([1, false, "the session is ending"]);
     expect(reports).toEqual([passedBefore("no client left to kill", "id1")]);
 });
 
@@ -464,7 +593,7 @@ test("a panel command still pending when the refused shutdown settled: the lifec
     await flush();
     expect([fake.inflight, fake.log]).toEqual([undefined, ["run root", "ready?", "stop id1", "state? id1"]]);
 
-    // the deadline passed with the command pending: the removal by ID is not run, nothing is awaited past it
+    // the deadline passed with the command pending: the removal by ID is not run; past the deadline only the kill's reading is awaited
     expect([await code, await aborted, fake.log.at(-1), fake.cleanup.calls]).toEqual([1, true, "state? id1", 0]);
 });
 
@@ -477,10 +606,10 @@ test("a lost exit observation during the shutdown, the stop unanswered: the dead
     fake.loseExit(record, new Error("waitpid failed"));
 
     expect([await code, fake.log]).toEqual([1, ["run root", "ready?", "stop id1"]]);
-    expect(reports).toEqual(["the container's exit could not be observed: waitpid failed; the shutdown passed 0.05 s: SIGKILL requested for the container's client; 0 panel command(s) aborted (); the removal by ID of id1 did not run"]);
+    expect(reports).toEqual(["the container's exit could not be observed: Error: waitpid failed; the shutdown passed 0.05 s: SIGKILL requested for the container's client; 0 panel command(s) aborted (); the removal by ID of id1 did not run"]);
 });
 
-test("a removal by ID that stalls past the deadline: the one deadline aborts its commands and the session ends then, awaiting nothing more; the line names what it was removing, the code 1", async () => {
+test("a removal by ID that stalls past the deadline: the one deadline aborts its commands and the session ends then, awaiting only the kill's reading; the line names what it was removing, the code 1", async () => {
     const fake = fakeEngine();
     const { session, reports, abort } = sessionOver(fake, 50);
     const record = await up(fake, session.harness);
@@ -497,7 +626,7 @@ test("a removal by ID that stalls past the deadline: the one deadline aborts its
     expect(reports).toEqual(["the shutdown passed 0.05 s during the removal by ID of id1: its commands aborted; no client left to kill"]);
 });
 
-test("a deadline during the removal after a refused stop and an engine that could not tell: the client still attached is killed once, awaiting nothing", async () => {
+test("a deadline during the removal after a refused stop and an engine that could not tell: the client still attached is killed once, awaiting only the kill's reading", async () => {
     const fake = fakeEngine();
     const { session, reports } = sessionOver(fake, 50);
     const record = await up(fake, session.harness);
@@ -540,7 +669,7 @@ test("an exit lost, the container then found stopped and there: reclaimed by ID,
     fake.reclaimed(record);
 
     expect([await session.done, session.harness.phase, record.exists]).toEqual([1, "absent", false]);
-    expect(reports).toEqual(["the container's exit could not be observed: waitpid failed; it was found stopped and removed by ID"]);
+    expect(reports).toEqual(["the container's exit could not be observed: Error: waitpid failed; it was found stopped and removed by ID"]);
 });
 
 test.each([
@@ -574,7 +703,7 @@ test.each([
     await flush();
     await disposition(fake, record);
 
-    expect([await code, await session.done, reports]).toEqual([1, 1, [`the container's exit could not be observed: waitpid failed; ${outcome}`]]);
+    expect([await code, await session.done, reports]).toEqual([1, 1, [`the container's exit could not be observed: Error: waitpid failed; ${outcome}`]]);
 });
 
 test("a start-up failure from a lost exit observation is one line; the end adds the engine's word alone", async () => {
@@ -596,7 +725,7 @@ test("a start-up failure from a lost exit observation is one line; the end adds 
     await flush();
     fake.gone(record);
     await ending;
-    expect([await session.done, reports]).toEqual([1, ["Error: the container's exit could not be observed: waitpid failed", "the container is gone"]]);
+    expect([await session.done, reports]).toEqual([1, ["Error: the container's exit could not be observed: Error: waitpid failed", "the container is gone"]]);
 });
 
 test("a client that leaves its container running is caught by observation: the container is reclaimed by ID, one line, the session ends 1", async () => {
@@ -638,4 +767,18 @@ test("a port with any HTTP answer is taken, a redirect included, a closed one is
 
     using silent = Bun.listen({ port: 0, hostname: "127.0.0.1", socket: { data: () => undefined } });
     expect(await panelAnswers(silent.port, { timeoutMs: 200 })).toBe("unknown");
+});
+
+// The dev command runs outside the browser suite: its import graph must load no Playwright (test/harness/settle.ts holds the
+// Playwright-bound poll, apart from reading.ts and preflight.ts, which the preflight takes). dev.mts guards its main with
+// import.meta.main, so a child bun can import it whole.
+test("the dev command's import graph loads no Playwright module", () => {
+    const playwright = String.raw`/\/node_modules\/(?:@playwright\/[^/]+|playwright(?:-core)?)\//`;
+    // require.cache lists the modules a dynamic import loaded, by absolute path: observed on Bun 1.4.4 and 1.4.5 (the pinned
+    // runtime re-proves it on every push), not a documented contract
+    const probe = `await import("./scripts/dev.mts"); console.log(Object.keys(require.cache).filter((key) => ${playwright}.test(key)).length);`;
+
+    const run = Bun.spawnSync([process.execPath, "-e", probe], { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+
+    expect([run.exitCode, run.stdout.toString().trim(), run.stderr.toString().trim()]).toEqual([0, "0", ""]);
 });

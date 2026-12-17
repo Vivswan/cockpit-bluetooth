@@ -6,7 +6,6 @@
 //
 // A failure is terminal unless its caller made it with `pending`, the one mark for a state that is legitimately not
 // there yet. The classes keep their fields private, so only this module builds a reading or a row.
-import { expect } from "@playwright/test";
 
 import { describe } from "./describe";
 
@@ -90,11 +89,6 @@ export interface Output {
     stderr: string;
 }
 
-/** The poll's exception state, distinct from a message, so an empty message is still an exception. */
-interface Thrown {
-    error: unknown;
-}
-
 function isReading(value: unknown): value is Reading<unknown> {
     return value instanceof OkReading || value instanceof FailedReading;
 }
@@ -114,10 +108,6 @@ function discard(value: unknown): void {
 /** One line for a table cell: newlines become " / ". */
 function flatten(text: string): string {
     return text.trim().replaceAll("\n", " / ");
-}
-
-function describeReading<T>(reading: Reading<T>): string {
-    return reading.ok ? describe(reading.value) : reading.error;
 }
 
 /** An ok reading of a plain value; a reading, a promise or a function inside a reading is refused. */
@@ -178,63 +168,6 @@ export function parse<T, R>(reading: Reading<T>, convert: (value: T) => Plain<R>
     } catch (error) {
         return failed(`parse failed: ${describe(error)}`);
     }
-}
-
-/** Polls `read` until an ok reading satisfies `accept` with exactly true within `timeoutMs`, a deadline: a reading that satisfies it after the deadline fails; a throw, a failure that is not pending, or the poll's own rejection ends it failed. */
-export async function settle<T>(
-    read: () => Reading<T>,
-    accept: (value: T) => boolean,
-    timeoutMs: number,
-    intervalMs: number,
-): Promise<Reading<T>> {
-    const started = Date.now();
-    let last: Reading<T> = pending("never read");
-    let satisfied = false;
-    let thrown: Thrown | null = null;
-    let rejection: unknown = null;
-    try {
-        await expect
-            .poll(
-                () => {
-                    try {
-                        last = read();
-                        satisfied = last.ok && accept(last.value) === true;
-                        const elapsedMs = Date.now() - started;
-                        if (satisfied && elapsedMs > timeoutMs) {
-                            // a synchronous read can outlive the poll's timer; what it read after the deadline is no pass
-                            last = failed(
-                                `poll deadline of ${timeoutMs} ms passed during the read that satisfied the predicate (${elapsedMs} ms); it read: ${describeReading(last)}`,
-                            );
-                            satisfied = false;
-                        }
-                    } catch (error) {
-                        thrown = { error };
-                    }
-                    // a throw or a terminal failure stops the poll here; the result below never passes on either
-                    const terminal = !last.ok && !last.retryable;
-                    return satisfied || terminal || thrown !== null;
-                },
-                { timeout: timeoutMs, intervals: [intervalMs] },
-            )
-            .toBe(true);
-    } catch (error) {
-        rejection = error;
-    }
-
-    if (thrown !== null)
-        return failed(`poll failed: ${describe((thrown as Thrown).error)}; last reading: ${describeReading(last)}`);
-
-    if (rejection !== null) {
-        return failed(
-            `poll exhausted after ${timeoutMs} ms; last reading: ${describeReading(last)}; ${describe(rejection)}`,
-        );
-    }
-
-    if (!last.ok) return last;
-
-    return satisfied
-        ? last
-        : failed(`poll ended without a satisfied predicate; last reading: ${describeReading(last)}`);
 }
 
 /** The row for a reading: it passes only when the reading is ok and `accept` holds exactly; a failed reading prints its error. */

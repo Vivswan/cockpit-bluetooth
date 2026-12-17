@@ -9,8 +9,8 @@
 import { randomBytes } from "node:crypto";
 import { dequal } from "dequal/lite";
 
-import { type Attached, containerId, unknownContainer, waitForReady } from "../../test/harness/attached";
-import { type Engine, type HarnessImage, READY_TIMEOUT_MS, READY_URL, ROOT, RUN_KNOBS, type RunKnobs, runArgs } from "../../test/harness/container/engine";
+import { type Attached, containerId, endedOf, endOf, onEnd, unknownContainer, waitForReady } from "../../test/harness/attached";
+import { type Engine, type HarnessImage, READY_TIMEOUT_MS, READY_URL, ROOT, RUN_KNOBS, type RunKnobs, runArgs, runLabels } from "../../test/harness/container/engine";
 import type { SessionUser } from "../../test/harness/container/session-user";
 import { SYSFS_CLASS_IN_CONTAINER } from "../../test/harness/container/sysfs";
 import { describe } from "../../test/harness/describe";
@@ -23,9 +23,9 @@ const TREE_IN_CONTAINER = "/src/tree";
 // with no exec session in the container (one open at stop time blocks the container's removal on some hosts)
 const MOCK_LOG_IN_CONTAINER = "/run/dbusmock.log";
 const STOPPED_BEFORE_READY = "the container was stopped before Cockpit answered";
-// the labels a dev container carries: the harness port it serves (what a later session on that port looks for) and
-// the panel port of the session that owns it (what that session probes); its name is unique per run, its identity the ID
-const HARNESS_LABEL = "cockpit-bluetooth-dev-harness-port";
+// the labels a dev container carries: the harness's run labels (the checkout's, the run's for this checkout, kind dev
+// and the harness port it serves, which a later session on that port lists by, and the owner's pid) and the panel port
+// of the session that owns it (what that session probes); its name is unique per run, its identity the ID
 const PANEL_LABEL = "cockpit-bluetooth-dev-panel";
 const LEFTOVERS_FORMAT = `{{.ID}} {{.State}} {{.Label "${PANEL_LABEL}"}}`;
 export const NO_ID = "the container has no ID: its child ended before the engine wrote one";
@@ -103,7 +103,7 @@ export interface PodmanBinding {
     readonly name: string;
     readonly login: string;
     readonly mockLog: string;
-    /** the session's panel port, the container's second label (the first is Cockpit's port, the one the run arguments publish) */
+    /** the session's panel port, the container's own label beside the harness's run labels (which carry Cockpit's port, the one the run arguments publish) */
     readonly panelPort: number;
     /** the session's sysfs class tree (sysfs.ts), mounted over /sys/class */
     readonly sysfsClass: string;
@@ -128,7 +128,7 @@ export interface Shown {
  * the engine's word on it (`outcome`), or its client gone while it ran (a detached run, a client crash), so it was
  * stopped and removed by ID.
  */
-export type Cause = "stopped" | { readonly exit: number } | Lost | { readonly abandoned: string };
+export type Cause = "stopped" | { readonly exit: string } | Lost | { readonly abandoned: string };
 
 /** An end whose exit could not be observed: why not, and the engine's word on the container. */
 interface Lost {
@@ -200,10 +200,10 @@ type State =
     | { readonly phase: "spawning"; readonly user: SessionUser; readonly asked: Asked }
     | { readonly phase: "starting"; readonly user: SessionUser; readonly child: Child; readonly creation: Creation }
     | { readonly phase: "running"; readonly user: SessionUser; readonly child: Child; readonly id: string }
-    | { readonly phase: "verifying"; readonly user: SessionUser; readonly child: Child; readonly id: string | undefined; readonly code: number; readonly asked: Asked; readonly startOpen: boolean; readonly left: Left }
+    | { readonly phase: "verifying"; readonly user: SessionUser; readonly child: Child; readonly id: string | undefined; readonly exit: string; readonly asked: Asked; readonly startOpen: boolean; readonly left: Left }
     | { readonly phase: "reclaiming"; readonly user: SessionUser; readonly child: Child; readonly id: string; readonly asked: Asked; readonly startOpen: boolean; readonly cause: Cause }
     | { readonly phase: "stopping"; readonly user: SessionUser; readonly child: Child; readonly id: string; readonly asked: Asked; readonly work: Work; readonly ready: boolean }
-    | { readonly phase: "draining"; readonly user: SessionUser; readonly child: Child; readonly id: string; readonly code: number; readonly asked: Asked }
+    | { readonly phase: "draining"; readonly user: SessionUser; readonly child: Child; readonly id: string; readonly exit: string; readonly asked: Asked }
     | { readonly phase: "ended" };
 
 /**
@@ -222,7 +222,7 @@ export type Event =
     | { readonly type: "readiness-failed"; readonly child: Child; readonly error: string }
     | { readonly type: "stop-ok"; readonly child: Child }
     | { readonly type: "stop-refused"; readonly child: Child; readonly error: string }
-    | { readonly type: "exited"; readonly child: Child; readonly code: number }
+    | { readonly type: "exited"; readonly child: Child; readonly exit: string }
     | { readonly type: "exit-failed"; readonly child: Child; readonly error: string }
     | { readonly type: "running"; readonly child: Child }
     | { readonly type: "stopped"; readonly child: Child }
@@ -325,10 +325,7 @@ function idIn(cidfile: string): string {
  * @throws {Error} the cidfile cannot be read
  */
 export async function awaitCreation(child: Child): Promise<string | undefined> {
-    const gone = child.exited.then(
-        () => "gone" as const,
-        () => "gone" as const,
-    );
+    const gone = endedOf(child).then(() => "gone" as const);
     for (let attempt = 0; ; attempt += 1) {
         const id = idIn(child.cidfile);
         if (id !== "") {
@@ -367,10 +364,10 @@ export function leftoversFrom(engine: Engine, port: number, listed: Outcome): Le
         });
 }
 
-/** The dev containers for this harness port, in any state, by the label every run of `bun run dev` sets. */
+/** The dev containers of this checkout for this harness port, in any state, by the harness's run label every run of `bun run dev` sets. */
 export async function leftoversOf(engine: Engine, port: number, signal: AbortSignal): Promise<Leftover[]> {
     // under the session's signal: a listing cut short by it (a signal during the preflight) is the engine's failure, read by leftoversFrom
-    const argv = [engine, "ps", "--all", "--filter", `label=${HARNESS_LABEL}=${port}`, "--format", LEFTOVERS_FORMAT];
+    const argv = [engine, "ps", "--all", "--filter", runLabels({ kind: "dev", port }).filter, "--format", LEFTOVERS_FORMAT];
 
     return leftoversFrom(engine, port, await runDetached(argv, signal));
 }
@@ -434,8 +431,8 @@ export function devRunArguments(binding: PodmanBinding, user: SessionUser, run: 
     const { image, login, mockLog, panelPort, sysfsClass } = binding;
     const env = { HARNESS_SESSION: "login", HARNESS_LOGIN: login, HARNESS_PAGE: `${TREE_IN_CONTAINER}/dist` };
     const volumes = [`${ROOT}:${TREE_IN_CONTAINER}:ro,z`, `${mockLog}:${MOCK_LOG_IN_CONTAINER}:z`, `${sysfsClass}:${SYSFS_CLASS_IN_CONTAINER}:rw,z`];
-    // the first label is the port the run arguments publish, one source for both
-    const labels = { [HARNESS_LABEL]: String(knobs.port), [PANEL_LABEL]: String(panelPort) };
+    // the run labels carry the port the run arguments publish, one source for both; the panel label is the dev's own
+    const labels = { ...runLabels({ kind: "dev", port: knobs.port }).labels, [PANEL_LABEL]: String(panelPort) };
 
     return runArgs({ name: run.name, cidfile: run.cidfile, user, volumes, env, labels }, image, knobs);
 }
@@ -654,7 +651,7 @@ function goneFor(asked: Asked, cause: Cause): Step {
  * first. With a command still out, its answer decides (draining); with nothing out and nothing agreed, the container
  * may still be there without its client, so it is verified by ID.
  */
-function exitWhileStopping(state: Stopping, code: number): Step {
+function exitWhileStopping(state: Stopping, exit: string): Step {
     const { work } = state;
     if (work.kind === "exit") {
         return work.reclaim ? reclaiming(state, state.id, "stopped") : goneFor(state.asked, "stopped");
@@ -662,10 +659,10 @@ function exitWhileStopping(state: Stopping, code: number): Step {
 
     if (work.kind === "idle") {
         // a child that never passed readiness and was held after a refused cleanup ends on its own: its exit is the cause
-        return verify({ phase: "verifying", user: state.user, child: state.child, id: state.id, code, asked: state.asked, startOpen: false, left: state.ready ? "stopping" : "unasked" });
+        return verify({ phase: "verifying", user: state.user, child: state.child, id: state.id, exit, asked: state.asked, startOpen: false, left: state.ready ? "stopping" : "unasked" });
     }
 
-    const draining: State = { phase: "draining", user: state.user, child: state.child, id: state.id, code, asked: state.asked };
+    const draining: State = { phase: "draining", user: state.user, child: state.child, id: state.id, exit, asked: state.asked };
     return { state: draining, effects: [] };
 }
 
@@ -806,11 +803,11 @@ function readinessFailedWhileStarting(state: Starting, error: string): Step {
  * shutdown or cleanup was asked for: the container may still run without its client (a detached run), and a request
  * held settles only with the engine's word; with no ID ever, the client's end was the container's.
  */
-function exitWhileStarting(state: Starting, code: number): Step {
+function exitWhileStarting(state: Starting, exit: string): Step {
     const { creation } = state;
     if (creation.kind === "none") {
         // the child was told to end: its exit is that end
-        return goneFor(creation.asked, { exit: code });
+        return goneFor(creation.asked, { exit });
     }
 
     // a stop, shutdown or cleanup held before the ID settles only once the late ID is verified (startSettled says the
@@ -818,7 +815,7 @@ function exitWhileStarting(state: Starting, code: number): Step {
     const asked = creation.kind === "pending" ? creation.asked : NOBODY;
     const settled = startSettled(creation);
     const id = creation.kind === "created" ? creation.id : undefined;
-    return verify({ phase: "verifying", user: state.user, child: state.child, id, code, asked, startOpen: !settled, left: settled ? "stopping" : "unasked" });
+    return verify({ phase: "verifying", user: state.user, child: state.child, id, exit, asked, startOpen: !settled, left: settled ? "stopping" : "unasked" });
 }
 
 /** The verification begins once the ID is known: the engine says whether the container still runs. */
@@ -831,7 +828,7 @@ function verify(state: Verifying): Step {
 }
 
 /** The verdict on a client exit whose container is not running: the container's own end, with its code, or the stop's when the client left during one. */
-function verdict(state: Verifying, own: Cause & { readonly exit: number }): Step {
+function verdict(state: Verifying, own: Cause & { readonly exit: string }): Step {
     const cause: Cause = state.left === "stopping" ? "stopped" : own;
     const effects: Effect[] = state.startOpen ? [{ kind: "start-settled", error: startErrorOf(cause) }] : [];
     const gone = goneFor(state.asked, cause);
@@ -872,7 +869,7 @@ function whenVerifying(state: Verifying, event: Event): Step {
             return state.id === undefined ? verify({ ...state, id: event.id }) : { state, effects: [] };
         case "creation-failed":
             // no container to check: the client's end was the container's
-            return state.id === undefined ? verdict(state, { exit: state.code }) : { state, effects: [] };
+            return state.id === undefined ? verdict(state, { exit: state.exit }) : { state, effects: [] };
         case "running":
         case "stopped":
         case "gone":
@@ -891,7 +888,7 @@ function whenVerifying(state: Verifying, event: Event): Step {
  * its exit is the verdict and the ID stays owned for the next run or the end. Gone: the verdict. Unknown: stranded.
  */
 function stateAnswered(state: Verifying, id: string, event: Event & { type: "running" | "stopped" | "gone" | "state-unknown" }): Step {
-    const own: Cause = { exit: state.code };
+    const own: Cause = { exit: state.exit };
     if (event.type === "running") {
         return reclaiming(state, id, state.left === "stopping" ? "stopped" : { abandoned: id });
     }
@@ -923,7 +920,7 @@ function startErrorOf(cause: Cause): string {
     }
 
     if ("exit" in cause) {
-        return `the container exited with ${cause.exit} before Cockpit answered`;
+        return `the container's client ended: ${cause.exit} before Cockpit answered`;
     }
 
     return "abandoned" in cause ? CLIENT_LEFT : cause.lost;
@@ -1025,7 +1022,7 @@ function whenStarting(state: Starting, event: Event): Step {
         case "readiness-failed":
             return readinessFailedWhileStarting(state, event.error);
         case "exited":
-            return exitWhileStarting(state, event.code);
+            return exitWhileStarting(state, event.exit);
         case "exit-failed":
             return observerLostWhileStarting(state, event.error);
         default:
@@ -1044,7 +1041,7 @@ function whenRunning(state: Running, event: Event): Step {
 
     if (event.type === "exited") {
         // the client left unasked: the container may run on without it
-        return verify({ phase: "verifying", user: state.user, child: state.child, id: state.id, code: event.code, asked: NOBODY, startOpen: false, left: "unasked" });
+        return verify({ phase: "verifying", user: state.user, child: state.child, id: state.id, exit: event.exit, asked: NOBODY, startOpen: false, left: "unasked" });
     }
 
     if (event.type === "exit-failed") {
@@ -1181,7 +1178,7 @@ function whenStopping(state: Stopping, event: Event): Step {
         case "readiness-failed":
             return readinessWhileStopping(state, event.type === "ready");
         case "exited":
-            return exitWhileStopping(state, event.code);
+            return exitWhileStopping(state, event.exit);
         case "exit-failed":
             return observerLost(state, event.error);
         case "stop-ok":
@@ -1210,7 +1207,7 @@ function afterClientLeft(state: Draining, event: Event): Step {
         return reclaiming(state, state.id, "stopped");
     }
 
-    return verify({ phase: "verifying", user: state.user, child: state.child, id: state.id, code: state.code, asked: state.asked, startOpen: false, left: "stopping" });
+    return verify({ phase: "verifying", user: state.user, child: state.child, id: state.id, exit: state.exit, asked: state.asked, startOpen: false, left: "stopping" });
 }
 
 function whenDraining(state: Draining, event: Event): Step {
@@ -1282,8 +1279,6 @@ export class HarnessContainer {
     private state: State = ABSENT;
     /** the shutdown settled, or the session's deadline passed: the lifecycle's generation is closed, and whatever the client or the engine still says is stale */
     private closed = false;
-    /** the children whose exit was seen: a kill after it would go to no one */
-    private readonly exited = new WeakSet<Child>();
     private starting: Settlement | undefined;
     private stopping: Settlement | undefined;
     private shutdown: ReturnType<typeof Promise.withResolvers<0 | 1>> | undefined;
@@ -1315,13 +1310,24 @@ export class HarnessContainer {
         return "id" in this.state ? this.state.id : undefined;
     }
 
-    /** The shutdown's deadline passed, or the end-of-session removal left a container: SIGKILL is requested for the current child unless its exit was seen; whether it was requested. */
-    abandon(): boolean {
-        if (!("child" in this.state) || this.exited.has(this.state.child)) {
+    /**
+     * The shutdown's deadline passed, or the end-of-session removal left a container: SIGKILL is requested for the
+     * current child unless its exit was recorded, read through the harness's observer after the loop turn bun needs to
+     * record one (test/harness/attached.ts); whether it was requested.
+     */
+    async abandon(): Promise<boolean> {
+        if (!("child" in this.state)) {
             return false;
         }
 
-        this.state.child.kill("SIGKILL");
+        // an exit recorded is a child gone; an end unobserved (the wait failed) or none yet leaves a client that may live
+        const { child } = this.state;
+        const end = await endOf(child);
+        if (end !== null && "exit" in end) {
+            return false;
+        }
+
+        child.kill("SIGKILL");
 
         return true;
     }
@@ -1511,22 +1517,19 @@ export class HarnessContainer {
         }
     }
 
-    /** The child arrived: its one exit observer, for its whole life (a rejection is Bun's wait error, subprocess.rs, bun-v1.4.5 lines 1146-1152, not an exit code), then the event. */
+    /** The child arrived: the harness's one observer tells its end (an exit, or the wait's failure, which is no exit code), then the event. */
     private spawned(child: Child): void {
         if (this.closed) {
             // a run that landed after the close: told to end here, at the boundary, since no event reaches the reducer any more
-            child.exited.catch(() => undefined);
+            void endedOf(child);
             child.kill("SIGTERM");
             return;
         }
 
-        child.exited.then(
-            (code) => {
-                this.exited.add(child);
-                this.dispatch({ type: "exited", child, code });
-            },
-            (error: unknown) => this.dispatch({ type: "exit-failed", child, error: `the container's exit could not be observed: ${reasonOf(error)}` }),
-        );
+        // the client's end as the harness's one observer records it, in that same microtask: an exit, or the wait's failure
+        onEnd(child, (end) => {
+            this.dispatch("exit" in end ? { type: "exited", child, exit: end.exit } : { type: "exit-failed", child, error: `the container's exit could not be observed: ${end.unobserved}` });
+        });
         this.dispatch({ type: "spawned", child });
     }
 

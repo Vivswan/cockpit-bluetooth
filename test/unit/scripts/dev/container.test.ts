@@ -28,12 +28,15 @@ import {
     presenceOf,
     reduce,
     removeThenSpawn,
+    type Reports,
     type Shown,
     type Stranding,
 } from "../../../../scripts/dev/container";
 import type { Outcome } from "../../../../scripts/dev/util";
 import { ROOT } from "../../../../test/harness/container/engine";
 import { commandsKnobs, fuzz, reportDirectory } from "../../fuzz";
+import { startCaptured } from "../../../harness/attached";
+import { runLabels } from "../../../harness/container/engine";
 import { type Fake, type Record, childAt, fakeEngine, flush, harnessWith, up } from "./fake-engine";
 
 const property = fuzz(import.meta.path);
@@ -41,7 +44,7 @@ const property = fuzz(import.meta.path);
 const CHILD = childAt("a.cid");
 const OTHER = childAt("b.cid");
 const STOPPED_BEFORE_READY = "the container was stopped before Cockpit answered";
-const WAIT_ERROR = "the container's exit could not be observed: waitpid failed";
+const WAIT_ERROR = "the container's exit could not be observed: Error: waitpid failed";
 const GONE = "the container is gone";
 
 /** Folds the events through the reducer from a requested start and returns the last phase with every effect in order. */
@@ -65,7 +68,7 @@ const stopRequested: Event = { type: "stop-requested" };
 const shutdownRequested: Event = { type: "shutdown-requested" };
 const stopOk: Event = { type: "stop-ok", child: CHILD };
 const refused: Event = { type: "stop-refused", child: CHILD, error: "podman stop exited with 125" };
-const exited = (code: number): Event => ({ type: "exited", child: CHILD, code });
+const exited = (code: number): Event => ({ type: "exited", child: CHILD, exit: `exit ${code}` });
 const exitFailed: Event = { type: "exit-failed", child: CHILD, error: "wait error" };
 const stillRunning: Event = { type: "running", child: CHILD };
 const stopped: Event = { type: "stopped", child: CHILD };
@@ -84,13 +87,13 @@ const STOP: Effect = { kind: "stop", child: CHILD, id: "idA" };
 const CHECK: Effect = { kind: "check-state", child: CHILD, id: "idA" };
 const RECLAIM: Effect = { kind: "reclaim", child: CHILD, id: "idA" };
 const ENDED_ABANDONED: Effect = { kind: "ended", cause: { abandoned: "idA" } };
-const EXITED_BEFORE_READY = (code: number): Effect => ({ kind: "start-settled", error: `the container exited with ${code} before Cockpit answered` });
+const EXITED_BEFORE_READY = (code: number): Effect => ({ kind: "start-settled", error: `the container's client ended: exit ${code} before Cockpit answered` });
 const STARTED: Effect = { kind: "start-settled" };
 const STOPPED: Effect = { kind: "stop-settled" };
 const STOPPED_EARLY: Effect = { kind: "start-settled", error: STOPPED_BEFORE_READY };
 const REFUSED: Effect = { kind: "stop-settled", error: "podman stop exited with 125" };
 const ENDED_STOPPED: Effect = { kind: "ended", cause: "stopped" };
-const EXITED_0: Effect = { kind: "ended", cause: { exit: 0 } };
+const EXITED_0: Effect = { kind: "ended", cause: { exit: "exit 0" } };
 /** The end of a container whose exit observation failed with "wait error": its cause carries that with the engine's word. */
 const UNSEEN = (outcome: string): Effect => ({ kind: "ended", cause: { lost: "wait error", outcome } });
 const ENDED_LOST = UNSEEN(GONE);
@@ -117,7 +120,7 @@ test.each<[string, Event[], string, Effect[]]>([
     ["a stop agreed to, then the exit", [spawned, created, ready, stopRequested, stopOk, exited(0)], "absent", [...UP, STOP, ENDED_STOPPED, STOPPED]],
     ["a stop refused while the container is there: running again, the refusal thrown", [spawned, created, ready, stopRequested, refused, stillRunning], "running", [...UP, STOP, CHECK, REFUSED]],
     ["a stop refused but the container already gone: the exit ends it", [spawned, created, ready, stopRequested, refused, gone, exited(0)], "absent", [...UP, STOP, CHECK, ENDED_STOPPED, STOPPED]],
-    ["a stop refused, running again, then the container's own end", [spawned, created, ready, stopRequested, refused, stillRunning, exited(1), stopped], "absent", [...UP, STOP, CHECK, REFUSED, CHECK, { kind: "ended", cause: { exit: 1 } }]],
+    ["a stop refused, running again, then the container's own end", [spawned, created, ready, stopRequested, refused, stillRunning, exited(1), stopped], "absent", [...UP, STOP, CHECK, REFUSED, CHECK, { kind: "ended", cause: { exit: "exit 1" } }]],
     ["readiness fails before creation: the cleanup waits for the ID", [spawned, unanswered, created, stopOk, exited(0)], "absent", [AWAIT_CREATION, AWAIT_READY, { kind: "start-settled", error: "did not answer 200 within 120 s" }, STOP, ENDED_STOPPED]],
     ["readiness fails after creation: the cleanup goes out at once", [spawned, created, unanswered, stopOk, exited(0)], "absent", [AWAIT_CREATION, AWAIT_READY, STOP, { kind: "start-settled", error: "did not answer 200 within 120 s" }, ENDED_STOPPED]],
     [
@@ -148,16 +151,16 @@ test.each<[string, Event[], string, Effect[]]>([
         "a never-ready container held after a refused cleanup dies on its own: its exit is the cause",
         [spawned, created, unanswered, refused, stillRunning, exited(1), stopped],
         "absent",
-        [AWAIT_CREATION, AWAIT_READY, STOP, { kind: "start-settled", error: "did not answer 200 within 120 s" }, CHECK, NOTICE_REFUSED, CHECK, { kind: "ended", cause: { exit: 1 } }],
+        [AWAIT_CREATION, AWAIT_READY, STOP, { kind: "start-settled", error: "did not answer 200 within 120 s" }, CHECK, NOTICE_REFUSED, CHECK, { kind: "ended", cause: { exit: "exit 1" } }],
     ],
     [
         "a container that dies before Cockpit answers",
         [spawned, created, exited(137), stopped],
         "absent",
-        [AWAIT_CREATION, AWAIT_READY, CHECK, EXITED_BEFORE_READY(137), { kind: "ended", cause: { exit: 137 } }],
+        [AWAIT_CREATION, AWAIT_READY, CHECK, EXITED_BEFORE_READY(137), { kind: "ended", cause: { exit: "exit 137" } }],
     ],
-    ["the client exits before the ID is known: the state is checked once it is", [spawned, exited(0), created, stopped], "absent", [AWAIT_CREATION, AWAIT_READY, CHECK, EXITED_BEFORE_READY(0), { kind: "ended", cause: { exit: 0 } }]],
-    ["the client exits and no ID ever comes: its end was the container's", [spawned, exited(0), creationFailed], "absent", [AWAIT_CREATION, AWAIT_READY, EXITED_BEFORE_READY(0), { kind: "ended", cause: { exit: 0 } }]],
+    ["the client exits before the ID is known: the state is checked once it is", [spawned, exited(0), created, stopped], "absent", [AWAIT_CREATION, AWAIT_READY, CHECK, EXITED_BEFORE_READY(0), { kind: "ended", cause: { exit: "exit 0" } }]],
+    ["the client exits and no ID ever comes: its end was the container's", [spawned, exited(0), creationFailed], "absent", [AWAIT_CREATION, AWAIT_READY, EXITED_BEFORE_READY(0), { kind: "ended", cause: { exit: "exit 0" } }]],
     [
         "the client exits while the container runs on (a detached run): reclaimed by ID, the start fails, abandoned",
         [spawned, created, exited(0), stillRunning, reclaimed],
@@ -187,7 +190,7 @@ test.each<[string, Event[], string, Effect[]]>([
         "a stop asked for while the exit is verified: the container the engine calls stopped is reclaimed, then the stop settles with the verdict",
         [spawned, created, ready, exited(0), stopRequested, stopped, reclaimed],
         "absent",
-        [...UP, CHECK, RECLAIM, { kind: "ended", cause: { exit: 0 } }, STOPPED],
+        [...UP, CHECK, RECLAIM, { kind: "ended", cause: { exit: "exit 0" } }, STOPPED],
     ],
     [
         "the exit observation fails before creation: the start fails once, the creation brings the state check",
@@ -237,19 +240,19 @@ test.each<[string, Event[], string, Effect[]]>([
         "a stop waiting while no ID comes for a live child: told to end, the stop settles with its exit",
         [spawned, stopRequested, creationFailed, exited(143)],
         "absent",
-        [AWAIT_CREATION, AWAIT_READY, STOPPED_EARLY, TERMINATE, { kind: "ended", cause: { exit: 143 } }, STOPPED],
+        [AWAIT_CREATION, AWAIT_READY, STOPPED_EARLY, TERMINATE, { kind: "ended", cause: { exit: "exit 143" } }, STOPPED],
     ],
     [
         "the cidfile unreadable while the child lives: the start fails with the reason, the child is told to end, its exit ends it",
         [spawned, unreadable, ready, exited(143)],
         "absent",
-        [AWAIT_CREATION, AWAIT_READY, FAILED_UNREADABLE, TERMINATE, { kind: "ended", cause: { exit: 143 } }],
+        [AWAIT_CREATION, AWAIT_READY, FAILED_UNREADABLE, TERMINATE, { kind: "ended", cause: { exit: "exit 143" } }],
     ],
     [
         "a stop asked for while the child told to end is still there settles with its exit",
         [spawned, unreadable, stopRequested, exited(143)],
         "absent",
-        [AWAIT_CREATION, AWAIT_READY, FAILED_UNREADABLE, TERMINATE, { kind: "ended", cause: { exit: 143 } }, STOPPED],
+        [AWAIT_CREATION, AWAIT_READY, FAILED_UNREADABLE, TERMINATE, { kind: "ended", cause: { exit: "exit 143" } }, STOPPED],
     ],
     ["a shutdown asked for while the child told to end is still there: terminal once it exited", [spawned, unreadable, shutdownRequested, exited(0)], "ended", [AWAIT_CREATION, AWAIT_READY, FAILED_UNREADABLE, TERMINATE, EXITED_0, SHUTDOWN_0]],
     ["the child told to end loses its exit observer: lost", [spawned, unreadable, exitFailed], "absent", [AWAIT_CREATION, AWAIT_READY, FAILED_UNREADABLE, TERMINATE, UNSEEN("it was told to end and no ID came for it")]],
@@ -339,14 +342,14 @@ test.each<[string, Event[], string, Effect[]]>([
         "the client exits with nothing out after a failed stop: verified at once",
         [spawned, created, ready, stopRequested, refused, unknown, exited(0), stopped],
         "absent",
-        [...UP, STOP, CHECK, { kind: "stop-settled", error: "podman stop exited with 125; podman exited with 125" }, CHECK, { kind: "ended", cause: { exit: 0 } }],
+        [...UP, STOP, CHECK, { kind: "stop-settled", error: "podman stop exited with 125; podman exited with 125" }, CHECK, { kind: "ended", cause: { exit: "exit 0" } }],
     ],
-    ["a stale child's answers change nothing", [spawned, created, ready, { type: "exited", child: OTHER, code: 9 }, { type: "stop-ok", child: OTHER }, { type: "ready", child: OTHER }], "running", UP],
+    ["a stale child's answers change nothing", [spawned, created, ready, { type: "exited", child: OTHER, exit: "exit 9" }, { type: "stop-ok", child: OTHER }, { type: "ready", child: OTHER }], "running", UP],
     [
         "a previous child's readiness failure does not stop its replacement",
         [spawned, created, exited(125), stopped, { type: "start-requested", user: "root" }, { type: "spawned", child: OTHER }, unanswered],
         "starting",
-        [AWAIT_CREATION, AWAIT_READY, CHECK, EXITED_BEFORE_READY(125), { kind: "ended", cause: { exit: 125 } }, { kind: "run", user: "root" }, { kind: "await-creation", child: OTHER }, { kind: "await-ready", child: OTHER }],
+        [AWAIT_CREATION, AWAIT_READY, CHECK, EXITED_BEFORE_READY(125), { kind: "ended", cause: { exit: "exit 125" } }, { kind: "run", user: "root" }, { kind: "await-creation", child: OTHER }, { kind: "await-ready", child: OTHER }],
     ],
     ["an answer to no pending question changes nothing", [spawned, created, ready, stopRequested, stillRunning, unknown, stopOk, stopOk, exited(0)], "absent", [...UP, STOP, ENDED_STOPPED, STOPPED]],
 ])("%s", (_name, events, phase, effects) => {
@@ -373,7 +376,7 @@ const anyEvent: fc.Arbitrary<Event> = fc.oneof(
     anyChild.map((child): Event => ({ type: "readiness-failed", child, error: "no answer" })),
     anyChild.map((child): Event => ({ type: "stop-ok", child })),
     anyChild.map((child): Event => ({ type: "stop-refused", child, error: "refused" })),
-    fc.tuple(anyChild, fc.integer({ min: 0, max: 255 })).map(([child, code]): Event => ({ type: "exited", child, code })),
+    fc.tuple(anyChild, fc.integer({ min: 0, max: 255 })).map(([child, code]): Event => ({ type: "exited", child, exit: `exit ${code}` })),
     anyChild.map((child): Event => ({ type: "exit-failed", child, error: "lost" })),
     anyChild.map((child): Event => ({ type: "running", child })),
     anyChild.map((child): Event => ({ type: "stopped", child })),
@@ -616,7 +619,7 @@ test("once closed, the lifecycle is terminal: a late exit changes nothing and st
     await expect(harness.start("limited")).rejects.toThrow("the session is ending");
     await harness.stop();
     expect(await harness.end()).toBe(1);
-    expect([harness.abandon(), record.killed, phases]).toEqual([false, false, ["spawning", "starting", "running"]]);
+    expect([await harness.abandon(), record.killed, phases]).toEqual([false, false, ["spawning", "starting", "running"]]);
 });
 
 test("a run that lands after the close: its child is told to end at the boundary, nothing reaches the reducer, the start had rejected as ending", async () => {
@@ -1068,6 +1071,55 @@ test.if(BINDING_SCRATCH === undefined)("the binding removes an observed ID befor
     expect([argv[1], argv[5], argv.at(-1), argv.filter((line) => line.includes("id-two"))]).toEqual(["rm --force --ignore id-one", "rm --force --ignore id-kept", "rm --force --ignore id-held", []]);
 });
 
+// The one reader of the client's exited is test/harness/attached.ts's observer, attached in spawned() through onEnd; every
+// later need (the creation wait's endedOf, abandon()'s endOf, the readiness poll) goes to the same observer. A second
+// reader in scripts/dev would be the class the observer retired: a lifecycle reads the fake child's exited exactly once.
+test("a whole lifecycle reads the client's exited once: the observer's subscription at the spawn, and no other", async () => {
+    const fake = fakeEngine();
+    const { harness } = harnessWith(fake);
+    const record = await up(fake, harness);
+    const stopped = harness.stop();
+    await flush();
+    fake.stopOk(record);
+    await flush();
+    fake.die(record, 0);
+    await stopped;
+
+    expect([harness.phase, record.child.exitedReads]).toEqual(["absent", 1]);
+});
+
+// bun records a child's exit only once the event loop turns: a synchronous pause that outlives the child leaves it unrecorded,
+// and a SIGKILL decided on that stale reading would go to a child already gone. The harness's observer reads after the turn.
+test("abandon() reads the end bun records after the loop turn: a real child that exited during a synchronous pause is not SIGKILLed", async () => {
+    using scratch = mkdtempDisposableSync(join(tmpdir(), "cockpit-bluetooth-abandon-"));
+    const child: Child = Object.assign(startCaptured(["sh", "-c", "exit 7"], join(scratch.path, "run.log")), { cidfile: join(scratch.path, "container.cid") });
+    const never = new Promise<never>(() => undefined);
+    const engine: ContainerEngine = {
+        run: async () => child,
+        ready: () => never,
+        created: () => never,
+        stop: () => never,
+        state: () => never,
+        reclaim: () => never,
+        cleanup: async () => [],
+        owned: () => [],
+    };
+    const quiet: Reports = { ended: () => undefined, notice: () => undefined, stranded: () => undefined, shown: () => undefined };
+    const harness = new HarnessContainer(engine, quiet);
+    const started = harness.start("root");
+    // microtasks alone bring the spawned child to the reducer: no loop turn yet, so the exit during the pause stays unrecorded
+    for (let hop = 0; hop < 4; hop += 1) await Promise.resolve();
+    expect(harness.phase).toBe("starting");
+    Bun.sleepSync(40);
+
+    const killed = await harness.abandon();
+
+    expect([killed, child.signalCode, child.exitCode]).toEqual([false, null, 7]);
+    // the stub's creation never answers, so the start waits; the close settles it (or the exit already did)
+    harness.close();
+    await expect(started).rejects.toThrow(/exit 7|the session is ending/);
+});
+
 // The fake engine's ownership follows the real binding's: a container removed by ID before a restart is asked nothing at the
 // end, so a test's deadline line and cleanup outcomes mean what the real ones would.
 test("the fake engine's cleanup() after a restart asks nothing of the container removed by ID: its outcomes name the second alone", async () => {
@@ -1083,7 +1135,7 @@ test("the fake engine's cleanup() after a restart asks nothing of the container 
 });
 
 // The dev container's run arguments as the engine gets them, under controlled knobs (the port and PODMAN_RUN_ARGS,
-// not this process's environment): the label a later session probes, the session's sysfs tree over /sys/class, the
+// not this process's environment): the run labels a later session lists by and the panel label it probes, the session's sysfs tree over /sys/class, the
 // cidfile, login mode, and the harness's own flags after the extras.
 test("the dev container runs with its panel label, the session's sysfs tree, its cidfile and login mode, after the extra arguments", () => {
     const binding = {
@@ -1106,8 +1158,9 @@ test("the dev container runs with its panel label, the session's sysfs tree, its
     expect(argv.slice(0, 4)).toEqual(["-v", "/proc:/proc", "--rm", "--rm"]);
     expect(valuesOf("--publish")).toEqual(["127.0.0.1:9090:9090"]);
 
-    // the harness-port label and the published port come from the one knob
-    expect(valuesOf("--label").sort()).toEqual(["cockpit-bluetooth-dev-harness-port=9090", "cockpit-bluetooth-dev-panel=9691"]);
+    // the run label's port and the published port come from the one knob
+    const runLabel = Object.entries(runLabels({ kind: "dev", port: 9090 }).labels).map(([name, value]) => `${name}=${value}`);
+    expect(valuesOf("--label").sort()).toEqual([...runLabel, "cockpit-bluetooth-dev-panel=9691"].sort());
     expect(valuesOf("--volume").sort()).toEqual([`${ROOT}:/src/tree:ro,z`, "/tmp/scratch/class:/sys/class:rw,z", "/tmp/scratch/dbusmock.log:/run/dbusmock.log:z"].sort());
     expect(valuesOf("--cidfile")).toEqual(["/tmp/scratch/container-1.cid"]);
     expect(valuesOf("--name")).toEqual(["cockpit-bluetooth-dev-9690-0a1b2c3d"]);

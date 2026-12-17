@@ -3,18 +3,8 @@
 // ends at once on a throw or a terminal failure, a failed reading never passes a verdict, and a copy of a reading or
 // a row is neither, at the type and at run time.
 import { describe, expect, test } from "bun:test";
-import {
-    type Check,
-    failed,
-    ok,
-    parse,
-    pending,
-    type Reading,
-    report,
-    run,
-    settle,
-    verdict,
-} from "../../harness/reading";
+import { type Check, failed, ok, parse, pending, type Reading, report, run, verdict } from "../../harness/reading";
+import { settle } from "../../harness/settle";
 
 /** A function with a callable `then`: `typeof` says function, so an object-only thenable check lets it through. */
 function callableThenable(): unknown {

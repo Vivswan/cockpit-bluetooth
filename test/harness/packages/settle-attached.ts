@@ -1,11 +1,12 @@
 /// <reference types="bun" />
-// A poll over a container that must stay up, for the package runner's rows: reading.ts's `settle`, with the client's
+// A poll over a container that must stay up, for the package runner's rows: settle.ts's `settle`, with the client's
 // end refusing every reading. The end is read through attached.ts's accessor alone, before the poll and after the
 // reading the poll accepted, so a reading taken while the client was leaving (a synchronous command that outlived it)
 // never passes; the poll's own ticks stop at the first one after the end was recorded.
 
 import { type Attached, type End, endedOf, endLine, endOf, logTail } from "../attached";
-import { failed, type Reading, settle } from "../reading";
+import { failed, type Reading } from "../reading";
+import { settle } from "../settle";
 
 /** What a poll attends to: the client whose end refuses the readings, its name and log for the failure, what the readings wait for, and the poll's bound and pace. */
 export interface Attended {

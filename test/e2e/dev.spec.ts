@@ -12,6 +12,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Locator, Page } from "@playwright/test";
 
+import { runLabels } from "../harness/container/engine";
 import { freePorts } from "../harness/ports";
 import { answerHere, deviceRow, devicePath, expect, lane, logIn, pageFrame, pairingDialog, test as base, toggleOf } from "./fixtures";
 
@@ -87,11 +88,11 @@ async function announced(session: Session, timeoutMs: number): Promise<void> {
     throw new Error(`the session ${outcome}:\n${session.lines.join("\n")}`);
 }
 
-/** The dev containers of the harness port the engine still has, by the label every run of `bun run dev` sets: "<id> <state>" per line. */
+/** The dev containers of the harness port the engine still has, by the harness's run label every run of `bun run dev` sets for this checkout and port: "<id> <state>" per line. */
 function devContainers(cockpitPort: number): string {
     const engine = process.env.HARNESS_ENGINE ?? "podman";
 
-    return execFileSync(engine, ["ps", "--all", "--filter", `label=cockpit-bluetooth-dev-harness-port=${cockpitPort}`, "--format", "{{.ID}} {{.State}}"], { encoding: "utf8" }).trim();
+    return execFileSync(engine, ["ps", "--all", "--filter", runLabels({ kind: "dev", port: cockpitPort }).filter, "--format", "{{.ID}} {{.State}}"], { encoding: "utf8" }).trim();
 }
 
 /** The panel's row whose button carries exactly this label. */
@@ -162,7 +163,7 @@ test("the session announces its two URLs, and the panel holds one row: the resta
     await expect(dev.panel.locator(".row small")).toHaveText(["the session running now"]);
 });
 
-test("the session's container carries the harness-port label while it runs", ({ dev }) => {
+test("the session's container carries the run label while it runs", ({ dev }) => {
     expect(dev.session.child.exitCode).toBeNull();
     expect(devContainers(dev.ports.cockpit)).toMatch(/ running$/);
 });

@@ -2,14 +2,31 @@
 // and a second command while one is out refused, which the lifecycle promises never to send.
 import { type Cause, type Child, type CleanupOutcome, type ContainerEngine, type ContainerState, HarnessContainer, type Shown, type Stranding } from "../../../../scripts/dev/container";
 
+/** The fake's child: `exited` counts its reads, so a test can pin the one observer (test/harness/attached.ts) as its only reader. */
+export type FakeChild = Child & { readonly exitedReads: number };
+
 /** An attached child as the engine's `run` returns it: never ends unless `exited` says so; nothing reads its kill. */
-export function childAt(cidfile: string, exited: Promise<number> = new Promise(() => undefined), onKill: (signal: string) => void = () => undefined): Child {
-    return { cidfile, exited, exitCode: null, signalCode: null, kill: onKill };
+export function childAt(cidfile: string, exited: Promise<number> = new Promise(() => undefined), onKill: (signal: string) => void = () => undefined): FakeChild {
+    let reads = 0;
+
+    return {
+        cidfile,
+        get exited() {
+            reads += 1;
+            return exited;
+        },
+        get exitedReads() {
+            return reads;
+        },
+        exitCode: null,
+        signalCode: null,
+        kill: onKill,
+    };
 }
 
 /** One container the fake engine knows: what the test did to it, and the answers the driver still awaits. */
 export interface Record {
-    readonly child: Child;
+    readonly child: FakeChild;
     readonly id: string;
     readonly creation: ReturnType<typeof Promise.withResolvers<string | undefined>>;
     readonly readiness: ReturnType<typeof Promise.withResolvers<void>>;
@@ -371,7 +388,7 @@ function causeText(cause: Cause): string {
     }
 
     if ("exit" in cause) {
-        return `exit ${cause.exit}`;
+        return cause.exit;
     }
 
     if ("abandoned" in cause) {

@@ -16,6 +16,7 @@ import type { Subprocess } from "bun";
 
 import { buildingImage, type Engine, engineUnder, harnessImage, PORT, ROOT, RUN_ARGS, sessionUser } from "../test/harness/container/engine";
 import { fillSysfsClass } from "../test/harness/container/sysfs";
+import { portFree } from "../test/harness/preflight";
 import { containerEngine, leftoversOf, removeById } from "./dev/container";
 import { Turns } from "./dev/actions";
 import { commandName, execIn } from "./dev/fake";
@@ -162,7 +163,7 @@ export async function cleared(signal: AbortSignal, steps: Preparation, report: (
 
 /** The preflight's probes and removals under the shutdown's signal: a signal now ends them, and the preflight with them. */
 function clearing(knobs: ValidPreflight, engine: Engine, signal: AbortSignal): Promise<string | undefined> {
-    const probes = { probe: (port: number) => panelAnswers(port, { signal }), leftovers: (port: number) => leftoversOf(engine, port, signal) };
+    const probes = { probe: (port: number) => panelAnswers(port, { signal }), leftovers: (port: number) => leftoversOf(engine, port, signal), free: (port: number) => portFree(port, engine) };
 
     return clearance(knobs, probes, (id) => removeById(engine, id, signal), signal);
 }

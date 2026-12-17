@@ -19,7 +19,7 @@ export const CONTAINER_LOG = "container.log";
 export const LOG_TAIL_LINES = 40;
 const FIRST_DELAY_MS = 100;
 const MAX_DELAY_MS = 1_000;
-/** The clients observed, each by the one listener `observe` attached; only `endOf` reads what it recorded. */
+/** The clients observed, each by the one listener `observe` attached; `endOf` reads what it recorded after a turn, `onEnd` hears it as it is recorded. */
 const OBSERVERS = new WeakMap<Attached, Observer>();
 
 /** What the decisions read of the attached client; a Bun.Subprocess has it all, and the unit tests fake it. */
@@ -36,10 +36,11 @@ export type Run = (command: string, args: string[], timeoutMs: number) => Readin
 /** The client's end as the one listener recorded it: its exit text (`exit 137`), or the observation that failed (`exited` rejected). */
 export type End = { readonly exit: string } | { readonly unobserved: string };
 
-/** What the one listener holds for a client: the end once recorded, and the promise that settles then. */
+/** What the one listener holds for a client: the end once recorded, the promise that settles then, and the listeners told in the recording step. */
 interface Observer {
     end: End | null;
     readonly ended: Promise<void>;
+    readonly listeners: ((end: End) => void)[];
 }
 
 export interface Readiness {
@@ -123,25 +124,40 @@ function exitOf(child: Pick<Attached, "exitCode" | "signalCode">): string | null
     return `exit ${child.exitCode ?? child.signalCode}`;
 }
 
-/** The one listener on a client's end, attached at its first observation (the spawn, through `startCaptured`): it records the exit, or the observation's failure, where only `endOf` reads. */
+/** The one listener on a client's end, attached at its first observation (the spawn, through `startCaptured`): it records the exit, or the observation's failure, where `endOf` and `onEnd` read. */
 function observe(client: Attached): Observer {
     const known = OBSERVERS.get(client);
     if (known !== undefined) return known;
 
+    const record = (end: End): void => {
+        observer.end = end;
+        for (const listener of observer.listeners) listener(end);
+    };
     const observer: Observer = {
         end: null,
         ended: client.exited.then(
-            (code) => {
-                observer.end = { exit: exitOf(client) ?? `exit ${code}` };
-            },
-            (reason) => {
-                observer.end = { unobserved: describe(reason) };
-            },
+            (code) => record({ exit: exitOf(client) ?? `exit ${code}` }),
+            (reason) => record({ unobserved: describe(reason) }),
         ),
+        listeners: [],
     };
     OBSERVERS.set(client, observer);
 
     return observer;
+}
+
+/**
+ * The client's end delivered to `listener` as the one observer records it, in that same microtask: before any reading
+ * that waits a turn (`endOf`, a readiness poll's next look) can see it. A listener added after the end runs at once with it.
+ */
+export function onEnd(client: Attached, listener: (end: End) => void): void {
+    const observer = observe(client);
+    if (observer.end !== null) {
+        listener(observer.end);
+        return;
+    }
+
+    observer.listeners.push(listener);
 }
 
 /** Settles once the client's end is recorded; it carries nothing, `endOf` reads the end. */

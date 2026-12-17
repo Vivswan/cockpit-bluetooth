@@ -1,11 +1,15 @@
 // The developer session: it owns the lifecycle driver and the panel's commands, decides the exit code once, and ends
-// everything it started. Ownership: a container's identity is the ID its cidfile gave, its labels name the harness
-// port it serves and the panel port of its session; every owned ID is removed at the end of every session and before
-// the next run, never trusted to `--rm`; a client that leaves its container running is caught by observation
-// (container.ts) and the session exits 1. The bound: one deadline for the whole shutdown (SHUTDOWN_DEADLINE_MS) from
-// the moment it is requested, the removal by ID included; past it the child and every command still running are
-// killed, and what the removal could not take is named, for the next session's preflight to remove by label and ID.
+// everything it started. Ownership: a container's identity is the ID its cidfile gave; the harness's run labels name
+// this checkout, the kind and the harness port it serves, its own label the panel port of its session; every owned ID
+// is removed at the end of every session and before the next run, never trusted to `--rm`; a client that leaves its
+// container running is caught by observation (container.ts) and the session exits 1. The bound: one deadline for the
+// whole shutdown (SHUTDOWN_DEADLINE_MS) from the moment it is requested, the removal by ID included; past it the
+// lifecycle is closed, the child killed unless its exit is on record, every command still running aborted, and what
+// the removal could not take is named, for the next session's preflight to remove by label and ID.
+import { aborted } from "node:util";
+
 import { describe } from "../../test/harness/describe";
+import type { Reading } from "../../test/harness/reading";
 import { type Cause, type CleanupOutcome, type ContainerEngine, HarnessContainer, type Leftover, type Shown } from "./container";
 
 const PROBE_TIMEOUT_MS = 1_000;
@@ -69,10 +73,11 @@ export function validKnobs(input: Preflight): { readonly refused: string } | { r
     return refused === undefined ? { knobs: input as ValidPreflight } : { refused };
 }
 
-/** What the preflight asks the world: a port's probe, and the engine's list of the dev containers for the harness port. */
+/** What the preflight asks the world: the panel port's probe, the engine's list of the dev containers for the harness port, and whether the harness port is free once they are gone. */
 export interface Probes {
     readonly probe: (port: number) => Promise<Probe>;
     readonly leftovers: (harnessPort: number) => Promise<Leftover[]>;
+    readonly free: (port: number) => Promise<Reading<string>>;
 }
 
 /** The preflight's verdict: the line that refuses the start, or the IDs of the leftovers to remove before it. */
@@ -80,6 +85,7 @@ export type Verdict = { readonly refused: string } | { readonly remove: readonly
 
 /** The one line a signal before the session exists ends main with. */
 export const STOPPING_EARLY = "stopping before the session began";
+
 
 /**
  * The preflight as one cancellable unit: its decision, then the removals it calls for, all under `signal`; the line
@@ -95,6 +101,15 @@ export async function clearance(input: ValidPreflight, probes: Probes, remove: (
 
         for (const id of "remove" in verdict && !signal.aborted ? verdict.remove : []) {
             await remove(id);
+        }
+
+        // the harness port once this port's leftovers are gone: anything else holding it refuses the start, in the harness's
+        // words; a signal that fired skips the probe, and one that fires during it ends the wait (the late answer is dropped)
+        if (!signal.aborted) {
+            const free = await Promise.race([probes.free(input.harnessPort), aborted(signal, signal).then(() => "aborted" as const)]);
+            if (free !== "aborted" && !free.ok) {
+                return free.error;
+            }
         }
     } catch (error) {
         if (!signal.aborted) {
@@ -185,9 +200,9 @@ function cleanupLine(outcome: CleanupOutcome): string {
 }
 
 /** The line the terminal gets for a container's end of its own whose exit was seen. */
-function causeLine(cause: { readonly exit: number } | { readonly abandoned: string }): string {
+function causeLine(cause: { readonly exit: string } | { readonly abandoned: string }): string {
     if ("exit" in cause) {
-        return `the container exited with ${cause.exit}`;
+        return `the container's client ended: ${cause.exit}`;
     }
 
     return `the attached client left while container ${cause.abandoned} was still running (a detached run?); it was stopped and removed`;
@@ -264,68 +279,75 @@ export class Session implements AsyncDisposable {
     }
 
     /**
-     * The whole shutdown, the graceful phase then the removal by ID, under one deadline past which nothing is awaited;
-     * the code is the stop's only when every part went cleanly, else 1.
+     * The whole shutdown, the graceful phase then the removal by ID, under one deadline past which only the kill's
+     * reading (endOf's turn) is awaited; the code is the stop's only when every part went cleanly, else 1.
      */
     private async end(): Promise<number> {
         const deadline = Bun.sleep(this.deadline.ms).then(() => "deadline" as const);
         const graceful = Promise.all([this.harness.end(), Promise.allSettled([...this.outstanding.keys()])]).then(([code]) => ({ code }));
         const first = await Promise.race([graceful, deadline]);
         if (first === "deadline") {
-            // the deadline during the graceful phase: the child, if still there, killed; every command still running
-            // sent its abort; the lifecycle closed; the removal left unrun and its targets named
-            const names = [...this.outstanding.values()];
-            // a loss the lifecycle still holds (its disposition never came) is named with the deadline's line, once
+            // the deadline during the graceful phase: a loss the lifecycle still holds (its disposition never came) is named
+            // with the deadline's line, once; the removal left unrun and its targets named
             const loss = this.harness.loss;
-            const killed = this.harness.abandon();
-            this.deadline.abort.abort();
-            this.harness.close();
+            const { killed, pending } = await this.expire();
             // the containers still owed a removal: one removed before a restart is neither removed again nor confirmed absent; the end's
             // removal (rm --ignore) tolerates one gone meanwhile
             const owned = this.engine.owned();
             const removal = owned.length === 0 ? "no container to remove by ID" : `the removal by ID of ${owned.join(", ")} did not run`;
-            const line = `the shutdown passed ${this.deadline.ms / 1000} s: ${killed ? "SIGKILL requested for the container's client" : "no client left to kill"}; ${names.length} panel command(s) aborted (${names.join(", ")}); ${removal}`;
+            const line = `the shutdown passed ${this.deadline.ms / 1000} s: ${killed ? "SIGKILL requested for the container's client" : "no client left to kill"}; ${pending.length} panel command(s) aborted (${pending.join(", ")}); ${removal}`;
             this.report(loss === undefined ? line : this.lossLine(loss, line));
 
             return 1;
         }
 
-        const second = await Promise.race([this.cleanup(), deadline]);
+        const removal = this.engine.cleanup().then(
+            (outcomes) => ({ outcomes }),
+            (error: unknown) => ({ failure: describe(error) }),
+        );
+        const second = await Promise.race([removal, deadline]);
         if (second === "deadline") {
-            // the deadline during the removal: the client a refused stop left attached killed first, synchronously;
-            // then the abort, which ends the removal's commands and every child under the signal; what it was removing named
-            const killed = this.harness.abandon();
-            this.deadline.abort.abort();
+            // the deadline during the removal: its outcome, whenever it comes, is nobody's; what it was removing named
+            const { killed } = await this.expire();
             this.report(`the shutdown passed ${this.deadline.ms / 1000} s during the removal by ID of ${this.engine.owned().join(", ")}: its commands aborted; ${killed ? "SIGKILL requested for the container's client" : "no client left to kill"}`);
 
             return 1;
         }
 
-        // the removal done in time: a client still attached to a container it left is killed, so a refused stop never leaves the session's child behind
-        if (second > 0) {
-            this.harness.abandon();
+        // the removal done in time speaks; a client still attached to a container it left is killed, so a refused stop never leaves the session's child behind
+        const unclean = this.reportRemoval(second);
+        if (unclean > 0) {
+            await this.harness.abandon();
         }
 
-        return second === 0 && !this.fatal ? first.code : 1;
+        return unclean === 0 && !this.fatal ? first.code : 1;
     }
 
-    /** The end-of-session removal by ID: every owned container that is not confirmed absent is reported; the count of those. Past the deadline its outcome is nobody's: the deadline's line spoke. */
-    private async cleanup(): Promise<number> {
-        let outcomes: CleanupOutcome[];
-        try {
-            outcomes = await this.engine.cleanup();
-        } catch (error) {
-            if (!this.deadline.abort.signal.aborted) {
-                this.report(`the end-of-session removal failed: ${describe(error)}`);
-            }
+    /**
+     * Past the deadline: the lifecycle closed before anything is awaited, so no late answer acts; the client killed
+     * unless its exit is on record (endOf's turn, the one wait); the panel commands still pending read then; every
+     * command still running sent its abort last, so the kill precedes it.
+     */
+    private async expire(): Promise<{ readonly killed: boolean; readonly pending: string[] }> {
+        this.harness.close();
+        const killed = await this.harness.abandon();
+        const pending = [...this.outstanding.values()];
+        this.deadline.abort.abort();
+
+        return { killed, pending };
+    }
+
+    /** What the removal that beat the deadline says: its failure, or each owned container not confirmed absent; the count of those, a failure counting one. */
+    private reportRemoval(removal: { readonly outcomes: CleanupOutcome[] } | { readonly failure: string }): number {
+        if ("failure" in removal) {
+            this.report(`the end-of-session removal failed: ${removal.failure}`);
+
             return 1;
         }
 
-        const unclean = outcomes.filter((outcome) => outcome.removal !== undefined || outcome.presence !== "absent");
-        if (!this.deadline.abort.signal.aborted) {
-            for (const outcome of unclean) {
-                this.report(`container ${outcome.id} after the end: ${cleanupLine(outcome)}`);
-            }
+        const unclean = removal.outcomes.filter((outcome) => outcome.removal !== undefined || outcome.presence !== "absent");
+        for (const outcome of unclean) {
+            this.report(`container ${outcome.id} after the end: ${cleanupLine(outcome)}`);
         }
 
         return unclean.length;
