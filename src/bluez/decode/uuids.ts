@@ -1,8 +1,7 @@
 // Service UUIDs as the page shows them: normalised to lowercase 128-bit, with a label for the 16-bit numbers a
 // Bluetooth page meets most, shown verbatim otherwise. The labels follow the SIG's names where those read as words.
 
-// Marks a label for the translation catalog; the page translates it where it shows it (cockpit.gettext).
-const N_ = (text: string): string => text;
+import { N_ } from "./util";
 
 const BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb";
 const SHORT_UUID = /^(?:0x)?([0-9a-f]{4}|[0-9a-f]{8})$/;
