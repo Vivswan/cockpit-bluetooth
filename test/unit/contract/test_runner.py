@@ -8,6 +8,7 @@ answer. Run: uv run pytest test/unit/contract/test_runner.py -q
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import unittest
 from collections.abc import Callable
@@ -61,6 +62,9 @@ def raising(name: str | None) -> Callable[[], None]:
 
 
 @unittest.skipIf(dbus is None, f"needs python-dbusmock and dbus-python: {MISSING}")
+@unittest.skipIf(
+    shutil.which("dbus-daemon") is None, "needs dbus-daemon on PATH: python-dbusmock starts the private bus with it"
+)
 class RunnerAnswers(DBusTestCase):
     """One bluez5 mock with one bare adapter carrying the two mock methods, and a Session on the same private bus."""
 

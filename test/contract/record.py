@@ -4,9 +4,12 @@
 The scenarios power the adapter off and on and rename it. They RemoveDevice the peer, which drops a stored bond. The
 rfkill scenario blocks every Bluetooth radio on the host for a moment.
 
-It runs on a GitHub runner with btvirt controllers today (.github/workflows/contract-record.yml) and on the release
-VM's server node later. It needs Python 3.12 or newer, dbus-python, and a running bluetoothd with a powered adapter.
-bluetoothd's bus policy lets any user call it.
+It runs on the release VM's server node (test/harness/nixos-vm/test.nix), whose fresh recording the nightly compares
+with the committed one; the fake's own comparison runs under pytest in checks.yml (test_contract.py). It runs
+anywhere else Bluetooth is disposable, a runner with btvirt controllers included.
+
+It needs Python 3.12 or newer, dbus-python, and a running bluetoothd with a powered adapter. bluetoothd's bus policy
+lets any user call it.
 
 The rfkill scenario needs the rfkill command and the right to write /dev/rfkill (root). Without them it records as
 unavailable. test/contract/rfkill.py owns that switch.

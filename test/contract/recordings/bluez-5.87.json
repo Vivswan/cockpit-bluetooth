@@ -1,0 +1,95 @@
+{
+  "bluez": "5.87",
+  "scenarios": {
+    "introspection": {
+      "/ interfaces": [],
+      "/org/bluez interfaces": [
+        "org.bluez.AgentManager1"
+      ],
+      "/org/bluez org.bluez.AgentManager1 methods": [
+        "RegisterAgent",
+        "RequestDefaultAgent",
+        "UnregisterAgent"
+      ],
+      "adapter interfaces": [
+        "org.bluez.Adapter1"
+      ],
+      "adapter org.bluez.Adapter1 methods": [
+        "RemoveDevice",
+        "StartDiscovery",
+        "StopDiscovery"
+      ]
+    },
+    "power": {
+      "Discoverable before off": true,
+      "Powered after off": false,
+      "Discovering after off": false,
+      "Discoverable after off": false,
+      "Powered after on": true,
+      "Discoverable after on": false
+    },
+    "discoverable-timeout": {
+      "DiscoverableTimeout": 2,
+      "Discoverable after on": true,
+      "Discoverable once the timeout ran out": false
+    },
+    "pairable": {
+      "Pairable after off": false,
+      "Pairable after on": true
+    },
+    "alias": {
+      "Alias after set equals the set value": true,
+      "Alias equals Name after reset": true
+    },
+    "discovery": {
+      "peer present before the scan": false,
+      "Discovering after start": true,
+      "peer found by the scan": true,
+      "second StartDiscovery": "org.bluez.Error.InProgress",
+      "Discovering after stop": false,
+      "peer present after stop": true
+    },
+    "device": {
+      "device org.bluez.Device1 methods": [
+        "CancelPairing",
+        "Connect",
+        "ConnectProfile",
+        "Disconnect",
+        "DisconnectProfile",
+        "Pair"
+      ],
+      "properties always shown": [
+        "Adapter",
+        "Address",
+        "AddressType",
+        "Alias",
+        "Blocked",
+        "Bonded",
+        "Connected",
+        "Paired",
+        "Trusted",
+        "UUIDs"
+      ],
+      "Paired": false,
+      "Bonded": false,
+      "Connected": false,
+      "Trusted": false,
+      "Blocked": false,
+      "Adapter is the adapter": true,
+      "CancelPairing with no pairing": "org.bluez.Error.DoesNotExist",
+      "ConnectProfile with an invalid UUID": "org.bluez.Error.InvalidArguments",
+      "ConnectProfile with an unassigned UUID": "org.bluez.Error.BREDR.ProfileUnavailable",
+      "RemoveDevice": "replied",
+      "peer present after RemoveDevice": false
+    },
+    "refusals": {
+      "StopDiscovery with none started": "org.bluez.Error.Failed",
+      "RemoveDevice on an unknown path": "org.bluez.Error.DoesNotExist"
+    },
+    "rfkill": {
+      "Powered after the block": false,
+      "Powered on under the block": "org.bluez.Error.Blocked",
+      "Powered after the unblock": true
+    }
+  }
+}
