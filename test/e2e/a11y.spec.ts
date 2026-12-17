@@ -266,11 +266,14 @@ test("the drawer's profile actions, their retry and the wake switch wait while t
     await expect(drawer.locator("h2")).toHaveCount(0);
 });
 
-test("dark style: the ready page with both device groups", async ({ page }) => {
+test("dark style: the ready page with both device cards", async ({ page }) => {
     skipOnReal("the fixture set is the fake's");
     const frame = pageFrame(page);
-    await expect(frame.locator('[data-testid="device-group"][data-group="paired"]')).toBeVisible();
-    await expect(frame.locator('[data-testid="device-group"][data-group="unpaired"]')).toBeVisible();
+    // a card renders empty too: a row in each is what puts both tables under axe
+    for (const group of ["paired", "unpaired"]) {
+        const card = frame.locator(`[data-testid="device-card"][data-group="${group}"]`);
+        await expect(card.getByTestId("device-row").first()).toBeVisible();
+    }
 
     await underTheme(page, "dark", () => expectAccessibleAndNamed(page));
 });

@@ -183,7 +183,7 @@ export function deviceRow(page: Page, address: string): Locator {
     return pageFrame(page).locator(`[data-testid="device-row"][data-address="${address}"]`);
 }
 
-/** The device rows of a group's row group; its label row, which names the group, is not one of them. */
+/** The device rows of one card. */
 export function rowsOf(group: Locator): Locator {
     return group.getByTestId("device-row");
 }

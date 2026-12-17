@@ -40,7 +40,8 @@ const UUID_HID_OVER_GATT = "00001812-0000-1000-8000-00805f9b34fb";
 // The fixture set plus 00_adapter.py's Example Keyboard and Example Headset
 const FIXTURE_ROWS = 7;
 const NEARBY = 3;
-// The widest the list gets: a 60-character name, a name that is the device's own address, and the hidden count
+// The widest the list gets: a 60-character name (paired, so it shares the paired card's table with the Battery and
+// Signal readings), a name that is the device's own address, and the hidden count
 const LONG_NAMED = "AA:BB:CC:DD:EE:10";
 const LONG_NAME = "Conference room ceiling speaker array with subwoofer unit 7A";
 const SELF_NAMED = "AA:BB:CC:DD:EE:11";
@@ -62,9 +63,9 @@ function timesShown(row: Locator, text: string): Promise<number> {
     return row.evaluate((node, needle) => (node.textContent ?? "").split(needle).length - 1, text);
 }
 
-/** The row group of one group: paired or unpaired. */
-function group(frame: FrameLocator, name: "paired" | "unpaired"): Locator {
-    return frame.locator(`[data-testid="device-group"][data-group="${name}"]`);
+/** One of the two cards: the paired devices, or the other (unpaired) ones. */
+function card(frame: FrameLocator, name: "paired" | "unpaired"): Locator {
+    return frame.locator(`[data-testid="device-card"][data-group="${name}"]`);
 }
 
 /** Opens the row's menu and picks the item with `action`; the menu renders in a portal, outside the row. */
@@ -91,14 +92,23 @@ async function expectLeftEdgesInsideFrame(frame: FrameLocator, device: Locator):
     expect(await leftOf(device.locator("td").first())).toBeGreaterThanOrEqual(0);
 }
 
-test("the fixture set fills both groups with five badges, connected first then by name", async ({ page, mock }) => {
+// Paired devices and the other ones are two cards, each named by its heading with its count; a scan finds devices
+// not yet paired, so its controls sit in the Other card's header alone.
+test("the fixture set fills both cards, connected first then by name; Scan is the Other card's", async ({
+    page,
+    mock,
+}) => {
     const frame = pageFrame(page);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
 
     mock.harness("AddFixtureSet", "s", ADAPTER);
     await expect(frame.getByTestId("device-row")).toHaveCount(FIXTURE_ROWS);
-    await expect(group(frame, "paired").getByTestId("group-count")).toHaveAttribute("data-count", "3");
-    await expect(group(frame, "unpaired").getByTestId("group-count")).toHaveAttribute("data-count", "4");
+    await expect(frame.getByRole("heading", { name: "Paired devices (3)" })).toBeVisible();
+    await expect(frame.getByRole("heading", { name: "Other devices (4)" })).toBeVisible();
+    await expect(card(frame, "paired").getByTestId("group-count")).toHaveAttribute("data-count", "3");
+    await expect(card(frame, "unpaired").getByTestId("group-count")).toHaveAttribute("data-count", "4");
+    await expect(card(frame, "unpaired").getByTestId("scan-bar").locator('[data-action="scan"]')).toBeVisible();
+    await expect(card(frame, "paired").getByTestId("scan-bar")).toHaveCount(0);
 
     const kinds: readonly (readonly [address: string, kind: string])[] = [
         [SPEAKER, "audio"],
@@ -111,8 +121,8 @@ test("the fixture set fills both groups with five badges, connected first then b
         await expect(deviceRow(page, address).getByTestId("kind-badge")).toHaveAttribute("data-kind", kind);
     }
 
-    // the connected keyboard leads its group; the rest follow by name
-    const paired = rowsOf(group(frame, "paired"));
+    // the connected keyboard leads its card; the rest follow by name
+    const paired = rowsOf(card(frame, "paired"));
     await expect(paired.nth(0)).toHaveAttribute("data-address", KEYBOARD);
     await expect(paired.nth(1)).toHaveAttribute("data-address", PHONE);
     await expect(paired.nth(2)).toHaveAttribute("data-address", SPEAKER);
@@ -276,34 +286,62 @@ test("Rename through the menu; the reset returns the device's own name", async (
     await expect.poll(() => mock.property(devicePath(WATCH), DEVICE_IFACE, "Alias")).toBe('s "Round watch"');
 });
 
-test("search matches names and addresses whatever the case or separators", async ({ page }) => {
+test("search matches names and addresses in both cards, whatever the case; Clear filters shows meanwhile", async ({
+    page,
+}) => {
     const frame = pageFrame(page);
     const rows = frame.getByTestId("device-row");
     const search = frame.getByTestId("device-search");
+    const hide = frame.getByTestId("hide-unnamed");
+    const clear = frame.locator('[data-action="clear-filters"]');
 
+    await expect(clear).toHaveCount(0);
     await search.fill("WATCH");
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toHaveAttribute("data-address", WATCH);
+    await expect(clear).toBeVisible();
+    // the paired card says what emptied it
+    await expect(card(frame, "paired").getByText("No paired devices match your filters")).toBeVisible();
     await search.fill("ee-03");
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toHaveAttribute("data-address", PHONE);
+    // the paired phone and the two unpaired Example devices: each card keeps its own matches
     await search.fill("example");
     await expect(rows).toHaveCount(3);
-    await search.fill("");
+    await expect(rowsOf(card(frame, "paired"))).toHaveCount(1);
+    await expect(rowsOf(card(frame, "unpaired"))).toHaveCount(2);
+    await search.fill("no such device");
+    await expect(card(frame, "paired").getByText("No paired devices match your filters")).toBeVisible();
+    await expect(card(frame, "unpaired").getByText("No other devices match your filters")).toBeVisible();
+
+    // Clear filters from the keyboard: it goes with the filters, and the focus lands on the search field
+    await clear.focus();
+    await page.keyboard.press("Enter");
     await expect(rows).toHaveCount(FIXTURE_ROWS);
+    await expect(clear).toHaveCount(0);
+    await expect(search).toBeFocused();
+    await expect(hide).not.toBeChecked();
+    await toggleOf(hide).click();
+    await expect(hide).toBeChecked();
 });
 
-test("a device known by address alone hides behind Hide unnamed devices", async ({ page, mock }) => {
+test("a device known by address alone hides behind Hide unnamed devices; Clear filters unhides it", async ({
+    page,
+    mock,
+}) => {
     const frame = pageFrame(page);
     const rows = frame.getByTestId("device-row");
     const hide = frame.getByTestId("hide-unnamed");
+    const clear = frame.locator('[data-action="clear-filters"]');
 
     addDevice(mock, ADAPTER, NAMELESS, "");
     await expect(frame.getByText("Hide unnamed devices (1 hidden)")).toBeVisible();
     await expect(rows).toHaveCount(FIXTURE_ROWS);
 
-    await toggleOf(hide).click();
+    // a hidden device is a filter at work: Clear filters shows, and unchecks the box
+    await clear.click();
     await expect(hide).not.toBeChecked();
+    await expect(clear).toHaveCount(0);
     // BlueZ's own fallback alias is no name, so the address stands as the name, once, in the address's own face
     await expect(deviceRow(page, NAMELESS).getByTestId("device-name").getByTestId("device-address")).toHaveText(NAMELESS);
     expect(await timesShown(deviceRow(page, NAMELESS), NAMELESS)).toBe(1);
@@ -373,15 +411,14 @@ test("Forget asks with the address, Cancel focused, then removes the device; an 
 });
 
 // PatternFly lays the closed panel out past the list and slides it in by a transform (over the list under the md
-// width, beside it from there). Focusing its title during the slide once scrolled the hidden-overflow row around
-// both by the panel's width, and the list stayed shifted off the left edge after the drawer closed; the row is
-// overflow: clip now, and this opens the drawer the way the row did, twice per width, with the list at its widest.
+// width, beside it from there). The row around both is overflow: clip, so the title's focus during the slide scrolls
+// nothing; this opens the drawer the way the row does, twice per width, with the list at its widest.
 test("the details drawer, opened and reopened at two widths, scrolls nothing sideways and keeps the card and the names in view", async ({
     page,
     mock,
 }) => {
     const frame = pageFrame(page);
-    addDevice(mock, ADAPTER, LONG_NAMED, LONG_NAME);
+    mock.harness("AddDeviceFull", "sssa{sv}", ADAPTER, LONG_NAMED, LONG_NAME, "1", "Paired", "b", "true");
     addDevice(mock, ADAPTER, SELF_NAMED, SELF_NAMED);
     for (const address of UNNAMED) addDevice(mock, ADAPTER, address, "");
     const device = deviceRow(page, LONG_NAMED);
@@ -411,7 +448,9 @@ async function panelSettled(frame: FrameLocator, panel: Locator): Promise<void> 
     await expect.poll(() => rightOf(panel)).toBe(areaRight);
 }
 
-/** Of the device's Status and actions cells, Power and Scan, those whose right edge passes the open panel's left edge. */
+/**
+ * Of the device's Status and actions cells, Power and Scan, those whose right edge passes the open panel's left edge.
+ */
 async function coveredByPanel(frame: FrameLocator, panel: Locator, device: Locator): Promise<string[]> {
     const panelLeft = await leftOf(panel);
     const parts: readonly (readonly [name: string, element: Locator])[] = [
@@ -428,10 +467,10 @@ async function coveredByPanel(frame: FrameLocator, panel: Locator, device: Locat
     return covered;
 }
 
-// Open over the list, the panel covered the actions column, Power and Scan whole, their right edges 288 px past its
-// left edge at 1280 and 525 at 2000, and 10 then 247 px of Status. Inline from PatternFly's md width, under which the
-// table stacks, the list gives the panel its width instead; the stacked list at 900 keeps the overlay.
-test("the open drawer sits beside the table at 1280 and 2000, covering no cell, Power or Scan; at 900 it overlays the stacked list", async ({
+// Inline from PatternFly's md width, under which the table stacks, the list gives the panel its width: the Status and
+// actions cells, Power and Scan end at or before the panel's left edge. Under that width the panel overlays the
+// stacked list.
+test("the open drawer covers no cell, Power or Scan at 1280 and 2000, and overlays the stacked list at 900", async ({
     page,
 }) => {
     const frame = pageFrame(page);

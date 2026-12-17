@@ -86,7 +86,7 @@ type RowViewProps = Pick<
 };
 
 /** How many cells a row has: Device, Status and the actions, plus the optional columns the table shows. */
-export function columnCount(columns: RowColumns): number {
+function columnCount(columns: RowColumns): number {
     return 3 + Number(columns.battery) + Number(columns.signal);
 }
 

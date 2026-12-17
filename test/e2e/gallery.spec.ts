@@ -238,7 +238,8 @@ test("empty-list", async ({ page, mock, capture }) => {
     mock.call(TEMPLATE_PATH, BLUEZ_MOCK_IFACE, "AddAdapter", "ss", ADAPTER, SYSTEM_NAME);
     await hostStateReached(frame, "ready");
 
-    await capture("empty-list", frame.getByText("No devices yet"));
+    await frame.getByText("No paired devices").waitFor();
+    await capture("empty-list", frame.getByTestId("device-list"));
 });
 
 test.describe("the radio switched off", () => {
@@ -337,11 +338,9 @@ test("long-name-row", async ({ page, capture }) => {
 test("search-no-match", async ({ page, capture }) => {
     const frame = pageFrame(page);
     const search = frame.getByTestId("device-search");
-    const shown = frame.getByText("No devices match your filters");
-
     await search.fill("no such device");
-    await shown.waitFor();
-    await capture("search-no-match", shown);
+    await frame.getByText("No other devices match your filters").waitFor();
+    await capture("search-no-match", frame.getByTestId("device-list"));
 
     await search.fill("");
     await expect(frame.getByTestId("device-row")).toHaveCount(SHOWN_ROWS);

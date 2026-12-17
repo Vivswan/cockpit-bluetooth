@@ -20,10 +20,12 @@ export interface ListFilter {
     readonly hideUnnamed: boolean;
 }
 
-/** The two groups in display order, and how many unnamed devices the checkbox is hiding. */
+/** The two groups in display order, whether a search is active, and how many unnamed devices the checkbox hides. */
 export interface DeviceGroups {
     readonly paired: readonly DeviceEntry[];
     readonly unpaired: readonly DeviceEntry[];
+    /** The search has text: the groups hold its matches, named or not. */
+    readonly searching: boolean;
     readonly hiddenUnnamed: number;
 }
 
@@ -36,9 +38,8 @@ function fold(text: string): string {
     return text.normalize("NFKC").toLowerCase().toUpperCase().replace(IGNORED_IN_SEARCH, "");
 }
 
-/** Whether a device matches search text by alias, name or address, whatever the case, form or separators. */
-function matchesSearch(device: Device1, search: string): boolean {
-    const needle = fold(search);
+/** Whether a device matches a folded search by alias, name or address, folded alike. */
+function matchesSearch(device: Device1, needle: string): boolean {
     const fields = [device.Alias, device.Name ?? "", device.Address];
 
     return fields.some((field) => fold(field).includes(needle));
@@ -76,12 +77,13 @@ export function groupDevices(
     const unpaired: DeviceEntry[] = [];
     let hiddenUnnamed = 0;
     const searching = filter.search.trim() !== "";
+    const needle = fold(filter.search);
 
     for (const [path, device] of devices) {
         if (device.Adapter !== adapter) continue;
 
         if (searching) {
-            if (!matchesSearch(device, filter.search)) continue;
+            if (!matchesSearch(device, needle)) continue;
         } else if (filter.hideUnnamed && deviceName(device) === null && !keptWhenUnnamed(device)) {
             hiddenUnnamed += 1;
             continue;
@@ -90,5 +92,5 @@ export function groupDevices(
         (device.Paired ? paired : unpaired).push({ path, device });
     }
 
-    return { paired: paired.sort(compareEntries), unpaired: unpaired.sort(compareEntries), hiddenUnnamed };
+    return { paired: paired.sort(compareEntries), unpaired: unpaired.sort(compareEntries), searching, hiddenUnnamed };
 }

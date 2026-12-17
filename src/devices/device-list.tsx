@@ -1,30 +1,33 @@
-// The device list: the toolbar (search, hide unnamed, the scan bar) and one table of the Paired and Unpaired groups,
-// each a row group under one set of columns: Battery when any device reports one, Signal while scanning. The list is
-// one element, so a details drawer can wrap it; a row's Details and its pairing requests go to the page through the
-// props below.
+// The device list: one toolbar (search, Hide unnamed devices, and Clear filters while one is active) over two cards,
+// Paired devices and Other devices, each a table of its own rows or an empty state. The scan bar sits in the Other
+// card's header: a scan finds devices not yet paired. The list is one element, so a details drawer can wrap it; a
+// row's Details and its pairing requests go to the page through the props below.
 
+import { Button } from "@patternfly/react-core/dist/esm/components/Button/index.js";
 import { Card, CardBody, CardHeader, CardTitle } from "@patternfly/react-core/dist/esm/components/Card/index.js";
 import { Checkbox } from "@patternfly/react-core/dist/esm/components/Checkbox/index.js";
 import { SearchInput } from "@patternfly/react-core/dist/esm/components/SearchInput/index.js";
 import { Toolbar, ToolbarContent, ToolbarItem } from "@patternfly/react-core/dist/esm/components/Toolbar/index.js";
+import { Stack, StackItem } from "@patternfly/react-core/dist/esm/layouts/Stack/index.js";
 import { Table, Tbody, Th, Thead, Tr } from "@patternfly/react-table/dist/esm/components/Table/index.js";
 import cockpit from "cockpit";
 import { EmptyStatePanel } from "cockpit-components-empty-state";
 import { useDialogs } from "dialogs";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import type { Bluez } from "../bluez/client";
 import type { Battery1, Device1, ObjectPath } from "../bluez/types";
 import { type DeviceActions, useDeviceActions } from "./device-actions";
 import { type DeviceEntry, type DeviceGroups, groupDevices } from "./device-filter";
-import { columnCount, DeviceRow, type RowColumns } from "./device-row";
-import { focusReturns, SEARCH_INPUT_ID } from "./focus";
+import { DeviceRow, type RowColumns } from "./device-row";
+import { focusReturns, keepFocus, SEARCH_INPUT_ID } from "./focus";
 
 const _ = cockpit.gettext;
 const NO_PATHS: ReadonlySet<ObjectPath> = new Set();
 const ignore = (): void => undefined;
 const SEARCH_WIDTH = "17rem";
-const NO_DEVICES_YET: Readonly<Record<RadioMode, string>> = {
+// Under "No other devices", what finds one, by the adapter's radio: a scan needs it on.
+const NO_OTHER_DEVICES: Readonly<Record<RadioMode, string>> = {
     on: _("Put a device in pairing mode near this computer."),
     "powered-off": _("Turn Bluetooth on to find devices."),
     "switched-off": _("Switch the radio on to find devices."),
@@ -52,33 +55,51 @@ export interface DeviceListProps extends Partial<RowRequests> {
     readonly batteries: ReadonlyMap<ObjectPath, Battery1>;
     readonly adapter: ObjectPath;
 
-    /** Rows offer their actions while the radio is on; otherwise the empty state names what turns it on. */
+    /** Rows offer their actions while the radio is on; else the Other card's empty state names what turns it on. */
     readonly radio: RadioMode;
 
-    /** The page's own scan is running: the Signal column shows while readings exist. */
+    /** The page's own scan is running: a card's Signal column shows while its rows have readings. */
     readonly scanning: boolean;
 
-    /** The scan bar, placed at the end of the card header. */
+    /** The scan bar, placed in the Other card's header. */
     readonly scanBar: ReactNode;
 
     readonly bluez: Pick<Bluez, "call" | "setProperty">;
 }
 
-/** What the list hands every row, whichever group it sits in. */
-interface RowShared extends RowRequests, Pick<DeviceListProps, "batteries" | "bluez" | "onDetails"> {
+/** What the list hands every row, whichever card it sits in. */
+interface RowShared extends RowRequests, Pick<DeviceListProps, "batteries" | "bluez" | "onDetails" | "scanning"> {
     readonly actions: DeviceActions;
-    readonly columns: RowColumns;
     readonly radioActions: boolean;
 }
 
-interface DeviceGroupProps extends RowShared {
+interface DeviceCardProps extends RowShared {
     readonly group: "paired" | "unpaired";
+    /** The card's title, before its count. */
     readonly title: string;
     readonly entries: readonly DeviceEntry[];
+    /** What the card shows with no row in it. */
+    readonly empty: ReactNode;
+    /** The header's actions: the scan bar, on the Other card. */
+    readonly headerActions?: ReactNode;
 }
 
 interface DeviceTableProps extends RowShared {
-    readonly groups: Pick<DeviceGroups, "paired" | "unpaired">;
+    readonly label: string;
+    readonly entries: readonly DeviceEntry[];
+    readonly columns: RowColumns;
+}
+
+interface DeviceToolbarProps {
+    readonly search: string;
+    readonly onSearch: (value: string) => void;
+    readonly hideUnnamed: boolean;
+    readonly onHideUnnamed: (checked: boolean) => void;
+    /** How many unnamed devices the checkbox hides; its label says so. */
+    readonly hiddenUnnamed: number;
+    /** A filter is active: Clear filters shows. */
+    readonly filtering: boolean;
+    readonly onClear: () => void;
 }
 
 /**
@@ -91,13 +112,27 @@ export function radioModeOf(powered: boolean, switchedOff: boolean): RadioMode {
 }
 
 /**
- * One group as a row group: a label row with the group's name and count, heading the rows under it, then its
- * devices. The label is a Th in the group's Tbody, not a cell of the table head: under PatternFly's grid breakpoint
- * the head is hidden, and the stacked rows would lose the group names.
+ * Which optional columns a card's table shows: Battery when a row reports one, Signal while the page's own scan runs
+ * and a row has a reading.
  */
-function DeviceGroup({
-    group,
-    title,
+function columnsOf(
+    entries: readonly DeviceEntry[],
+    batteries: DeviceListProps["batteries"],
+    scanning: boolean,
+): RowColumns {
+    return {
+        battery: entries.some(({ path }) => batteries.get(path)?.Percentage !== undefined),
+        signal: scanning && entries.some(({ device }) => device.RSSI !== undefined),
+    };
+}
+
+/**
+ * One card's rows as a table. PatternFly's Table directly rather than Cockpit's ListingTable: the only second row
+ * ListingTable gives an entry is the expandable one, and a device's failure row shows unconditionally under its row.
+ * ListingTable stays the choice where it fits.
+ */
+function DeviceTable({
+    label,
     entries,
     columns,
     batteries,
@@ -110,54 +145,9 @@ function DeviceGroup({
     onPair,
     onCancelPairing,
     onDetails,
-}: DeviceGroupProps): JSX.Element {
+}: DeviceTableProps): JSX.Element {
     return (
-        <Tbody data-testid="device-group" data-group={group}>
-            <Tr>
-                <Th
-                    scope="rowgroup"
-                    colSpan={columnCount(columns)}
-                    className="pf-v6-u-font-weight-bold"
-                    data-testid="group-count"
-                    data-count={entries.length}
-                >
-                    {cockpit.format(_("$0 ($1)"), title, entries.length)}
-                </Th>
-            </Tr>
-            {entries.map(({ path, device }) => (
-                <DeviceRow
-                    key={path}
-                    path={path}
-                    device={device}
-                    battery={batteries.get(path)}
-                    columns={columns}
-                    radioActions={radioActions}
-                    pairingBusy={pairingBusy.has(path)}
-                    pairingFinishing={pairingFinishing.has(path)}
-                    pairingCancelling={pairingCancelling.has(path)}
-                    onPair={onPair}
-                    onCancelPairing={onCancelPairing}
-                    onDetails={onDetails}
-                    action={actions.state(path)}
-                    actions={actions}
-                    bluez={bluez}
-                />
-            ))}
-        </Tbody>
-    );
-}
-
-/**
- * Both groups in one table: they share one column grid, so their Status cells and action buttons line up whatever
- * each group holds. PatternFly's Table directly rather than Cockpit's ListingTable: the only second row ListingTable
- * gives an entry is the expandable one, and a device's failure row shows unconditionally under its row. ListingTable
- * stays the choice where it fits.
- */
-function DeviceTable({ groups, ...shared }: DeviceTableProps): JSX.Element {
-    const { columns } = shared;
-
-    return (
-        <Table aria-label={_("Devices")} variant="compact" data-testid="device-table">
+        <Table aria-label={label} variant="compact" data-testid="device-table">
             <Thead>
                 <Tr>
                     <Th>{_("Device")}</Th>
@@ -167,17 +157,145 @@ function DeviceTable({ groups, ...shared }: DeviceTableProps): JSX.Element {
                     <Th screenReaderText={_("Actions")} />
                 </Tr>
             </Thead>
-            {groups.paired.length > 0 && (
-                <DeviceGroup group="paired" title={_("Paired")} entries={groups.paired} {...shared} />
-            )}
-            {groups.unpaired.length > 0 && (
-                <DeviceGroup group="unpaired" title={_("Unpaired")} entries={groups.unpaired} {...shared} />
-            )}
+            <Tbody>
+                {entries.map(({ path, device }) => (
+                    <DeviceRow
+                        key={path}
+                        path={path}
+                        device={device}
+                        battery={batteries.get(path)}
+                        columns={columns}
+                        radioActions={radioActions}
+                        pairingBusy={pairingBusy.has(path)}
+                        pairingFinishing={pairingFinishing.has(path)}
+                        pairingCancelling={pairingCancelling.has(path)}
+                        onPair={onPair}
+                        onCancelPairing={onCancelPairing}
+                        onDetails={onDetails}
+                        action={actions.state(path)}
+                        actions={actions}
+                        bluez={bluez}
+                    />
+                ))}
+            </Tbody>
         </Table>
     );
 }
 
-/** The card with the toolbar and the two groups. */
+/**
+ * One card: its title with the count of rows shown, the header's actions, and its table, or `empty` with no row. The
+ * title is a heading, so each card names its section, and the stacked layout keeps the name over the rows.
+ */
+function DeviceCard({ group, title, entries, empty, headerActions, ...rows }: DeviceCardProps): JSX.Element {
+    const columns = columnsOf(entries, rows.batteries, rows.scanning);
+
+    return (
+        <Card className="ct-card" data-testid="device-card" data-group={group}>
+            <CardHeader {...(headerActions !== undefined && { actions: { actions: headerActions } })}>
+                <CardTitle component="h2" data-testid="group-count" data-count={entries.length}>
+                    {cockpit.format(_("$0 ($1)"), title, entries.length)}
+                </CardTitle>
+            </CardHeader>
+            <CardBody>
+                {entries.length === 0 ? (
+                    empty
+                ) : (
+                    <DeviceTable label={title} entries={entries} columns={columns} {...rows} />
+                )}
+            </CardBody>
+        </Card>
+    );
+}
+
+/**
+ * The focus returns owed while this list is mounted: a row's dialog closed with the row gone lands the focus on the
+ * search field once the host has rendered without a dialog; no return outlives the list.
+ */
+function useFocusScope(): void {
+    const dialogs = useDialogs();
+    useEffect(() => {
+        focusReturns.openScope();
+        return focusReturns.closeScope;
+    }, []);
+    useEffect(() => {
+        if (!dialogs.isActive()) focusReturns.payOrphan();
+    }, [dialogs]);
+}
+
+/** Whether a filter is at work: the search has text, or the checkbox hides unnamed devices. */
+function filterActive(groups: DeviceGroups): boolean {
+    return groups.searching || groups.hiddenUnnamed > 0;
+}
+
+/**
+ * What a card shows with no row in it: under a filter, that nothing matches; else its own sentence, the Other card's
+ * by the radio's state. Paired devices are never hidden as unnamed, so only a search empties their card by a filter.
+ */
+function emptyState(group: "paired" | "unpaired", groups: DeviceGroups, radio: RadioMode): JSX.Element {
+    if (group === "paired") {
+        const title = groups.searching ? _("No paired devices match your filters") : _("No paired devices");
+        return <EmptyStatePanel title={title} headingLevel="h3" />;
+    }
+
+    if (filterActive(groups)) {
+        return <EmptyStatePanel title={_("No other devices match your filters")} headingLevel="h3" />;
+    }
+
+    return <EmptyStatePanel title={_("No other devices")} paragraph={NO_OTHER_DEVICES[radio]} headingLevel="h3" />;
+}
+
+/** The search, the Hide unnamed devices checkbox and, while a filter is active, Clear filters. */
+function DeviceToolbar({
+    search,
+    onSearch,
+    hideUnnamed,
+    onHideUnnamed,
+    hiddenUnnamed,
+    filtering,
+    onClear,
+}: DeviceToolbarProps): JSX.Element {
+    let hideLabel = _("Hide unnamed devices");
+    if (hiddenUnnamed > 0) {
+        hideLabel = cockpit.format(_("Hide unnamed devices ($0 hidden)"), hiddenUnnamed);
+    }
+
+    return (
+        <Toolbar inset={{ default: "insetNone" }}>
+            <ToolbarContent>
+                {/* A fixed width: the clear button grows nothing, and the checkbox beside it stays put. */}
+                <ToolbarItem widths={{ default: SEARCH_WIDTH }}>
+                    <SearchInput
+                        value={search}
+                        onChange={(_event, value) => onSearch(value)}
+                        onClear={() => onSearch("")}
+                        placeholder={_("Search by name or address")}
+                        aria-label={_("Search devices")}
+                        inputProps={{ id: SEARCH_INPUT_ID, "data-testid": "device-search" }}
+                    />
+                </ToolbarItem>
+                <ToolbarItem alignSelf="center">
+                    <Checkbox
+                        id="hide-unnamed"
+                        label={hideLabel}
+                        isChecked={hideUnnamed}
+                        onChange={(_event, checked) => onHideUnnamed(checked)}
+                        data-testid="hide-unnamed"
+                    />
+                </ToolbarItem>
+                {filtering && (
+                    <ToolbarItem alignSelf="center">
+                        {/* The link leaves with the filters it clears: its focus goes to the search field. */}
+                        <Button variant="link" isInline onClick={onClear} data-action="clear-filters">
+                            {_("Clear filters")}
+                        </Button>
+                    </ToolbarItem>
+                )}
+            </ToolbarContent>
+        </Toolbar>
+    );
+}
+
+/** The toolbar and the two cards. */
 export function DeviceList({
     devices,
     batteries,
@@ -196,101 +314,64 @@ export function DeviceList({
     const [search, setSearch] = useState("");
     const [hideUnnamed, setHideUnnamed] = useState(true);
     const actions = useDeviceActions(devices);
-    // a row's dialog closed with the row gone: the focus comes to the search field once the host has rendered
-    // without a dialog; a return is owed only while this list is mounted
-    const dialogs = useDialogs();
-    useEffect(() => {
-        focusReturns.openScope();
-        return focusReturns.closeScope;
-    }, []);
-    useEffect(() => {
-        if (!dialogs.isActive()) focusReturns.payOrphan();
-    }, [dialogs]);
+    useFocusScope();
 
-    const groups = groupDevices(devices, adapter, { search, hideUnnamed });
-    const shown = [...groups.paired, ...groups.unpaired];
-    const columns: RowColumns = {
-        battery: shown.some(({ path }) => batteries.get(path)?.Percentage !== undefined),
-        signal: scanning && shown.some(({ device }) => device.RSSI !== undefined),
+    // The grouping sorts both cards, so it runs when the devices or a filter change, not on every render.
+    const groups = useMemo(
+        () => groupDevices(devices, adapter, { search, hideUnnamed }),
+        [devices, adapter, search, hideUnnamed],
+    );
+    const rows: RowShared = {
+        batteries,
+        bluez,
+        actions,
+        radioActions: radio === "on",
+        scanning,
+        onDetails,
+        pairingBusy,
+        pairingFinishing,
+        pairingCancelling,
+        onPair,
+        onCancelPairing,
     };
-    const known = [...devices.values()].some((device) => device.Adapter === adapter);
-    const filtering = search.trim() !== "" || groups.hiddenUnnamed > 0;
-    const radioActions = radio === "on";
-
-    let hideLabel = _("Hide unnamed devices");
-    if (groups.hiddenUnnamed > 0) {
-        hideLabel = cockpit.format(_("Hide unnamed devices ($0 hidden)"), groups.hiddenUnnamed);
-    }
-
-    let body: ReactNode;
-    if (!known) {
-        body = (
-            <EmptyStatePanel
-                title={_("No devices yet")}
-                paragraph={NO_DEVICES_YET[radio]}
-                headingLevel="h3"
-            />
-        );
-    } else if (shown.length === 0 && filtering) {
-        body = (
-            <EmptyStatePanel
-                title={_("No devices match your filters")}
-                headingLevel="h3"
-                action={_("Clear filters")}
-                onAction={() => {
-                    setSearch("");
-                    setHideUnnamed(false);
-                }}
-            />
-        );
-    } else {
-        const requests = { pairingBusy, pairingFinishing, pairingCancelling, onPair, onCancelPairing };
-        body = (
-            <DeviceTable
-                groups={groups}
-                columns={columns}
-                batteries={batteries}
-                radioActions={radioActions}
-                bluez={bluez}
-                actions={actions}
-                onDetails={onDetails}
-                {...requests}
-            />
-        );
-    }
+    const clearFilters = (): void => {
+        setSearch("");
+        setHideUnnamed(false);
+        keepFocus(null);
+    };
 
     return (
-        <Card className="ct-card" data-testid="device-list">
-            <CardHeader actions={{ actions: scanBar }}>
-                <CardTitle>{cockpit.format(_("Devices ($0)"), shown.length)}</CardTitle>
-            </CardHeader>
-            <CardBody>
-                <Toolbar inset={{ default: "insetNone" }}>
-                    <ToolbarContent>
-                        {/* A fixed width: the clear button then grows nothing, and the checkbox beside it stays put. */}
-                        <ToolbarItem widths={{ default: SEARCH_WIDTH }}>
-                            <SearchInput
-                                value={search}
-                                onChange={(_event, value) => setSearch(value)}
-                                onClear={() => setSearch("")}
-                                placeholder={_("Search by name or address")}
-                                aria-label={_("Search devices")}
-                                inputProps={{ id: SEARCH_INPUT_ID, "data-testid": "device-search" }}
-                            />
-                        </ToolbarItem>
-                        <ToolbarItem alignSelf="center">
-                            <Checkbox
-                                id="hide-unnamed"
-                                label={hideLabel}
-                                isChecked={hideUnnamed}
-                                onChange={(_event, checked) => setHideUnnamed(checked)}
-                                data-testid="hide-unnamed"
-                            />
-                        </ToolbarItem>
-                    </ToolbarContent>
-                </Toolbar>
-                {body}
-            </CardBody>
-        </Card>
+        <Stack hasGutter data-testid="device-list">
+            <StackItem>
+                <DeviceToolbar
+                    search={search}
+                    onSearch={setSearch}
+                    hideUnnamed={hideUnnamed}
+                    onHideUnnamed={setHideUnnamed}
+                    hiddenUnnamed={groups.hiddenUnnamed}
+                    filtering={filterActive(groups)}
+                    onClear={clearFilters}
+                />
+            </StackItem>
+            <StackItem>
+                <DeviceCard
+                    group="paired"
+                    title={_("Paired devices")}
+                    entries={groups.paired}
+                    empty={emptyState("paired", groups, radio)}
+                    {...rows}
+                />
+            </StackItem>
+            <StackItem>
+                <DeviceCard
+                    group="unpaired"
+                    title={_("Other devices")}
+                    entries={groups.unpaired}
+                    empty={emptyState("unpaired", groups, radio)}
+                    headerActions={scanBar}
+                    {...rows}
+                />
+            </StackItem>
+        </Stack>
     );
 }

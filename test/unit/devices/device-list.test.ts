@@ -1,6 +1,6 @@
-// What drifts silently: the group names are body rows of one table, not the head of a table each. Under PatternFly's
-// grid breakpoint the table head is hidden, so a group name in it leaves the stacked layout; and a table per group
-// lays out two column grids, whose Status cells and action buttons drift apart with each group's content.
+// What drifts silently: which card a device lands in is Paired alone (a connected or trusted unpaired device stays
+// with the other devices), each card counts and empties on its own rows, and the toolbar's Clear filters shows while
+// a filter is active, clears both filters, and leaves the focus on the search field as it goes.
 import { describe, expect, mock, test } from "bun:test";
 
 import type { Battery1, Device1, ObjectPath } from "../../../src/bluez/types";
@@ -27,11 +27,12 @@ const SELF_NAMED = "/org/bluez/hci0/dev_00_11_22_33_44_04" as ObjectPath;
 const SELF_NAMED_ADDRESS = "00:11:22:33:44:04";
 const NAMELESS = "/org/bluez/hci0/dev_00_11_22_33_44_05" as ObjectPath;
 const NAMELESS_ADDRESS = "00:11:22:33:44:05";
-// connected first, then by name: the speaker leads the keyboard
+// two paired (connected first, then by name: the speaker leads the keyboard) and one other, connected and trusted
+// yet unpaired, so it stays with the other devices
 const DEVICES = new Map<ObjectPath, Device1>([
     [KEYBOARD, device(KEYBOARD_ADDRESS, "Desk keyboard", { Paired: true })],
     [SPEAKER, device(SPEAKER_ADDRESS, "Kitchen speaker", { Paired: true, Connected: true })],
-    [PHONE, device(PHONE_ADDRESS, "Pocket phone", { RSSI: -60 })],
+    [PHONE, device(PHONE_ADDRESS, "Pocket phone", { Connected: true, Trusted: true, RSSI: -60 })],
 ]);
 const ALL_PAIRED = new Map<ObjectPath, Device1>([
     ...DEVICES,
@@ -50,7 +51,8 @@ const DEFAULTS: DeviceListProps = {
     bluez,
     onDetails: () => undefined,
 };
-// The sentence under "No devices yet" from the adapter's readings: with the adapter off, "put a device in pairing
+const PLAIN_COLUMNS = ["Device", "Status", "Actions"];
+// The sentence under "No other devices" from the adapter's readings: with the adapter off, "put a device in pairing
 // mode" would send the reader to a step that cannot work yet, and a switched-off radio powers the adapter off too,
 // so the switch is what the sentence names then.
 const EMPTY_STATE_SENTENCES: readonly (readonly [powered: boolean, switchedOff: boolean, sentence: string])[] = [
@@ -60,102 +62,147 @@ const EMPTY_STATE_SENTENCES: readonly (readonly [powered: boolean, switchedOff: 
     [true, true, "Switch the radio on to find devices."],
 ];
 
-/** One group as the markup shows it: its label cell, and its rows in order, the label row by its text and a device row by its address. */
-interface GroupShape {
+/**
+ * One card as the markup shows it: its group, its heading with the count, its head columns, its rows by address, or
+ * its empty state's title and body (the body stands, empty, under a title alone).
+ */
+interface CardShape {
     readonly group: string | undefined;
-    readonly label: string | null;
-    readonly scope: string | null;
-    readonly colSpan: number | null;
+    readonly heading: string | null;
+    readonly count: string | null;
+    readonly columns: readonly string[];
     readonly rows: readonly (string | null)[];
+    readonly empty: readonly (string | null)[] | null;
 }
 
-/** One rendering: what the list is given, and the tables, head columns and groups a reader of the markup sees. */
+/** One rendering: what the list is given, and the two cards a reader of the markup sees. */
 interface Scene {
     readonly devices: ReadonlyMap<ObjectPath, Device1>;
     readonly batteries: ReadonlyMap<ObjectPath, Battery1>;
     readonly scanning: boolean;
-    readonly columns: readonly string[];
-    readonly groups: readonly GroupShape[];
+    readonly cards: readonly CardShape[];
 }
 
-const PAIRED_TWO = (colSpan: number): GroupShape => ({
+const PAIRED_TWO = (columns: readonly string[]): CardShape => ({
     group: "paired",
-    label: "Paired (2)",
-    scope: "rowgroup",
-    colSpan,
-    rows: ["Paired (2)", SPEAKER_ADDRESS, KEYBOARD_ADDRESS],
+    heading: "Paired devices (2)",
+    count: "2",
+    columns,
+    rows: [SPEAKER_ADDRESS, KEYBOARD_ADDRESS],
+    empty: null,
 });
-const UNPAIRED_ONE = (colSpan: number): GroupShape => ({
+const OTHER_ONE = (columns: readonly string[]): CardShape => ({
     group: "unpaired",
-    label: "Unpaired (1)",
-    scope: "rowgroup",
-    colSpan,
-    rows: ["Unpaired (1)", PHONE_ADDRESS],
+    heading: "Other devices (1)",
+    count: "1",
+    columns,
+    rows: [PHONE_ADDRESS],
+    empty: null,
 });
 
 const SCENES: readonly (readonly [name: string, scene: Scene])[] = [
     [
-        "no optional column: one head, then Paired and Unpaired as row groups under it",
+        "two paired and one connected, trusted, unpaired device: two cards, Paired alone picks the card",
         {
             devices: DEVICES,
             batteries: NO_BATTERIES,
             scanning: false,
-            columns: ["Device", "Status", "Actions"],
-            groups: [PAIRED_TWO(3), UNPAIRED_ONE(3)],
+            cards: [PAIRED_TWO(PLAIN_COLUMNS), OTHER_ONE(PLAIN_COLUMNS)],
         },
     ],
     [
-        "a battery and a scan with a reading add their columns, and each label spans them",
+        "a battery and a scan with a reading add their columns to the card whose rows have them",
         {
             devices: DEVICES,
             batteries: SPEAKER_BATTERY,
             scanning: true,
-            columns: ["Device", "Status", "Battery", "Signal", "Actions"],
-            groups: [PAIRED_TWO(5), UNPAIRED_ONE(5)],
+            cards: [
+                PAIRED_TWO(["Device", "Status", "Battery", "Actions"]),
+                OTHER_ONE(["Device", "Status", "Signal", "Actions"]),
+            ],
         },
     ],
     [
-        "a group with no devices has no row group",
+        "every device paired: the other card stands empty with its sentence",
         {
             devices: ALL_PAIRED,
             batteries: NO_BATTERIES,
             scanning: false,
-            columns: ["Device", "Status", "Actions"],
-            groups: [
+            cards: [
                 {
                     group: "paired",
-                    label: "Paired (3)",
-                    scope: "rowgroup",
-                    colSpan: 3,
-                    rows: ["Paired (3)", SPEAKER_ADDRESS, KEYBOARD_ADDRESS, PHONE_ADDRESS],
+                    heading: "Paired devices (3)",
+                    count: "3",
+                    columns: PLAIN_COLUMNS,
+                    rows: [SPEAKER_ADDRESS, KEYBOARD_ADDRESS, PHONE_ADDRESS],
+                    empty: null,
+                },
+                {
+                    group: "unpaired",
+                    heading: "Other devices (0)",
+                    count: "0",
+                    columns: [],
+                    rows: [],
+                    empty: ["No other devices", "Put a device in pairing mode near this computer."],
+                },
+            ],
+        },
+    ],
+    [
+        "no device at all: both cards stand empty, the paired one under its title alone",
+        {
+            devices: new Map(),
+            batteries: NO_BATTERIES,
+            scanning: false,
+            cards: [
+                {
+                    group: "paired",
+                    heading: "Paired devices (0)",
+                    count: "0",
+                    columns: [],
+                    rows: [],
+                    empty: ["No paired devices", ""],
+                },
+                {
+                    group: "unpaired",
+                    heading: "Other devices (0)",
+                    count: "0",
+                    columns: [],
+                    rows: [],
+                    empty: ["No other devices", "Put a device in pairing mode near this computer."],
                 },
             ],
         },
     ],
 ];
 
-function structure(
-    host: HTMLElement,
-): Pick<Scene, "columns" | "groups"> & { tables: number; heads: number; bodies: number } {
-    const groups = [...host.querySelectorAll<HTMLElement>('tbody[data-testid="device-group"]')].map((group) => {
-        const label = group.querySelector<HTMLTableCellElement>('th[data-testid="group-count"]');
+function cards(host: HTMLElement): readonly CardShape[] {
+    return [...host.querySelectorAll<HTMLElement>('[data-testid="device-card"]')].map((card) => {
+        const heading = card.querySelector<HTMLElement>('h2[data-testid="group-count"]');
+        const empty = card.querySelector(".pf-v6-c-empty-state");
 
         return {
-            group: group.dataset.group,
-            label: label?.textContent ?? null,
-            scope: label?.getAttribute("scope") ?? null,
-            colSpan: label?.colSpan ?? null,
-            rows: [...group.querySelectorAll("tr")].map((row) => row.getAttribute("data-address") ?? row.textContent),
+            group: card.dataset.group,
+            heading: heading?.textContent ?? null,
+            count: heading?.dataset.count ?? null,
+            columns: [...card.querySelectorAll("thead th")].map((cell) => cell.textContent ?? ""),
+            rows: [...card.querySelectorAll('[data-testid="device-row"]')].map((row) =>
+                row.getAttribute("data-address"),
+            ),
+            empty:
+                empty === null
+                    ? null
+                    : [
+                          empty.querySelector(".pf-v6-c-empty-state__title-text")?.textContent ?? null,
+                          empty.querySelector(".pf-v6-c-empty-state__body")?.textContent ?? null,
+                      ],
         };
     });
+}
 
-    return {
-        tables: host.querySelectorAll("table").length,
-        heads: host.querySelectorAll("thead").length,
-        bodies: host.querySelectorAll("tbody").length,
-        columns: [...host.querySelectorAll("thead th")].map((cell) => cell.textContent ?? ""),
-        groups,
-    };
+/** The toolbar's Clear filters, when a filter is active. */
+function clearFilters(host: HTMLElement): HTMLButtonElement | null {
+    return host.querySelector<HTMLButtonElement>('[data-action="clear-filters"]');
 }
 
 /** One row's name cell as a reader sees it. */
@@ -225,12 +272,31 @@ describe("DeviceList", () => {
     test.each(SCENES)("%s", async (_name, scene) => {
         const { devices, batteries, scanning } = scene;
 
-        expect(await rendered({ devices, batteries, scanning }, structure)).toEqual({
-            tables: 1,
-            heads: 1,
-            bodies: scene.groups.length,
-            columns: scene.columns,
-            groups: scene.groups,
+        expect(await rendered({ devices, batteries, scanning }, cards)).toEqual(scene.cards);
+    });
+
+    // Clear filters shows in the toolbar while a filter is active, a hidden unnamed device included, and leaves with
+    // the filters it clears, so the focus it held moves to the search field.
+    test("Clear filters shows for a hidden unnamed device; it unhides, unchecks, focuses the search", async () => {
+        const unnamedToo = new Map<ObjectPath, Device1>([
+            ...DEVICES,
+            [NAMELESS, device(NAMELESS_ADDRESS, "00-11-22-33-44-05")],
+        ]);
+
+        await rendered({ devices: unnamedToo }, async (host) => {
+            expect(cards(host).map(({ rows }) => rows)).toEqual([[SPEAKER_ADDRESS, KEYBOARD_ADDRESS], [PHONE_ADDRESS]]);
+            const clear = clearFilters(host);
+            expect(clear).not.toBeNull();
+
+            clear?.focus();
+            await act(async () => clear?.click());
+            expect(cards(host).map(({ rows }) => rows)).toEqual([
+                [SPEAKER_ADDRESS, KEYBOARD_ADDRESS],
+                [PHONE_ADDRESS, NAMELESS_ADDRESS],
+            ]);
+            expect(host.querySelector<HTMLInputElement>("#hide-unnamed")?.checked).toBe(false);
+            expect(clearFilters(host)).toBeNull();
+            expect(document.activeElement?.id).toBe("device-search");
         });
     });
 
@@ -271,15 +337,17 @@ describe("DeviceList", () => {
     });
 
     test.each(EMPTY_STATE_SENTENCES)(
-        "with no devices, Powered %p and the radio switched off %p, the empty state says: %s",
+        "with no devices, Powered %p and the radio switched off %p, the other card's empty state says: %s",
         async (powered, switchedOff, sentence) => {
             const radio = radioModeOf(powered, switchedOff);
-            const shown = await rendered({ devices: new Map(), radio }, (host) => [
-                host.querySelector(".pf-v6-c-empty-state__title-text")?.textContent ?? null,
-                host.querySelector(".pf-v6-c-empty-state__body")?.textContent ?? null,
-            ]);
+            const shown = await rendered({ devices: new Map(), radio }, (host) =>
+                cards(host).map(({ empty }) => empty),
+            );
 
-            expect(shown).toEqual(["No devices yet", sentence]);
+            expect(shown).toEqual([
+                ["No paired devices", ""],
+                ["No other devices", sentence],
+            ]);
         },
     );
 });
