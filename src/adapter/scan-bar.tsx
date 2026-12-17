@@ -151,7 +151,8 @@ export function ScanBar({ scan, powered }: { readonly scan: Scan; readonly power
                 <ErrorAlert
                     error={scan.error.error}
                     label={_("Scan")}
-                    onRetry={scan.error.retry}
+                    // the store refuses a Scan while the adapter is off, so Try again follows the Scan button's gate
+                    {...(powered && { onRetry: scan.error.retry })}
                     onDismiss={scan.error.dismiss}
                 />
             )}

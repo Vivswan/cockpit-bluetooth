@@ -137,3 +137,36 @@ test("the bar names a scan another program started; a scan of the page's own sta
         Object.fromEntries(STAGES.map((stage) => [stage.name, { calls: stage.calls, bar: stage.bar }])),
     );
 });
+
+// What drifts silently: Try again on a failed start while the adapter is off. The store refuses a Scan then (it could
+// wait only for the power), so the Scan button is disabled, and a Try again would be that same refused press.
+test("a failed start's alert offers Try again only while the adapter is powered; its sentence stays either way", () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const scan = {
+        display: { kind: "idle" } as const,
+        error: { error: ERROR, retry: noop, dismiss: noop },
+        start: noop,
+        stop: noop,
+    };
+    const observed: Record<string, { readonly sentence: boolean; readonly tryAgain: boolean }> = {};
+
+    for (const [adapter, powered] of [
+        ["off", false],
+        ["on", true],
+    ] as const) {
+        act(() => root.render(createElement(ScanBar, { scan, powered })));
+        const alert = host.querySelector('[data-testid="action-alert"]');
+        if (alert === null) throw new Error(`no alert rendered with the adapter ${adapter}`);
+        observed[adapter] = {
+            sentence: alert.textContent?.includes(`Scan: ${ERROR.sentence}`) ?? false,
+            tryAgain: [...alert.querySelectorAll("button")].some((button) => button.textContent === "Try again"),
+        };
+    }
+    act(() => root.unmount());
+
+    expect(observed).toEqual({
+        off: { sentence: true, tryAgain: false },
+        on: { sentence: true, tryAgain: true },
+    });
+});
