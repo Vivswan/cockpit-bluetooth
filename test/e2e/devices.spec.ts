@@ -2,7 +2,18 @@
 // badges) join 00_adapter.py's two; the tests share one page and run in order, and nothing arrives on its own: the one
 // test that wants nearby devices arms them itself.
 import type { FrameLocator, Locator } from "@playwright/test";
-import { expect, expectAccessible, pageFrame, rowsOf, skipOnReal, test, toggleOf } from "./fixtures";
+import {
+    addDevice,
+    atViewport,
+    expect,
+    expectAccessible,
+    expectNoHorizontalScroll,
+    pageFrame,
+    rowsOf,
+    skipOnReal,
+    test,
+    toggleOf,
+} from "./fixtures";
 
 const ADAPTER = "hci0";
 const ADAPTER_PATH = "/org/bluez/hci0";
@@ -18,6 +29,13 @@ const NAMELESS = "AA:BB:CC:DD:EE:06";
 // The fixture set plus 00_adapter.py's Example Keyboard and Example Headset
 const FIXTURE_ROWS = 7;
 const NEARBY = 3;
+// The widest the list gets: a 60-character name, a name that is the device's own address, and the hidden count
+const LONG_NAMED = "AA:BB:CC:DD:EE:10";
+const LONG_NAME = "Conference room ceiling speaker array with subwoofer unit 7A";
+const SELF_NAMED = "AA:BB:CC:DD:EE:11";
+const UNNAMED = Array.from({ length: 20 }, (_, i) => `AA:BB:CC:DD:F0:${(i + 1).toString(16).padStart(2, "0")}`);
+// The frame is narrower than PatternFly's md breakpoint: the panel takes the whole width and the table stacks
+const NARROW = { width: 900, height: 800 };
 
 test.describe.configure({ mode: "serial" });
 skipOnReal("the fixture set is the fake's");
@@ -44,6 +62,26 @@ function group(frame: FrameLocator, name: "paired" | "unpaired"): Locator {
 async function pickMenuItem(frame: FrameLocator, device: Locator, action: string): Promise<void> {
     await device.locator('[data-action="menu"]').click();
     await frame.locator(`[data-action="${action}"]`).click();
+}
+
+/** Opens the device's details through its menu, until the title holds focus. */
+async function openDetails(frame: FrameLocator, device: Locator): Promise<void> {
+    await pickMenuItem(frame, device, "details");
+    await expect(frame.locator("#device-details-title")).toBeFocused();
+}
+
+/** Closes the details with their close button, until the panel's contents are gone. */
+async function closeDetails(frame: FrameLocator): Promise<void> {
+    await frame.getByRole("button", { name: "Close details" }).click();
+    await expect(frame.locator("#device-details-title")).toHaveCount(0);
+}
+
+/** The adapter card and the device's first cell start inside the page frame's own viewport, whatever the drawer did. */
+async function expectLeftEdgesInsideFrame(frame: FrameLocator, device: Locator): Promise<void> {
+    const leftOf = (element: Locator): Promise<number> =>
+        element.evaluate((node) => node.getBoundingClientRect().left);
+    expect(await leftOf(frame.getByTestId("adapter-card"))).toBeGreaterThanOrEqual(0);
+    expect(await leftOf(device.locator("td").first())).toBeGreaterThanOrEqual(0);
 }
 
 test("the fixture set fills both groups with five badges, connected first then by name", async ({ page, mock }) => {
@@ -255,7 +293,7 @@ test("a device known by address alone hides behind Hide unnamed devices", async 
     const rows = frame.getByTestId("device-row");
     const hide = frame.getByTestId("hide-unnamed");
 
-    mock.harness("AddDeviceFull", "sssa{sv}", ADAPTER, NAMELESS, "", "0");
+    addDevice(mock, ADAPTER, NAMELESS, "");
     await expect(frame.getByText("Hide unnamed devices (1 hidden)")).toBeVisible();
     await expect(rows).toHaveCount(FIXTURE_ROWS);
 
@@ -325,6 +363,38 @@ test("Forget asks with the address, Cancel focused, then removes the device; an 
     mock.harness("ExpireDevice", "s", devicePath(WATCH));
     await expect(row(frame, WATCH)).toHaveCount(0);
     await expect(rows).toHaveCount(FIXTURE_ROWS - 2);
+});
+
+// PatternFly's drawer is an overlay: the panel is laid out past the list and slid over it. Focusing its title during
+// the slide once scrolled the hidden-overflow row around both by the panel's width, and the list stayed shifted off
+// the left edge after the drawer closed; the row is overflow: clip now, and this opens the drawer the way the row
+// did, twice per width, with the list at its widest.
+test("the details drawer, opened and reopened at two widths, scrolls nothing sideways and keeps the card and the names in view", async ({
+    page,
+    mock,
+}) => {
+    const frame = pageFrame(page);
+    addDevice(mock, ADAPTER, LONG_NAMED, LONG_NAME);
+    addDevice(mock, ADAPTER, SELF_NAMED, SELF_NAMED);
+    for (const address of UNNAMED) addDevice(mock, ADAPTER, address, "");
+    const device = row(frame, LONG_NAMED);
+    await expect(device.getByTestId("device-name")).toHaveText(LONG_NAME);
+    await expect(row(frame, SELF_NAMED).getByTestId("device-name")).toHaveText(SELF_NAMED);
+    await expect(frame.getByText(`Hide unnamed devices (${UNNAMED.length + 1} hidden)`)).toBeVisible();
+
+    const openTwiceAndCheck = async (): Promise<void> => {
+        await openDetails(frame, device);
+        await closeDetails(frame);
+        await openDetails(frame, device);
+        await expectNoHorizontalScroll(page);
+        await expectLeftEdgesInsideFrame(frame, device);
+        await expectAccessible(page);
+        await closeDetails(frame);
+        await expectNoHorizontalScroll(page);
+    };
+
+    await openTwiceAndCheck();
+    await atViewport(page, NARROW, openTwiceAndCheck);
 });
 
 test("the list has no serious or critical axe violations", async ({ page }) => {

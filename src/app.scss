@@ -15,3 +15,8 @@
 .bluetooth-page [data-testid="adapter-address"] {
     user-select: all;
 }
+
+/* PatternFly's overlay drawer lays the panel out past the pane and slides it back by a transform; a focus inside it would scroll a hidden-overflow main. */
+.bluetooth-page .pf-v6-c-drawer__main {
+    overflow: clip;
+}

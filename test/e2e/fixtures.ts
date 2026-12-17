@@ -154,6 +154,21 @@ export function rowsOf(group: Locator): Locator {
     return group.getByTestId("device-row");
 }
 
+/** Runs `body` with the page's viewport at `size`, then restores it whatever `body` did: the tests of a spec file share one page. */
+export async function atViewport(
+    page: Page,
+    size: { readonly width: number; readonly height: number },
+    body: () => Promise<void>,
+): Promise<void> {
+    const before = page.viewportSize();
+    await page.setViewportSize(size);
+    try {
+        await body();
+    } finally {
+        if (before !== null) await page.setViewportSize(before);
+    }
+}
+
 /**
  * Axe over the page frame: it ran inside the frame (a `frame-tested` pass names the iframe; a frame axe could not
  * reach lands under `incomplete` with no violations, which would read as clean) and found nothing serious or critical.
@@ -169,6 +184,38 @@ export async function expectAccessible(page: Page): Promise<void> {
         .filter((violation) => violation.impact === "serious" || violation.impact === "critical")
         .map((violation) => `${violation.id}: ${violation.help}`);
     expect(severe).toEqual([]);
+}
+
+/**
+ * Nothing in the page frame is scrolled or scrollable sideways: every element's scrollLeft is 0, and every box that
+ * scrolls sideways (overflow-x auto, scroll or hidden) fits its content. A box that cannot scroll (visible, clip) may
+ * hold wider content, as the drawer's row holds its collapsed panel. A fault names the element and its numbers.
+ */
+export async function expectNoHorizontalScroll(page: Page): Promise<void> {
+    const faults = await pageFrame(page)
+        .locator("body")
+        .evaluate(() => {
+            const scrollers = new Set(["auto", "scroll", "hidden"]);
+            const found: string[] = [];
+            for (const element of document.querySelectorAll("*")) {
+                if (!(element instanceof HTMLElement)) continue;
+                const name = [element.tagName.toLowerCase(), ...[...element.classList].map((cls) => `.${cls}`)].join("");
+                if (element.scrollLeft !== 0) found.push(`${name} scrollLeft=${element.scrollLeft}`);
+                const overflows = element.scrollWidth > element.clientWidth;
+                if (overflows && scrollers.has(getComputedStyle(element).overflowX)) {
+                    found.push(`${name} scrollWidth=${element.scrollWidth} clientWidth=${element.clientWidth}`);
+                }
+            }
+
+            return found;
+        });
+
+    expect(faults).toEqual([]);
+}
+
+/** Adds a device to the fake by address and alias alone; "" leaves it unnamed, a device bluetoothd knows by address. */
+export function addDevice(mock: BluezMock, adapter: string, address: string, alias: string): void {
+    mock.harness("AddDeviceFull", "sssa{sv}", adapter, address, alias, "0");
 }
 
 /** Moves the fake unit: dbusmock's UpdateProperties on the unit object emits the PropertiesChanged Cockpit's service proxy follows. */
