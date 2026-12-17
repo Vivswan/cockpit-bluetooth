@@ -1,7 +1,8 @@
 # Three NixOS nodes: the server runs the page on its real Cockpit over real bluetoothd with a btvirt controller, the
 # peer is a second btvirt controller the server pairs with, and the client runs the browser suite (test/e2e) against
 # the server with HARNESS_REAL_BLUEZ=1, one playwright run per spec file and one more pairing run per peer agent
-# kind, then prints the per-spec table and copies the reports to $out/e2e.
+# kind, then prints the per-spec table. The server then records that bluetoothd's contract (test/contract/record.py)
+# into $out/contract, and the reports go to $out/e2e.
 { pkgs, lib, ... }:
 
 let
@@ -69,6 +70,9 @@ in
           allowed-origins = [ origin ];
           bluetooth.enable = true;
         };
+
+        # test/contract/record.py asks this bluetoothd the fake's questions over dbus-python
+        environment.systemPackages = [ (pkgs.python3.withPackages (p: [ p.dbus-python ])) ];
 
         # ssh from the client, for the suite's busctl, systemctl and rfkill (test/e2e/fixtures.ts); the key is minted
         # in the client VM at test time, since the VMs exist for the length of this build and belong to nobody
@@ -221,6 +225,12 @@ in
     client.succeed(f"printf '%s\n' {shlex.quote(not_run)} >> /tmp/e2e/summary.md")
     print("<!-- e2e-summary -->\n" + summary + not_run + "\n<!-- /e2e-summary -->")
     client.copy_from_machine("/tmp/e2e")
+
+    # the contract recording of this bluetoothd (test/contract/record.py), with the peer the suite paired with; it
+    # blocks the radio for a few seconds, forgets the peer and sets the adapter's timeouts, so it runs after the suite
+    peer.succeed("bluetoothctl discoverable on")
+    server.succeed(f"python3 ${suite}/test/contract/record.py --out /tmp/contract --peer-address {peer_address}")
+    server.copy_from_machine("/tmp/contract")
     assert failed == [], f"playwright failed on {failed}"
   '';
 }
