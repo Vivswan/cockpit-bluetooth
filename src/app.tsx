@@ -18,7 +18,7 @@ import { type Bluez, useBluez } from "./bluez/client";
 import { describeError } from "./bluez/errors";
 import type { Adapter1, ObjectPath } from "./bluez/types";
 import { type DetailsSelection, DeviceDetails } from "./devices/details/drawer";
-import { DeviceList } from "./devices/device-list";
+import { DeviceList, radioModeOf } from "./devices/device-list";
 import { focusFell, landFocus, PAGE_TITLE_ID } from "./devices/focus";
 import { installBluez, useInstallAvailable } from "./host/install";
 import { type RadioReading, type RadioState, type SoftBlocked, unblockRadio, useRadioState } from "./host/rfkill";
@@ -283,7 +283,8 @@ function ReadyContent({ bluez, adapter, onSelect }: ReadyProps): JSX.Element {
     }
 
     const radioOff = radioSwitchedOff(record, radio.radio);
-    const radioActions = powered && !radioOff;
+    const radioMode = radioModeOf(powered, radioOff);
+    const radioActions = radioMode === "on";
     const switchIndex = radio.radio !== null && radio.radio.kind !== "no-switch" ? radio.radio.index : "none";
     const shown = details !== null && details.adapter === adapter ? details : null;
     const connectedDevices = [...bluez.devices.values()].filter(
@@ -321,7 +322,7 @@ function ReadyContent({ bluez, adapter, onSelect }: ReadyProps): JSX.Element {
                             devices={bluez.devices}
                             batteries={bluez.batteries}
                             adapter={adapter}
-                            radioActions={radioActions}
+                            radio={radioMode}
                             scanning={scan.display.kind === "scanning" && scan.display.ours}
                             scanBar={<ScanBar scan={scan} powered={radioActions} />}
                             pairingBusy={pairing.busy}

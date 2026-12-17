@@ -1,5 +1,5 @@
 // What drifts silently: BlueZ's Alias getter falls back to Name and then to the address with dashes, so an
-// unnamed discovery reads "00-11-22-33-44-05"; the page must show "Unnamed device" and hide it by default.
+// unnamed discovery reads "00-11-22-33-44-05"; the decoder must read that as no name, which the list hides by default.
 import { describe, expect, test } from "bun:test";
 import fc from "fast-check";
 

@@ -23,6 +23,15 @@ import { focusReturns, SEARCH_INPUT_ID } from "./focus";
 const _ = cockpit.gettext;
 const NO_PATHS: ReadonlySet<ObjectPath> = new Set();
 const ignore = (): void => undefined;
+const SEARCH_WIDTH = "17rem";
+const NO_DEVICES_YET: Readonly<Record<RadioMode, string>> = {
+    on: _("Put a device in pairing mode near this computer."),
+    "powered-off": _("Turn Bluetooth on to find devices."),
+    "switched-off": _("Switch the radio on to find devices."),
+};
+
+/** The adapter's radio as the list sees it: on, powered off by its Power switch, or switched off by rfkill. */
+export type RadioMode = "on" | "powered-off" | "switched-off";
 
 /** What a row asks the page for; the page wires each one, and until it does, the request does nothing. */
 interface RowRequests {
@@ -42,7 +51,9 @@ export interface DeviceListProps extends Partial<RowRequests> {
     readonly onDetails: (path: ObjectPath, opener: Element) => void;
     readonly batteries: ReadonlyMap<ObjectPath, Battery1>;
     readonly adapter: ObjectPath;
-    readonly radioActions: boolean;
+
+    /** Rows offer their actions while the radio is on; otherwise the empty state names what turns it on. */
+    readonly radio: RadioMode;
 
     /** The page's own scan is running: the Signal column shows while readings exist. */
     readonly scanning: boolean;
@@ -54,9 +65,10 @@ export interface DeviceListProps extends Partial<RowRequests> {
 }
 
 /** What the list hands every row, whichever group it sits in. */
-interface RowShared extends RowRequests, Pick<DeviceListProps, "batteries" | "radioActions" | "bluez" | "onDetails"> {
+interface RowShared extends RowRequests, Pick<DeviceListProps, "batteries" | "bluez" | "onDetails"> {
     readonly actions: DeviceActions;
     readonly columns: RowColumns;
+    readonly radioActions: boolean;
 }
 
 interface DeviceGroupProps extends RowShared {
@@ -67,6 +79,15 @@ interface DeviceGroupProps extends RowShared {
 
 interface DeviceTableProps extends RowShared {
     readonly groups: Pick<DeviceGroups, "paired" | "unpaired">;
+}
+
+/**
+ * The radio as the list names it, from the adapter's Powered and the rfkill reading: a switched-off radio powers the
+ * adapter off too, and the switch is what to name then.
+ */
+export function radioModeOf(powered: boolean, switchedOff: boolean): RadioMode {
+    if (switchedOff) return "switched-off";
+    return powered ? "on" : "powered-off";
 }
 
 /**
@@ -141,8 +162,8 @@ function DeviceTable({ groups, ...shared }: DeviceTableProps): JSX.Element {
                 <Tr>
                     <Th>{_("Device")}</Th>
                     <Th>{_("Status")}</Th>
-                    {columns.battery && <Th>{_("Battery")}</Th>}
-                    {columns.signal && <Th>{_("Signal")}</Th>}
+                    {columns.battery && <Th modifier="fitContent">{_("Battery")}</Th>}
+                    {columns.signal && <Th modifier="fitContent">{_("Signal")}</Th>}
                     <Th screenReaderText={_("Actions")} />
                 </Tr>
             </Thead>
@@ -161,7 +182,7 @@ export function DeviceList({
     devices,
     batteries,
     adapter,
-    radioActions,
+    radio,
     scanning,
     scanBar,
     bluez,
@@ -194,6 +215,7 @@ export function DeviceList({
     };
     const known = [...devices.values()].some((device) => device.Adapter === adapter);
     const filtering = search.trim() !== "" || groups.hiddenUnnamed > 0;
+    const radioActions = radio === "on";
 
     let hideLabel = _("Hide unnamed devices");
     if (groups.hiddenUnnamed > 0) {
@@ -205,7 +227,7 @@ export function DeviceList({
         body = (
             <EmptyStatePanel
                 title={_("No devices yet")}
-                paragraph={_("Put a device in pairing mode near this computer.")}
+                paragraph={NO_DEVICES_YET[radio]}
                 headingLevel="h3"
             />
         );
@@ -245,7 +267,8 @@ export function DeviceList({
             <CardBody>
                 <Toolbar inset={{ default: "insetNone" }}>
                     <ToolbarContent>
-                        <ToolbarItem>
+                        {/* A fixed width: the clear button then grows nothing, and the checkbox beside it stays put. */}
+                        <ToolbarItem widths={{ default: SEARCH_WIDTH }}>
                             <SearchInput
                                 value={search}
                                 onChange={(_event, value) => setSearch(value)}
@@ -255,7 +278,7 @@ export function DeviceList({
                                 inputProps={{ id: SEARCH_INPUT_ID, "data-testid": "device-search" }}
                             />
                         </ToolbarItem>
-                        <ToolbarItem>
+                        <ToolbarItem alignSelf="center">
                             <Checkbox
                                 id="hide-unnamed"
                                 label={hideLabel}

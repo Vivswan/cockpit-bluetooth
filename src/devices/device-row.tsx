@@ -7,7 +7,7 @@ import { Button } from "@patternfly/react-core/dist/esm/components/Button/index.
 import { Divider } from "@patternfly/react-core/dist/esm/components/Divider/index.js";
 import { DropdownItem } from "@patternfly/react-core/dist/esm/components/Dropdown/index.js";
 import { Flex, FlexItem } from "@patternfly/react-core/dist/esm/layouts/Flex/index.js";
-import { Td, Tr } from "@patternfly/react-table/dist/esm/components/Table/index.js";
+import { Td, type TdProps, Tr } from "@patternfly/react-table/dist/esm/components/Table/index.js";
 import cockpit from "cockpit";
 import { type Dialogs, useDialogs } from "dialogs";
 import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
@@ -27,6 +27,7 @@ import { type MainAction, mainAction, type RowContext, type StatusWords, statusW
 
 const _ = cockpit.gettext;
 const CONNECTION_TIMEOUT_MS = 60000;
+const HIDDEN_WHEN_STACKED: NonNullable<TdProps["visibility"]> = ["hidden", "visibleOnMd"];
 const MAIN_ACTION_LABELS: Readonly<Record<MainAction, string>> = {
     details: _("Details"),
     "cancel-pairing": _("Cancel pairing"),
@@ -89,11 +90,37 @@ export function columnCount(columns: RowColumns): number {
     return 3 + Number(columns.battery) + Number(columns.signal);
 }
 
-function addressBody(device: Device1, sentence: string): JSX.Element {
+/**
+ * A Battery or Signal cell, sized to its content so neither its header nor a reading wraps or truncates beside a long
+ * name. Under the stacked layout a cell with no reading is hidden: its label alone would stand beside nothing.
+ */
+function OptionalCell({
+    label,
+    value,
+    testId,
+}: {
+    readonly label: string;
+    readonly value: string | null;
+    readonly testId: string;
+}): JSX.Element {
+    return (
+        <Td
+            dataLabel={label}
+            modifier="fitContent"
+            {...(value === null && { visibility: HIDDEN_WHEN_STACKED })}
+            data-testid={testId}
+        >
+            {value}
+        </Td>
+    );
+}
+
+/** A dialog's sentence, with the address under it unless the address is the name the dialog's title shows already. */
+function addressBody(device: Device1, name: string, sentence: string): JSX.Element {
     return (
         <>
             <p>{sentence}</p>
-            <p className="pf-v6-u-font-family-monospace">{device.Address}</p>
+            {name !== device.Address && <p className="pf-v6-u-font-family-monospace">{device.Address}</p>}
         </>
     );
 }
@@ -103,6 +130,7 @@ function confirmBlock(dialogs: Dialogs, device: Device1, name: string): Promise<
         title: cockpit.format(_("Block $0?"), name),
         body: addressBody(
             device,
+            name,
             _("Incoming connections from this device will be rejected and its drivers may detach."),
         ),
         confirmLabel: _("Block"),
@@ -115,6 +143,7 @@ function confirmForget(dialogs: Dialogs, device: Device1, name: string): Promise
         title: cockpit.format(_("Forget $0?"), name),
         body: addressBody(
             device,
+            name,
             _("This removes its pairing and saved settings from this computer, so you may need to pair again."),
         ),
         confirmLabel: _("Forget"),
@@ -133,6 +162,36 @@ async function askAlias(dialogs: Dialogs, device: Device1, name: string): Promis
 
     if (choice.kind === "cancel") return null;
     return choice.kind === "name" ? choice.value : "";
+}
+
+/** The Device cell: the name link, the kind badge, the address. The address line's dedupe goes by the displayed text alone. */
+function NameCell({ path, device, name, onDetails }: Pick<RowViewProps, "path" | "device" | "name" | "onDetails">): JSX.Element {
+    const address = (
+        <span className="pf-v6-u-font-family-monospace" data-testid="device-address">
+            {device.Address}
+        </span>
+    );
+
+    return (
+        <Td dataLabel={_("Device")}>
+            <Flex alignItems={{ default: "alignItemsCenter" }} className="device-title">
+                <FlexItem>
+                    <Button
+                        variant="link"
+                        isInline
+                        onClick={(event) => onDetails(path, event.currentTarget)}
+                        data-testid="device-name"
+                    >
+                        {name === device.Address ? address : name}
+                    </Button>
+                </FlexItem>
+                <FlexItem>
+                    <KindBadge kind={deviceKind(device)} />
+                </FlexItem>
+            </Flex>
+            {name !== device.Address && <div className="pf-v6-u-text-color-subtle">{address}</div>}
+        </Td>
+    );
 }
 
 function RowView({
@@ -166,42 +225,24 @@ function RowView({
                 data-trusted={String(device.Trusted)}
                 data-blocked={String(device.Blocked)}
             >
-                <Td dataLabel={_("Device")}>
-                    <Flex alignItems={{ default: "alignItemsCenter" }} className="device-title">
-                        <FlexItem>
-                            <Button
-                                variant="link"
-                                isInline
-                                onClick={(event) => onDetails(path, event.currentTarget)}
-                                data-testid="device-name"
-                            >
-                                {name}
-                            </Button>
-                        </FlexItem>
-                        <FlexItem>
-                            <KindBadge kind={deviceKind(device)} />
-                        </FlexItem>
-                    </Flex>
-                    <div
-                        className="pf-v6-u-font-family-monospace pf-v6-u-text-color-subtle"
-                        data-testid="device-address"
-                    >
-                        {device.Address}
-                    </div>
-                </Td>
+                <NameCell path={path} device={device} name={name} onDetails={onDetails} />
                 <Td dataLabel={_("Status")} data-testid="device-status">
                     <div>{status.primary}</div>
                     {status.secondary !== null && <div className="pf-v6-u-text-color-subtle">{status.secondary}</div>}
                 </Td>
                 {columns.battery && (
-                    <Td dataLabel={_("Battery")} data-testid="device-battery">
-                        {battery?.Percentage !== undefined && cockpit.format(_("$0%"), battery.Percentage)}
-                    </Td>
+                    <OptionalCell
+                        label={_("Battery")}
+                        value={battery?.Percentage === undefined ? null : cockpit.format(_("$0%"), battery.Percentage)}
+                        testId="device-battery"
+                    />
                 )}
                 {columns.signal && (
-                    <Td dataLabel={_("Signal")} data-testid="device-signal">
-                        {device.RSSI !== undefined && cockpit.format(_("$0 dBm"), device.RSSI)}
-                    </Td>
+                    <OptionalCell
+                        label={_("Signal")}
+                        value={device.RSSI === undefined ? null : cockpit.format(_("$0 dBm"), device.RSSI)}
+                        testId="device-signal"
+                    />
                 )}
                 <Td isActionCell>
                     <Flex flexWrap={{ default: "nowrap" }} justifyContent={{ default: "justifyContentFlexEnd" }}>
@@ -275,7 +316,8 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
     const { path, device, radioActions, pairingBusy, pairingFinishing, pairingCancelling } = props;
     const { onPair, onCancelPairing, onDetails, actions, bluez } = props;
     const dialogs = useDialogs();
-    const name = deviceName(device) ?? _("Unnamed device");
+    // Only BlueZ's dashed fallback alias is no name (the filter's unnamed rule); a colon-form alias is a name a user chose.
+    const name = deviceName(device) ?? device.Address;
     const context: RowContext = { radioActions, pairingHere: pairingBusy, pairingFinishing, pairingCancelling };
     const main = mainAction(device, context);
     const busy = props.action.kind === "busy";

@@ -6,6 +6,7 @@ import {
     addDevice,
     atViewport,
     devicePath,
+    deviceRow,
     expect,
     expectAccessible,
     expectNoHorizontalScroll,
@@ -51,9 +52,9 @@ test.beforeAll(async ({ sharedPage }) => {
     await sharedPage.goto("/bluetooth");
 });
 
-/** The row of the device at `address`. */
-function row(frame: FrameLocator, address: string): Locator {
-    return frame.locator(`[data-testid="device-row"][data-address="${address}"]`);
+/** How many times `text` occurs in the row's own text. */
+function timesShown(row: Locator, text: string): Promise<number> {
+    return row.evaluate((node, needle) => (node.textContent ?? "").split(needle).length - 1, text);
 }
 
 /** The row group of one group: paired or unpaired. */
@@ -79,9 +80,13 @@ async function closeDetails(frame: FrameLocator): Promise<void> {
     await expect(frame.locator("#device-details-title")).toHaveCount(0);
 }
 
+/** An element's left edge in the page frame's own coordinates. */
+function leftOf(element: Locator): Promise<number> {
+    return element.evaluate((node) => node.getBoundingClientRect().left);
+}
+
 /** The adapter card and the device's first cell start inside the page frame's own viewport, whatever the drawer did. */
 async function expectLeftEdgesInsideFrame(frame: FrameLocator, device: Locator): Promise<void> {
-    const leftOf = (element: Locator): Promise<number> => element.evaluate((node) => node.getBoundingClientRect().left);
     expect(await leftOf(frame.getByTestId("adapter-card"))).toBeGreaterThanOrEqual(0);
     expect(await leftOf(device.locator("td").first())).toBeGreaterThanOrEqual(0);
 }
@@ -103,7 +108,7 @@ test("the fixture set fills both groups with five badges, connected first then b
         [GADGET, "other"],
     ];
     for (const [address, kind] of kinds) {
-        await expect(row(frame, address).getByTestId("kind-badge")).toHaveAttribute("data-kind", kind);
+        await expect(deviceRow(page, address).getByTestId("kind-badge")).toHaveAttribute("data-kind", kind);
     }
 
     // the connected keyboard leads its group; the rest follow by name
@@ -114,22 +119,21 @@ test("the fixture set fills both groups with five badges, connected first then b
 });
 
 test("a row says what its device is doing and offers the next step", async ({ page }) => {
-    const frame = pageFrame(page);
 
-    const keyboard = row(frame, KEYBOARD);
+    const keyboard = deviceRow(page, KEYBOARD);
     await expect(keyboard.getByTestId("device-status")).toContainText("Connected");
     await expect(keyboard.getByTestId("device-status")).toContainText("Trusted");
     await expect(keyboard.locator('[data-action="disconnect"]')).toBeVisible();
 
-    const speaker = row(frame, SPEAKER);
+    const speaker = deviceRow(page, SPEAKER);
     await expect(speaker.getByTestId("device-status")).toContainText("Disconnected");
     await expect(speaker.locator('[data-action="connect"]')).toBeVisible();
 
-    await expect(row(frame, WATCH).locator('[data-action="pair"]')).toBeVisible();
+    await expect(deviceRow(page, WATCH).locator('[data-action="pair"]')).toBeVisible();
 });
 
 test("Connect and Disconnect call the device; the row follows", async ({ page, mock }) => {
-    const speaker = row(pageFrame(page), SPEAKER);
+    const speaker = deviceRow(page, SPEAKER);
 
     await speaker.locator('[data-action="connect"]').click();
     await expect(speaker).toHaveAttribute("data-connected", "true");
@@ -141,8 +145,7 @@ test("Connect and Disconnect call the device; the row follows", async ({ page, m
 });
 
 test("a refused connect shows its tier under the row; Try again repeats the attempt", async ({ page, mock }) => {
-    const frame = pageFrame(page);
-    const speaker = row(frame, SPEAKER);
+    const speaker = deviceRow(page, SPEAKER);
     // the failure shows in the row right under the device's own
     const alert = speaker.locator("xpath=following-sibling::tr[1]").getByTestId("action-alert");
 
@@ -170,7 +173,7 @@ test("a refused connect shows its tier under the row; Try again repeats the atte
 
 test("a battery reading brings the column; its removal takes it away", async ({ page, mock }) => {
     const frame = pageFrame(page);
-    const keyboard = row(frame, KEYBOARD);
+    const keyboard = deviceRow(page, KEYBOARD);
 
     mock.harness("AddBattery", "sys", devicePath(KEYBOARD), "77", "");
     await expect(keyboard.getByTestId("device-battery")).toHaveText("77%");
@@ -184,7 +187,7 @@ test("a battery reading brings the column; its removal takes it away", async ({ 
 test("signal readings show during the page's own scan only, and go with it", async ({ page, mock }) => {
     const frame = pageFrame(page);
     const bar = frame.getByTestId("scan-bar");
-    const watch = row(frame, WATCH);
+    const watch = deviceRow(page, WATCH);
     const path = devicePath(WATCH);
 
     await bar.locator('[data-action="scan"]').click();
@@ -229,7 +232,7 @@ test("nearby devices come with a scan and go after it", async ({ page, mock }) =
 
 test("Trust and Block through the menu; Block asks first; Unblock is the main action", async ({ page, mock }) => {
     const frame = pageFrame(page);
-    const phone = row(frame, PHONE);
+    const phone = deviceRow(page, PHONE);
     const path = devicePath(PHONE);
 
     await pickMenuItem(frame, phone, "trust");
@@ -258,7 +261,7 @@ test("Trust and Block through the menu; Block asks first; Unblock is the main ac
 
 test("Rename through the menu; the reset returns the device's own name", async ({ page, mock }) => {
     const frame = pageFrame(page);
-    const watch = row(frame, WATCH);
+    const watch = deviceRow(page, WATCH);
 
     await pickMenuItem(frame, watch, "rename");
     const dialog = frame.getByTestId("name-dialog");
@@ -301,7 +304,9 @@ test("a device known by address alone hides behind Hide unnamed devices", async 
 
     await toggleOf(hide).click();
     await expect(hide).not.toBeChecked();
-    await expect(row(frame, NAMELESS).getByTestId("device-name")).toHaveText("Unnamed device");
+    // BlueZ's own fallback alias is no name, so the address stands as the name, once, in the address's own face
+    await expect(deviceRow(page, NAMELESS).getByTestId("device-name").getByTestId("device-address")).toHaveText(NAMELESS);
+    expect(await timesShown(deviceRow(page, NAMELESS), NAMELESS)).toBe(1);
     await expect(rows).toHaveCount(FIXTURE_ROWS + 1);
 
     await toggleOf(hide).click();
@@ -316,7 +321,7 @@ test("powering off reports the connected-device count and leaves every row with 
     const frame = pageFrame(page);
     const card = frame.getByTestId("adapter-card");
     const power = card.locator('[data-action="power"]');
-    const keyboard = row(frame, KEYBOARD);
+    const keyboard = deviceRow(page, KEYBOARD);
 
     await toggleOf(power).click();
     const confirm = frame.getByTestId("confirm-dialog");
@@ -353,17 +358,17 @@ test("Forget asks with the address, Cancel focused, then removes the device; an 
     const frame = pageFrame(page);
     const rows = frame.getByTestId("device-row");
 
-    await pickMenuItem(frame, row(frame, GADGET), "forget");
+    await pickMenuItem(frame, deviceRow(page, GADGET), "forget");
     const confirm = frame.getByTestId("confirm-dialog");
     await expect(confirm).toContainText("Forget Unknown gadget?");
     await expect(confirm).toContainText(GADGET);
     await expect(confirm.locator('[data-action="cancel"]')).toBeFocused();
     await confirm.locator('[data-action="confirm"]').click();
-    await expect(row(frame, GADGET)).toHaveCount(0);
+    await expect(deviceRow(page, GADGET)).toHaveCount(0);
     await expect(rows).toHaveCount(FIXTURE_ROWS - 1);
 
     mock.harness("ExpireDevice", "s", devicePath(WATCH));
-    await expect(row(frame, WATCH)).toHaveCount(0);
+    await expect(deviceRow(page, WATCH)).toHaveCount(0);
     await expect(rows).toHaveCount(FIXTURE_ROWS - 2);
 });
 
@@ -379,9 +384,10 @@ test("the details drawer, opened and reopened at two widths, scrolls nothing sid
     addDevice(mock, ADAPTER, LONG_NAMED, LONG_NAME);
     addDevice(mock, ADAPTER, SELF_NAMED, SELF_NAMED);
     for (const address of UNNAMED) addDevice(mock, ADAPTER, address, "");
-    const device = row(frame, LONG_NAMED);
+    const device = deviceRow(page, LONG_NAMED);
     await expect(device.getByTestId("device-name")).toHaveText(LONG_NAME);
-    await expect(row(frame, SELF_NAMED).getByTestId("device-name")).toHaveText(SELF_NAMED);
+    await expect(deviceRow(page, SELF_NAMED).getByTestId("device-name")).toHaveText(SELF_NAMED);
+    expect(await timesShown(deviceRow(page, SELF_NAMED), SELF_NAMED)).toBe(1);
     await expect(frame.getByText(`Hide unnamed devices (${UNNAMED.length + 1} hidden)`)).toBeVisible();
 
     const openTwiceAndCheck = async (): Promise<void> => {
@@ -424,7 +430,7 @@ test("Details lists the services without a button; Advanced opens folded, then o
         "b",
         "true",
     );
-    const headset = row(frame, HEADSET);
+    const headset = deviceRow(page, HEADSET);
     await expect(headset).toHaveAttribute("data-connected", "true");
 
     await openDetails(frame, headset);
@@ -470,7 +476,7 @@ test("the menu's Connect calls ConnectProfile for its one service; the device di
 
     // the drawer follows the device's own Connected, from wherever the change comes
     mock.call("/", BLUEZ_MOCK_IFACE, "DisconnectDevice", "ss", ADAPTER, HEADSET);
-    await expect(row(frame, HEADSET)).toHaveAttribute("data-connected", "false");
+    await expect(deviceRow(page, HEADSET)).toHaveAttribute("data-connected", "false");
     await expect(drawer.locator('[data-action="connect-profile"]')).toHaveCount(2);
     await expect(drawer.locator('[data-action="disconnect-profile"]')).toHaveCount(0);
 
@@ -490,9 +496,87 @@ test("the menu's Connect calls ConnectProfile for its one service; the device di
     await expect(alert).toHaveCount(0);
 
     await closeDetails(frame);
-    await openDetails(frame, row(frame, HEADSET));
+    await openDetails(frame, deviceRow(page, HEADSET));
     await expect(drawer.getByRole("button", { name: "Advanced" })).toHaveAttribute("aria-expanded", "false");
     await closeDetails(frame);
+});
+
+/** How many lines a cell's content takes: the height of its text over the cell's line height. */
+function contentLines(cell: HTMLElement): number {
+    const range = cell.ownerDocument.createRange();
+    range.selectNodeContents(cell);
+
+    return Math.round(range.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(cell).lineHeight));
+}
+
+/** The labels of the cells that are shown with nothing in them. */
+function labelledEmptyCells(cells: Element[]): (string | null)[] {
+    return cells
+        .filter((cell) => cell.textContent?.trim() === "" && getComputedStyle(cell).display !== "none")
+        .map((cell) => cell.getAttribute("data-label"));
+}
+
+// PatternFly sizes the columns by their content, so the long name once squeezed Battery's header to "Batt..." and
+// wrapped a "-56 dBm" reading onto two lines; under the stacked layout a cell with no reading showed its bold label
+// beside nothing.
+test("beside the long name, Battery and Signal keep one line each; stacked, a cell with no reading shows no label", async ({
+    page,
+    mock,
+}) => {
+    const frame = pageFrame(page);
+    const bar = frame.getByTestId("scan-bar");
+    const keyboard = deviceRow(page, KEYBOARD);
+    const phone = deviceRow(page, PHONE);
+
+    mock.harness("AddBattery", "sys", devicePath(KEYBOARD), "77", "");
+    await expect(keyboard.getByTestId("device-battery")).toHaveText("77%");
+    await bar.locator('[data-action="scan"]').click();
+    mock.harness("SetRSSI", "sn", devicePath(PHONE), "-56");
+    await expect(phone.getByTestId("device-signal")).toHaveText("-56 dBm");
+
+    const battery = frame.locator("thead th", { hasText: "Battery" });
+    expect(await battery.evaluate((th) => th.scrollWidth <= th.clientWidth)).toBe(true);
+    expect(await phone.getByTestId("device-signal").evaluate(contentLines)).toBe(1);
+    // wide, the phone's empty Battery cell holds its column beside its Signal reading; stacked, it and its label are
+    // gone while the readings stay
+    const emptyBattery = phone.getByTestId("device-battery");
+    expect(await emptyBattery.evaluate((node) => getComputedStyle(node).display)).toBe("table-cell");
+    expect(await leftOf(emptyBattery)).toBe(await leftOf(keyboard.getByTestId("device-battery")));
+    await atViewport(page, NARROW, async () => {
+        await expect(keyboard.getByTestId("device-battery")).toBeVisible();
+        await expect(keyboard.getByTestId("device-battery")).toHaveText("77%");
+        await expect(phone.getByTestId("device-signal")).toBeVisible();
+        await expect(phone.getByTestId("device-signal")).toHaveText("-56 dBm");
+        expect(await frame.locator("td[data-label]").evaluateAll(labelledEmptyCells)).toEqual([]);
+    });
+
+    await bar.locator('[data-action="stop-scan"]').click();
+    await expect(frame.getByTestId("device-signal")).toHaveCount(0);
+    mock.harness("RemoveBattery", "s", devicePath(KEYBOARD));
+    await expect(frame.getByTestId("device-battery")).toHaveCount(0);
+});
+
+// The toolbar aligned its items at the top, so the checkbox sat 8 px above the field's centre, and the field grew
+// 37 px for its clear button, pushing the checkbox right while typing.
+test("the Hide unnamed checkbox is centred on the search field and stays put when the clear button appears", async ({
+    page,
+}) => {
+    const frame = pageFrame(page);
+    const search = frame.getByTestId("device-search");
+    const hide = frame.getByTestId("hide-unnamed");
+    const rows = frame.getByTestId("device-row");
+    const centreY = (element: Locator): Promise<number> =>
+        element.evaluate((node) => node.getBoundingClientRect().y + node.getBoundingClientRect().height / 2);
+    const shown = await rows.count();
+
+    expect(Math.abs((await centreY(hide)) - (await centreY(search)))).toBeLessThanOrEqual(2);
+    const before = await leftOf(hide);
+    await search.fill("a");
+    await expect(frame.getByRole("button", { name: "Reset" })).toBeVisible();
+    expect(await leftOf(hide)).toBe(before);
+
+    await search.fill("");
+    await expect(rows).toHaveCount(shown);
 });
 
 test("the list has no serious or critical axe violations", async ({ page }) => {
