@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
 /// <reference types="bun" />
-// Package install tests: builds the rpm and the deb through packaging.mk's container targets, then for each distro
-// starts a clean container that installs the package beside cockpit-ws, cockpit-bridge and cockpit-system and runs
-// cockpit-ws in local-session mode as its main process, reads the bluetooth manifest back through it, and runs the
-// pairing helper once under the distro's own python (helper-start.ts). Every step is a row of the table, a failed
-// one included, and the first failed step ends its distro; the exit code is 1 when any row fails.
+// Package install tests: builds the rpm and the deb through packaging.mk's container targets and renders the PKGBUILD
+// through its pkgbuild target. Then, per distro, a clean container installs the package beside cockpit-ws,
+// cockpit-bridge and cockpit-system, runs cockpit-ws in local-session mode as its main process, serves the bluetooth
+// manifest back, and runs the pairing helper once under its own python (helper-start.ts).
+//
+// Every step is a row of the table, a failed one included, and the first failed step ends its distro; the exit code
+// is 1 when any row fails.
 //
 // Environment: PODMAN_RUN_ARGS and HARNESS_PORT, read by engine.ts for every harness (container/run.mts's header says
 // what they mean; a podman on the host's network binds every run's cockpit-ws to the host's port, so each concurrent
@@ -41,13 +43,15 @@ const IMAGES = (process.env.HARNESS_PACKAGE_IMAGES ?? "")
 // A container build with its dependency installs.
 const BUILD_TIMEOUT_MS = 30 * 60_000;
 const PROBE_TIMEOUT_MS = 30_000;
-// The package installs run inside the container before cockpit-ws listens.
+// The package installs, and on Arch the makepkg build, run inside the container before cockpit-ws listens.
 const START_TIMEOUT_MS = 10 * 60_000;
 const POLL_MS = 1_000;
 // The helper answers a hello within a second once its bus call fails; the wait covers a slow container.
 const HELPER_WAIT_S = 15;
 /** The helper inside the container: the repository is mounted at /src. */
 const HELPER_IN_CONTAINER = `/src/${HELPER_SOURCE}`;
+/** The Arch row's build-and-install script inside the container, `makepkg.sh <PKGBUILD> <tarball> <node tarball>`. */
+const MAKEPKG_IN_CONTAINER = "/src/test/harness/packages/makepkg.sh";
 const MANIFESTS_URL = `${BASE_URL}/cockpit/@localhost/manifests.json`;
 const PAGE_URL = `${BASE_URL}/cockpit/@localhost/bluetooth/index.html`;
 // Every container carries engine.ts's labels for this checkout's package runs on this port besides this run's unique
@@ -68,7 +72,7 @@ const TOKEN_URL = `${BASE_URL}/cockpit/@localhost/bluetooth/harness-token.txt`;
 // served; a curl failure is the command's exit (7 and 127 stay pending), an encoder failure is exit 3, terminal
 const FETCH_TOKEN = `curl -sS -o /tmp/harness-token.body -w %{http_code} "$1"; status=$?; echo; [ "$status" -eq 0 ] || exit "$status"; base64 -w0 /tmp/harness-token.body || exit 3`;
 
-/** A package file packaging.mk builds into the repository root: its make target and the name it writes for the Makefile's version. */
+/** A file packaging.mk builds, relative to the repository root: its make target and the path it writes for the Makefile's version. */
 interface Artifact {
     target: string;
     file: (version: string) => string;
@@ -78,8 +82,8 @@ interface Distro {
     name: string;
     image: string;
     artifact: Artifact;
-    /** The shell line that installs the package, Cockpit, and the bus the helper probe runs on, inside the container. */
-    install: (artifact: string) => string;
+    /** The shell line that installs the package, Cockpit, and the bus the helper probe runs on, inside the container; `artifact` is the file's path there, `version` the Makefile's. */
+    install: (artifact: string, version: string) => string;
     cockpitWs: string;
 }
 
@@ -90,6 +94,8 @@ interface Manifests {
 // The rpm is built on packaging.mk's RPM_IMAGE, fedora:42, so its file carries fc42 wherever it installs.
 const RPM: Artifact = { target: "rpm", file: (version) => `cockpit-bluetooth-${version}-1.fc42.noarch.rpm` };
 const DEB: Artifact = { target: "deb", file: (version) => `cockpit-bluetooth_${version}-1_all.deb` };
+// The PKGBUILD as the release renders it (update-release.yml runs the same target), with both tarballs' sha256 in it.
+const PKGBUILD: Artifact = { target: "pkgbuild", file: () => "packaging/arch/PKGBUILD" };
 
 const DISTROS: Distro[] = [
     {
@@ -115,6 +121,18 @@ const DISTROS: Distro[] = [
         artifact: RPM,
         install: (artifact) => `dnf install -y ${artifact} cockpit-ws cockpit-bridge cockpit-system dbus-daemon`,
         cockpitWs: "/usr/libexec/cockpit-ws",
+    },
+    {
+        // The rendered PKGBUILD with the two release tarballs staged beside it, so makepkg -si builds, checks the sums
+        // and installs on local release inputs (makepkg.sh); makepkg -s resolves the depends (cockpit, bluez,
+        // python-gobject), and base already holds dbus and curl. The image is the mirror update-release.yml renders
+        // .SRCINFO on.
+        name: "archlinux:base",
+        image: "public.ecr.aws/docker/library/archlinux:base",
+        artifact: PKGBUILD,
+        install: (artifact, version) =>
+            `sh ${MAKEPKG_IN_CONTAINER} ${artifact} /src/cockpit-bluetooth-${version}.tar.xz /src/cockpit-bluetooth-node-${version}.tar.xz`,
+        cockpitWs: "/usr/lib/cockpit/cockpit-ws",
     },
 ];
 
@@ -158,10 +176,10 @@ interface Started {
 // leaves carries the labels, and the next package run on the port sweeps it unless it still listens on the port,
 // which it then keeps until a removal by hand.
 
-/** Starts the container attached, with --rm: podman removes it when it ends, however it ends; the cidfile appears once podman created it; both output streams go to the run's log file. */
-function startContainer(distro: Distro, container: string, artifact: string, scratch: string): Started {
+/** Starts the container attached, with --rm: podman removes it when it ends, however it ends; `install` runs first, then cockpit-ws; the cidfile appears once podman created it; both output streams go to the run's log file. */
+function startContainer(distro: Distro, container: string, install: string, scratch: string): Started {
     // cockpit-ws is the container's main process, so stopping the container ends it and no exec session lingers
-    const main = `${distro.install(`/src/${artifact}`)} && exec ${distro.cockpitWs} --no-tls --local-session=cockpit-bridge --port ${PORT}`;
+    const main = `${install} && exec ${distro.cockpitWs} --no-tls --local-session=cockpit-bridge --port ${PORT}`;
     const cidfile = join(scratch, `${container}.cid`);
     const log = join(scratch, `${container}.log`);
     const args = ["run", ...containerArgs({ name: container, cidfile, labels: LABELS.labels })];
@@ -332,7 +350,7 @@ async function probe(distro: Distro, version: string, scratch: string): Promise<
 
     let started: Started;
     try {
-        started = startContainer(distro, container, artifact, scratch);
+        started = startContainer(distro, container, distro.install(`/src/${artifact}`, version), scratch);
     } catch (error) {
         rows.push(failedRow(`${distro.name}: container started`, describe(error)));
         return rows;
