@@ -63,6 +63,17 @@ describe("uuidName", () => {
         expect(uuidName("6e400001-b5a3-f393-e0a9-e50e24dcca9e")).toBeNull();
         expect(uuidName("0000110b-0000-1000-8000-00805f9b34fc")).toBeNull();
     });
+
+    // The SIG's assigned numbers (section 3.3) publish 0x110d as the Advanced Audio Distribution profile, 0x112e as
+    // the Phonebook Access Client service class and 0x1130 as the Phonebook Access Profile, which the table shows as
+    // Phonebook Access. Nothing in the repository holds the names but the table; a phone's showed as raw numbers.
+    test.each([
+        ["110d", "Advanced Audio Distribution"],
+        ["112e", "Phonebook Access Client"],
+        ["1130", "Phonebook Access"],
+    ])("0x%s is labelled %s", (number, label) => {
+        expect(uuidName(`0000${number}${BASE_UUID_SUFFIX}`)).toBe(label);
+    });
 });
 
 property(
