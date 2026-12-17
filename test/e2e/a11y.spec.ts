@@ -117,12 +117,13 @@ async function openDetails(frame: FrameLocator, address: string): Promise<Locato
     return drawer;
 }
 
-test("device details: a profile with its actions, then the wake switch", async ({ page, mock }) => {
+test("device details: Advanced open on a profile's actions, then the wake switch", async ({ page, mock }) => {
     skipOnReal("the fixture set is the fake's");
     const frame = pageFrame(page);
     mock.harness("AddFixtureSet", "s", ADAPTER_NAME);
 
     const phone = await openDetails(frame, FIXTURE_PHONE);
+    await phone.getByRole("button", { name: "Advanced" }).click();
     await expect(phone.locator('[data-action="connect-profile"]')).toBeVisible();
     await expectAccessibleAndNamed(page);
 
@@ -192,13 +193,22 @@ test("the drawer's profile actions, their retry and the wake switch wait while t
         "false",
     );
     const drawer = await openDetails(frame, PAIRING_TABLET);
+    await drawer.getByRole("button", { name: "Advanced" }).click();
     const connect = drawer.locator('[data-action="connect-profile"]');
-    const actions = [
-        connect,
-        drawer.locator('[data-action="disconnect-profile"]'),
-        drawer.locator('[data-action="wake-allowed"]'),
-    ];
-    for (const action of actions) await expect(action).toBeEnabled();
+    const menu = drawer.locator(`[data-action="menu"][data-uuid="${UUID_AUDIO_SOURCE}"]`);
+    // The menu's Disconnect, read with the menu open, then closed by its toggle again: the toggle itself never disables,
+    // so a choice can return the focus to it. Its clicks are dispatched, for the pairing prompt's backdrop below.
+    const disconnect = frame.locator('[role="menu"] [data-action="disconnect-profile"] button');
+    const expectActions = async (enabled: boolean): Promise<void> => {
+        for (const action of [connect, drawer.locator('[data-action="wake-allowed"]')]) {
+            await expect(action).toBeEnabled({ enabled });
+        }
+        await menu.dispatchEvent("click");
+        await expect(disconnect).toBeEnabled({ enabled });
+        await menu.dispatchEvent("click");
+        await expect(disconnect).toHaveCount(0);
+    };
+    await expectActions(true);
 
     // A Connect refused as Busy leaves Try again on the profile; the gate takes the retry with the actions. It is read
     // by text: the pairing prompt hides the page from the accessibility tree while it is up.
@@ -215,13 +225,13 @@ test("the drawer's profile actions, their retry and the wake switch wait while t
         .locator('[data-action="pair"]')
         .dispatchEvent("click");
     await expect(frame.getByTestId("pairing-code")).toContainText("654 321");
-    for (const action of actions) await expect(action).toBeDisabled();
+    await expectActions(false);
     await expect(retry).toHaveCount(0);
 
     mock.harness("MarkPaired", "s", tabletPath);
     mock.harness("FinishPair", "s", tabletPath);
     await expect(frame.getByTestId("pairing-code")).toHaveCount(0);
-    for (const action of actions) await expect(action).toBeEnabled();
+    await expectActions(true);
     await expect(retry).toBeVisible();
 
     await drawer.getByRole("button", { name: "Close details" }).click();

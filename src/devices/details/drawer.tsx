@@ -1,8 +1,6 @@
-// The details drawer beside the device list: the identity rows of model.ts, the services with a connect and a
-// disconnect on those BlueZ drives one at a time, and the wake switch where BlueZ offers the property. The device
-// is read from useBluez() by path, so a change BlueZ sends while the drawer is open shows at once. When the drawer
-// closes and the focus fell with its contents, it comes back to the control that opened the details, else to the
-// list's search field; a focus held elsewhere stays, and the page's own rule lands it when the ready page leaves.
+// The details drawer beside the device list. The device is read from useBluez() by path, so a change BlueZ sends
+// while the drawer is open shows at once. When the drawer closes and the focus fell with its contents, it comes back
+// to the control that opened the details, else to the list's search field; a focus held elsewhere stays.
 
 import { Button } from "@patternfly/react-core/dist/esm/components/Button/index.js";
 import {
@@ -21,6 +19,8 @@ import {
     DrawerPanelBody,
     DrawerPanelContent,
 } from "@patternfly/react-core/dist/esm/components/Drawer/index.js";
+import { DropdownItem } from "@patternfly/react-core/dist/esm/components/Dropdown/index.js";
+import { ExpandableSection } from "@patternfly/react-core/dist/esm/components/ExpandableSection/index.js";
 import { List, ListItem } from "@patternfly/react-core/dist/esm/components/List/index.js";
 import { Switch } from "@patternfly/react-core/dist/esm/components/Switch/index.js";
 import { Title } from "@patternfly/react-core/dist/esm/components/Title/index.js";
@@ -33,7 +33,8 @@ import { type Bluez, DEVICE_IFACE, useBluez } from "../../bluez/client";
 import { deviceName } from "../../bluez/decode/alias";
 import type { ErrorDescription } from "../../bluez/errors";
 import type { Battery1, Device1, ObjectPath } from "../../bluez/types";
-import { ActionAlert, ErrorAlert, useAction } from "../../ui/action-alert";
+import { type Action, ActionAlert, ErrorAlert, useAction } from "../../ui/action-alert";
+import { RowMenu } from "../../ui/row-menu";
 import { keepFocus } from "../focus";
 import { detailRows, type ProfileMethod, profileOutcome, profiles, type Service, services } from "./model";
 
@@ -43,6 +44,23 @@ const _ = cockpit.gettext;
 const PROFILE_CALL_TIMEOUT_MS = 30000;
 const TITLE_ID = "device-details-title";
 const WAKE_SWITCH_ID = "device-details-wake";
+// How each profile method shows in a service row; the label and the name are formats over the service as shown.
+const PROFILE_METHODS: Readonly<Record<ProfileMethod, ProfileMethodView>> = {
+    ConnectProfile: {
+        text: _("Connect"),
+        action: "connect-profile",
+        other: "DisconnectProfile",
+        label: _("Connect $0"),
+        name: _("Connect $0, $1"),
+    },
+    DisconnectProfile: {
+        text: _("Disconnect"),
+        action: "disconnect-profile",
+        other: "ConnectProfile",
+        label: _("Disconnect $0"),
+        name: _("Disconnect $0, $1"),
+    },
+};
 
 /** A device and the control, from its click or key handler, that asked for its details; the focus returns there on close. */
 export interface DetailsSelection {
@@ -76,19 +94,37 @@ interface PanelProps {
     readonly onClose: () => void;
 }
 
-interface ServiceRowProps {
+/** One profile method as a service row shows it. */
+interface ProfileMethodView {
+    /** The button's or the menu item's text. */
+    readonly text: string;
+
+    /** The control's data-action, what the tests read. */
+    readonly action: string;
+
+    /** The method the row offers in its menu when this one leads. */
+    readonly other: ProfileMethod;
+
+    /** The alert's label, over the service as shown. */
+    readonly label: string;
+
+    /** The button's accessible name, over the service as shown and its UUID. */
+    readonly name: string;
+}
+
+interface ServicesSectionProps {
     readonly path: ObjectPath;
-    readonly service: Service;
-    /** Whether BlueZ connects this service on its own, so the row carries Connect and Disconnect. */
-    readonly connectable: boolean;
+    readonly device: Device1;
     /** Connect and Disconnect may run: the radio is on and the device is not pairing. */
     readonly actionable: boolean;
     readonly call: Bluez["call"];
 }
 
-interface ProfileActionsProps {
+interface ProfileRowProps {
     readonly path: ObjectPath;
     readonly service: Service;
+    /** The device's own Connected: BlueZ keeps no state per service, so it picks which method the row's button leads with. */
+    readonly connected: boolean;
     readonly actionable: boolean;
     readonly call: Bluez["call"];
 }
@@ -99,6 +135,14 @@ interface Attempt {
     readonly answer: ErrorDescription | null;
 }
 
+/** One service's profile calls: the action they run through, the last attempt, the way to start or repeat one, and the way to close it. */
+interface ProfileCall {
+    readonly action: Action;
+    readonly attempt: Attempt | null;
+    readonly run: (method: ProfileMethod) => void;
+    readonly dismiss: () => void;
+}
+
 interface WakeSwitchProps {
     readonly path: ObjectPath;
     readonly allowed: boolean;
@@ -106,18 +150,14 @@ interface WakeSwitchProps {
     readonly setProperty: Bluez["setProperty"];
 }
 
+function serviceLabel(service: Service): ReactNode {
+    return service.name ?? <Truncate content={service.uuid} maxCharsDisplayed={8} />;
+}
+
 /** The Connect and Disconnect of one service through one action, so a retry re-runs what was attempted last. */
-function ProfileActions({ path, service, actionable, call }: ProfileActionsProps): JSX.Element {
+function useProfileCall(path: ObjectPath, service: Service, call: Bluez["call"]): ProfileCall {
     const action = useAction();
     const [attempt, setAttempt] = useState<Attempt | null>(null);
-    // BlueZ answers NotReady while the adapter is unpowered or its radio off, and a device that is pairing is not to
-    // be driven meanwhile: the list offers no action then, and nor does the drawer.
-    const disabled = action.state.kind === "busy" || !actionable;
-    const shown = service.name ?? service.uuid;
-    const labels: Readonly<Record<ProfileMethod, string>> = {
-        ConnectProfile: cockpit.format(_("Connect $0"), shown),
-        DisconnectProfile: cockpit.format(_("Disconnect $0"), shown),
-    };
 
     const run = (method: ProfileMethod) => {
         setAttempt({ method, answer: null });
@@ -131,59 +171,119 @@ function ProfileActions({ path, service, actionable, call }: ProfileActionsProps
             }
         });
     };
+    const dismiss = () => setAttempt(null);
+
+    return { action, attempt, run, dismiss };
+}
+
+/** One service BlueZ connects on its own: a button for the method its device's state asks for, the other in a menu. */
+function ProfileRow({ path, service, connected, actionable, call }: ProfileRowProps): JSX.Element {
+    const { action, attempt, run, dismiss } = useProfileCall(path, service, call);
+    // BlueZ answers NotReady while the adapter is unpowered or its radio off, and a device that is pairing is not to
+    // be driven meanwhile: the list offers no action then, and nor does the drawer.
+    const disabled = action.state.kind === "busy" || !actionable;
+    const shown = service.name ?? service.uuid;
+    const lead: ProfileMethod = connected ? "DisconnectProfile" : "ConnectProfile";
+    const other = PROFILE_METHODS[lead].other;
+    const alertLabel = (method: ProfileMethod): string => cockpit.format(PROFILE_METHODS[method].label, shown);
 
     return (
-        <>
-            <Button
-                variant="secondary"
-                size="sm"
-                isDisabled={disabled}
-                onClick={() => run("ConnectProfile")}
-                aria-label={cockpit.format(_("Connect $0, $1"), shown, service.uuid)}
-                data-action="connect-profile"
-                data-uuid={service.uuid}
-            >
-                {_("Connect")}
-            </Button>
-            <Button
-                variant="secondary"
-                size="sm"
-                isDisabled={disabled}
-                onClick={() => run("DisconnectProfile")}
-                aria-label={cockpit.format(_("Disconnect $0, $1"), shown, service.uuid)}
-                data-action="disconnect-profile"
-                data-uuid={service.uuid}
-            >
-                {_("Disconnect")}
-            </Button>
+        <ListItem>
+            <Flex alignItems={{ default: "alignItemsCenter" }} justifyContent={{ default: "justifyContentFlexEnd" }}>
+                <FlexItem grow={{ default: "grow" }}>{serviceLabel(service)}</FlexItem>
+                <FlexItem>
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        isDisabled={disabled}
+                        onClick={() => run(lead)}
+                        aria-label={cockpit.format(PROFILE_METHODS[lead].name, shown, service.uuid)}
+                        data-action={PROFILE_METHODS[lead].action}
+                        data-uuid={service.uuid}
+                    >
+                        {PROFILE_METHODS[lead].text}
+                    </Button>
+                </FlexItem>
+                <FlexItem>
+                    <RowMenu label={cockpit.format(_("More actions for $0"), shown)} uuid={service.uuid} size="sm">
+                        <DropdownItem
+                            isDisabled={disabled}
+                            onClick={() => run(other)}
+                            data-action={PROFILE_METHODS[other].action}
+                            data-uuid={service.uuid}
+                        >
+                            {PROFILE_METHODS[other].text}
+                        </DropdownItem>
+                    </RowMenu>
+                </FlexItem>
+            </Flex>
             {attempt && (
                 <ActionAlert
                     action={action}
-                    label={labels[attempt.method]}
+                    label={alertLabel(attempt.method)}
                     {...(actionable && { onRetry: () => run(attempt.method) })}
                 />
             )}
             {attempt?.answer && (
-                <ErrorAlert
-                    error={attempt.answer}
-                    label={labels[attempt.method]}
-                    onDismiss={() => setAttempt({ method: attempt.method, answer: null })}
-                />
+                <ErrorAlert error={attempt.answer} label={alertLabel(attempt.method)} onDismiss={dismiss} />
             )}
-        </>
+        </ListItem>
     );
 }
 
-function ServiceRow({ path, service, connectable, actionable, call }: ServiceRowProps): JSX.Element {
+/**
+ * The services BlueZ resolved, as a list, and under Advanced one action per service BlueZ connects one at a time:
+ * the owner's call, since BlueZ reports no state per service and the device's own Connect already tries the profiles
+ * flagged for automatic connection. The panel is keyed by device path, so Advanced folds again for another device
+ * and on every open.
+ */
+function ServicesSection({ path, device, actionable, call }: ServicesSectionProps): JSX.Element {
+    const offered = services(device);
+    const connectable = profiles(offered);
+    const [advanced, setAdvanced] = useState(false);
+
     return (
-        <ListItem>
-            <Flex alignItems={{ default: "alignItemsCenter" }}>
-                <FlexItem grow={{ default: "grow" }}>
-                    {service.name ?? <Truncate content={service.uuid} maxCharsDisplayed={8} />}
-                </FlexItem>
-                {connectable && <ProfileActions path={path} service={service} actionable={actionable} call={call} />}
-            </Flex>
-        </ListItem>
+        <>
+            <Title headingLevel="h3" size="md">
+                {_("Services")}
+            </Title>
+            {offered.length === 0 ? (
+                <p>{_("No services known yet.")}</p>
+            ) : (
+                <List isPlain data-testid="service-list">
+                    {offered.map((service) => (
+                        <ListItem key={service.uuid}>{serviceLabel(service)}</ListItem>
+                    ))}
+                </List>
+            )}
+            {connectable.length > 0 && (
+                <ExpandableSection
+                    toggleText={_("Advanced")}
+                    isExpanded={advanced}
+                    onToggle={(_event, expanded) => setAdvanced(expanded)}
+                    isIndented
+                    data-testid="service-actions"
+                >
+                    <p className="pf-v6-u-mb-sm" data-testid="service-actions-note">
+                        {_(
+                            "Connect or disconnect one service alone. Connecting the device automatically tries to connect supported services. Some services may need to be connected separately.",
+                        )}
+                    </p>
+                    <List isPlain>
+                        {connectable.map((service) => (
+                            <ProfileRow
+                                key={service.uuid}
+                                path={path}
+                                service={service}
+                                connected={device.Connected}
+                                actionable={actionable}
+                                call={call}
+                            />
+                        ))}
+                    </List>
+                </ExpandableSection>
+            )}
+        </>
     );
 }
 
@@ -209,8 +309,6 @@ function WakeSwitch({ path, allowed, pairing, setProperty }: WakeSwitchProps): J
 function DetailsPanel({ path, device, battery, radioActions, pairing, onClose }: PanelProps): JSX.Element {
     const { call, setProperty } = useBluez();
     const rows = detailRows(device, battery);
-    const offered = services(device);
-    const connectable = new Set(profiles(offered).map(({ uuid }) => uuid));
 
     // The title takes focus when a device's details open. PatternFly's onExpand waits for a transition that a
     // reduced-motion setting never runs, so the effect does it; the panel is keyed by path, so it runs per device.
@@ -230,34 +328,20 @@ function DetailsPanel({ path, device, battery, radioActions, pairing, onClose }:
             </DrawerHead>
             <DrawerPanelBody>
                 <DescriptionList isCompact isHorizontal>
-                    {rows.map(({ term, value }) => (
+                    {rows.map(({ term, value, monospace }) => (
                         <DescriptionListGroup key={term}>
                             <DescriptionListTerm>{term}</DescriptionListTerm>
-                            <DescriptionListDescription>{value}</DescriptionListDescription>
+                            <DescriptionListDescription
+                                {...(monospace && { className: "pf-v6-u-font-family-monospace" })}
+                            >
+                                {value}
+                            </DescriptionListDescription>
                         </DescriptionListGroup>
                     ))}
                 </DescriptionList>
             </DrawerPanelBody>
             <DrawerPanelBody>
-                <Title headingLevel="h3" size="md">
-                    {_("Services")}
-                </Title>
-                {offered.length === 0 ? (
-                    <p>{_("No services known yet.")}</p>
-                ) : (
-                    <List isPlain>
-                        {offered.map((service) => (
-                            <ServiceRow
-                                key={service.uuid}
-                                path={path}
-                                service={service}
-                                connectable={connectable.has(service.uuid)}
-                                actionable={radioActions && !pairing}
-                                call={call}
-                            />
-                        ))}
-                    </List>
-                )}
+                <ServicesSection path={path} device={device} actionable={radioActions && !pairing} call={call} />
             </DrawerPanelBody>
             {device.WakeAllowed !== undefined && (
                 <DrawerPanelBody>
@@ -304,7 +388,7 @@ export function DeviceDetails({
     }, [open, selection]);
 
     // The panel element stays mounted, so PatternFly animates it open; its contents are keyed by path, so another
-    // device starts with no action state of the last.
+    // device starts with no action state of the last, and with Advanced folded.
     return (
         <Drawer isExpanded={shown !== null}>
             <DrawerContent

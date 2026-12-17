@@ -18,6 +18,7 @@ import {
 
 const ADAPTER = "hci0";
 const DEVICE_IFACE = "org.bluez.Device1";
+const BLUEZ_MOCK_IFACE = "org.bluez.Mock";
 // AddFixtureSet's devices, by what they are to the page
 const SPEAKER = "AA:BB:CC:DD:EE:01";
 const KEYBOARD = "CA:BB:CC:DD:EE:02";
@@ -26,6 +27,12 @@ const WATCH = "CA:BB:CC:DD:EE:04";
 const GADGET = "AA:BB:CC:DD:EE:05";
 // A device bluetoothd knows by address alone, added where a test wants an unnamed one
 const NAMELESS = "AA:BB:CC:DD:EE:06";
+// A connected device for the details drawer, added after the row counts are done with: two services BlueZ connects
+// one at a time and one it connects with the device alone
+const HEADSET = "AA:BB:CC:DD:EE:08";
+const UUID_AUDIO_SINK = "0000110b-0000-1000-8000-00805f9b34fb";
+const UUID_HANDS_FREE = "0000111e-0000-1000-8000-00805f9b34fb";
+const UUID_HID_OVER_GATT = "00001812-0000-1000-8000-00805f9b34fb";
 // The fixture set plus 00_adapter.py's Example Keyboard and Example Headset
 const FIXTURE_ROWS = 7;
 const NEARBY = 3;
@@ -74,8 +81,7 @@ async function closeDetails(frame: FrameLocator): Promise<void> {
 
 /** The adapter card and the device's first cell start inside the page frame's own viewport, whatever the drawer did. */
 async function expectLeftEdgesInsideFrame(frame: FrameLocator, device: Locator): Promise<void> {
-    const leftOf = (element: Locator): Promise<number> =>
-        element.evaluate((node) => node.getBoundingClientRect().left);
+    const leftOf = (element: Locator): Promise<number> => element.evaluate((node) => node.getBoundingClientRect().left);
     expect(await leftOf(frame.getByTestId("adapter-card"))).toBeGreaterThanOrEqual(0);
     expect(await leftOf(device.locator("td").first())).toBeGreaterThanOrEqual(0);
 }
@@ -391,6 +397,102 @@ test("the details drawer, opened and reopened at two widths, scrolls nothing sid
 
     await openTwiceAndCheck();
     await atViewport(page, NARROW, openTwiceAndCheck);
+});
+
+test("Details lists the services without a button; Advanced opens folded, then one Disconnect per service BlueZ connects alone", async ({
+    page,
+    mock,
+}) => {
+    const frame = pageFrame(page);
+    mock.harness(
+        "AddDeviceFull",
+        "sssa{sv}",
+        ADAPTER,
+        HEADSET,
+        "Desk headset",
+        "3",
+        "UUIDs",
+        "as",
+        "3",
+        UUID_AUDIO_SINK,
+        UUID_HANDS_FREE,
+        UUID_HID_OVER_GATT,
+        "Paired",
+        "b",
+        "true",
+        "Connected",
+        "b",
+        "true",
+    );
+    const headset = row(frame, HEADSET);
+    await expect(headset).toHaveAttribute("data-connected", "true");
+
+    await openDetails(frame, headset);
+    const drawer = frame.getByTestId("device-details");
+    await expect(drawer.getByRole("heading", { level: 2 })).toHaveText("Desk headset");
+    // the address reads as the list sets it, in monospace
+    await expect(drawer.locator("dd.pf-v6-u-font-family-monospace")).toHaveText(HEADSET);
+    const list = drawer.getByTestId("service-list");
+    await expect(list.getByRole("listitem")).toHaveText(["Audio Sink", "Hands-Free", "HID over GATT"]);
+    await expect(list.getByRole("button")).toHaveCount(0);
+
+    const advanced = drawer.getByRole("button", { name: "Advanced" });
+    const note = drawer.getByTestId("service-actions-note");
+    await expect(advanced).toHaveAttribute("aria-expanded", "false");
+    await expect(note).toBeHidden();
+    await advanced.click();
+    await expect(advanced).toHaveAttribute("aria-expanded", "true");
+    await expect(note).toBeVisible();
+    // the explanation opens the section, before the first row
+    await expect(drawer.getByTestId("service-actions").locator('[role="region"] > :first-child')).toHaveAttribute(
+        "data-testid",
+        "service-actions-note",
+    );
+    const disconnects = drawer.locator('[data-action="disconnect-profile"]');
+    await expect(disconnects).toHaveCount(2);
+    await expect(disconnects.nth(0)).toHaveAttribute("data-uuid", UUID_AUDIO_SINK);
+    await expect(disconnects.nth(1)).toHaveAttribute("data-uuid", UUID_HANDS_FREE);
+    await expect(drawer.locator('[data-action="connect-profile"]')).toHaveCount(0);
+    await expectAccessible(page);
+});
+
+test("the menu's Connect calls ConnectProfile for its one service; the device disconnecting turns the buttons to Connect; a refusal keeps the service's sentence; a reopen folds Advanced", async ({
+    page,
+    mock,
+}) => {
+    const frame = pageFrame(page);
+    const drawer = frame.getByTestId("device-details");
+    const path = devicePath(HEADSET);
+
+    await drawer.locator(`[data-action="menu"][data-uuid="${UUID_HANDS_FREE}"]`).click();
+    await frame.getByRole("menu").locator('[data-action="connect-profile"]').click();
+    await expect.poll(() => mock.methodCalls(path, "ConnectProfile")).toEqual([[UUID_HANDS_FREE]]);
+
+    // the drawer follows the device's own Connected, from wherever the change comes
+    mock.call("/", BLUEZ_MOCK_IFACE, "DisconnectDevice", "ss", ADAPTER, HEADSET);
+    await expect(row(frame, HEADSET)).toHaveAttribute("data-connected", "false");
+    await expect(drawer.locator('[data-action="connect-profile"]')).toHaveCount(2);
+    await expect(drawer.locator('[data-action="disconnect-profile"]')).toHaveCount(0);
+
+    mock.harness(
+        "FailNext",
+        "ssss",
+        path,
+        "ConnectProfile",
+        "org.bluez.Error.Failed",
+        "br-connection-profile-unavailable",
+    );
+    await drawer.locator(`[data-action="connect-profile"][data-uuid="${UUID_AUDIO_SINK}"]`).click();
+    const alert = drawer.getByTestId("action-alert");
+    await expect(alert).toContainText("Connect Audio Sink: This service is not available on this system.");
+    await expect(alert.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await alert.getByRole("button", { name: /^Close/ }).click();
+    await expect(alert).toHaveCount(0);
+
+    await closeDetails(frame);
+    await openDetails(frame, row(frame, HEADSET));
+    await expect(drawer.getByRole("button", { name: "Advanced" })).toHaveAttribute("aria-expanded", "false");
+    await closeDetails(frame);
 });
 
 test("the list has no serious or critical axe violations", async ({ page }) => {

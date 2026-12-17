@@ -10,12 +10,25 @@ import { readFileSync, readlinkSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import * as v from "valibot";
 import type { Peer } from "../harness/nixos-vm/knobs";
-import { answerHere, anyPairingDialog, deviceRow, devicePath, expect, expectAccessible, lane, pageFrame, pairingDialog, skipOnReal, test, toggleOf } from "./fixtures";
+import {
+    answerHere,
+    anyPairingDialog,
+    type BluezMock,
+    deviceRow,
+    devicePath,
+    expect,
+    expectAccessible,
+    lane,
+    pageFrame,
+    pairingDialog,
+    skipOnReal,
+    test,
+    toggleOf,
+} from "./fixtures";
 
 const ROOT = "/";
 const MANAGER = "/org/bluez";
 const BLUEZ_MOCK = "org.bluez.Mock";
-const DBUS_MOCK = "org.freedesktop.DBus.Mock";
 const ADAPTER = "hci0";
 const ADAPTER_PATH = "/org/bluez/hci0";
 const ADAPTER_ALIAS = "Test box";
@@ -163,11 +176,9 @@ function lastAgentReply(mock: { property: (path: string, iface: string, name: st
     return mock.property(MANAGER, BLUEZ_MOCK, "LastAgentReply");
 }
 
-/** How many times the fake saw a method on an object; busctl prints `a(tav) <count> ...`. */
-function calls(mock: { call: (...args: string[]) => string }, path: string, method: string): number {
-    const [, count] = mock.call(path, DBUS_MOCK, "GetMethodCalls", "s", method).split(" ");
-
-    return Number(count);
+/** How many times the fake saw a method on an object. */
+function calls(mock: BluezMock, path: string, method: string): number {
+    return mock.methodCalls(path, method).length;
 }
 
 test.beforeAll(({ mock }) => {

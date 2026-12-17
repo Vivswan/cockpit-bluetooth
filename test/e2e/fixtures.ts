@@ -50,6 +50,11 @@ const RfkillList = v.object({
         }),
     ),
 });
+// what busctl's short JSON prints for dbusmock's GetMethodCalls: `data` holds the reply's one argument, an a(tav), which
+// is one entry per call with its timestamp and its arguments as variants
+const MethodCalls = v.object({
+    data: v.tuple([v.array(v.tuple([v.number(), v.array(v.object({ data: v.unknown() }))]))]),
+});
 
 /** One D-Bus service on the host under test, through busctl against its well-known name. */
 interface BusService {
@@ -75,10 +80,12 @@ interface Bluez extends BusService {
     inventory(): Inventory;
 }
 
-/** The fake BlueZ: a Bluez that is also armed through org.bluez.Mock. The VM lane has nothing to arm, so `harness` throws there; a test that arms the fake calls skipOnReal first. */
+/** The fake BlueZ: a Bluez that is also armed through org.bluez.Mock, and read back through dbusmock's call record. The VM lane has neither, so both throw there; a test that uses them calls skipOnReal first. */
 export interface BluezMock extends Bluez {
     /** A method test/fake-bluez's files add on org.bluez.Mock at /org/bluez. */
     harness(method: string, signature: string, ...args: string[]): string;
+    /** The arguments of every call of `method` the fake saw on the object at `path`, oldest first: dbusmock's GetMethodCalls. */
+    methodCalls(path: string, method: string): readonly (readonly unknown[])[];
 }
 
 /** The adapter's rfkill switch as the page reads it from sysfs; `set` writes both bits as the kernel prints them. */
@@ -317,7 +324,7 @@ function bluezOf(): Bluez {
     };
 }
 
-/** The fake's arming on top of Bluez; refused on the VM lane, where a test that got here forgot its skipOnReal. */
+/** The fake's arming and its call record on top of Bluez; refused on the VM lane, where a test that got here forgot its skipOnReal. */
 function bluezMock(bluez: Bluez): BluezMock {
     return {
         ...bluez,
@@ -327,6 +334,18 @@ function bluezMock(bluez: Bluez): BluezMock {
             }
 
             return bluez.call(HARNESS_PATH, BLUEZ_MOCK_IFACE, method, signature, ...args);
+        },
+        methodCalls: (path, method) => {
+            if (lane.real) {
+                throw new Error(
+                    `GetMethodCalls reads the fake BlueZ's record, which the VM lane has not: skipOnReal(reason) first`,
+                );
+            }
+            const reply = busctlJson("call", BLUEZ_NAME, path, DBUSMOCK_IFACE, "GetMethodCalls", "s", method);
+
+            const [record] = v.parse(MethodCalls, JSON.parse(reply)).data;
+
+            return record.map(([, args]) => args.map((arg) => arg.data));
         },
     };
 }

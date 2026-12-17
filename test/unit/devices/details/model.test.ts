@@ -1,9 +1,6 @@
-// What drifts silently: which rows appear is a presence rule (signal and transmit power only while BlueZ sends them,
-// battery only with a Battery1 reading, vendor only from a modalias Linux spells bus:vXXXXpXXXXdXXXX, class and
-// appearance only for a value the decoders name), the rows are where the decoders' identifiers become the words a
-// user reads, an unlabelled base-range UUID shows as its number, Connect is offered only for the services BlueZ
-// can connect one at a time, which no BlueZ property says, and the spellings BlueZ 5.50, 5.72 and 5.87 use for
-// "nothing serves this service" all read as one plain answer instead of a bug report or a retry.
+// What drifts silently. Which rows appear is a presence rule no BlueZ property states. The rows are where the
+// decoders' identifiers become words. Connect is offered only for the services BlueZ connects one at a time. Three
+// BlueZ versions spell "nothing serves this service" differently, and all read as one plain answer.
 import { describe, expect, mock, test } from "bun:test";
 
 import type { Device1, ObjectPath } from "../../../../src/bluez/types";
@@ -49,8 +46,8 @@ const LE_KEYBOARD: Device1 = {
 describe("detailRows", () => {
     test("a paired phone mid-scan with a battery reading shows every row but appearance 0", () => {
         expect(detailRows(PHONE, { Percentage: 80, Source: "HFP 1.7" })).toEqual([
-            { term: "Address", value: "00:11:22:33:44:01" },
-            { term: "Address type", value: "public" },
+            { term: "Address", value: "00:11:22:33:44:01", monospace: true },
+            { term: "Address type", value: "Public" },
             { term: "Type", value: "Phone" },
             { term: "Class", value: "phone, smartphone (networking, capturing, object transfer, telephony)" },
             { term: "Vendor and product", value: "Broadcom (000f:1200, Bluetooth SIG)" },
@@ -62,8 +59,8 @@ describe("detailRows", () => {
 
     test("an LE keyboard out of discovery with no battery shows its appearance and USB vendor", () => {
         expect(detailRows(LE_KEYBOARD, undefined)).toEqual([
-            { term: "Address", value: "00:11:22:33:44:02" },
-            { term: "Address type", value: "random" },
+            { term: "Address", value: "00:11:22:33:44:02", monospace: true },
+            { term: "Address type", value: "Random" },
             { term: "Type", value: "Input device" },
             { term: "Appearance", value: "hid, keyboard" },
             { term: "Vendor and product", value: "1d6b:0246 (USB)" },

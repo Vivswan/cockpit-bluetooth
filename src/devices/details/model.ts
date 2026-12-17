@@ -39,6 +39,10 @@ const CONNECTABLE_NUMBERS: ReadonlySet<string> = new Set([
 // An LE advertising report carries 127 for "RSSI not available" (Core spec, LE Advertising Report event); the kernel
 // and bluetoothd pass it through, so it is no reading.
 const RSSI_UNAVAILABLE = 127;
+const ADDRESS_TYPE_LABELS: Readonly<Record<Device1["AddressType"], string>> = {
+    public: _("Public"),
+    random: _("Random"),
+};
 const KIND_LABELS: Readonly<Record<DeviceKind, string>> = {
     input: _("Input device"),
     audio: _("Audio"),
@@ -81,6 +85,8 @@ const ALREADY_DOWN_MESSAGE = "Operation already in progress";
 export interface DetailRow {
     readonly term: string;
     readonly value: string;
+    /** The value is an identifier, set in the monospace the device list uses for an address. */
+    readonly monospace?: true;
 }
 
 /** One service UUID of the device; `name` is the SIG label or the number, null for an unnamed vendor UUID. */
@@ -206,8 +212,8 @@ export function detailRows(device: Device1, battery: Battery1 | undefined): read
         [_("Transmit power"), device.TxPower === undefined ? null : `${device.TxPower} dBm`],
     ];
     const rows: DetailRow[] = [
-        { term: _("Address"), value: device.Address },
-        { term: _("Address type"), value: device.AddressType },
+        { term: _("Address"), value: device.Address, monospace: true },
+        { term: _("Address type"), value: ADDRESS_TYPE_LABELS[device.AddressType] },
         { term: _("Type"), value: KIND_LABELS[deviceKind(device)] },
     ];
 

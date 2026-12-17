@@ -5,14 +5,12 @@
 
 import { Button } from "@patternfly/react-core/dist/esm/components/Button/index.js";
 import { Divider } from "@patternfly/react-core/dist/esm/components/Divider/index.js";
-import { Dropdown, DropdownItem, DropdownList } from "@patternfly/react-core/dist/esm/components/Dropdown/index.js";
-import { MenuToggle } from "@patternfly/react-core/dist/esm/components/MenuToggle/index.js";
+import { DropdownItem } from "@patternfly/react-core/dist/esm/components/Dropdown/index.js";
 import { Flex, FlexItem } from "@patternfly/react-core/dist/esm/layouts/Flex/index.js";
-import EllipsisVIcon from "@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon.js";
 import { Td, Tr } from "@patternfly/react-table/dist/esm/components/Table/index.js";
 import cockpit from "cockpit";
 import { type Dialogs, useDialogs } from "dialogs";
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 
 import { ADAPTER_IFACE, type Bluez, DEVICE_IFACE } from "../bluez/client";
 import { deviceName } from "../bluez/decode/alias";
@@ -21,6 +19,7 @@ import type { Battery1, Device1, ObjectPath } from "../bluez/types";
 import { ErrorAlert } from "../ui/action-alert";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { NameDialog } from "../ui/name-dialog";
+import { RowMenu } from "../ui/row-menu";
 import type { DeviceActionState, DeviceActions } from "./device-actions";
 import { focusReturns, keepFocus } from "./focus";
 import { KindBadge } from "./kind-badge";
@@ -136,47 +135,6 @@ async function askAlias(dialogs: Dialogs, device: Device1, name: string): Promis
     return choice.kind === "name" ? choice.value : "";
 }
 
-/**
- * The row's menu behind a kebab that says whose actions it holds. The toggle is never disabled, so a choice returns
- * the focus to it; while an action runs, the items that would start another are disabled instead. The menu renders
- * in a portal, so the row keeps a ref to it for the focus hand-off.
- */
-function RowMenu({
-    name,
-    items,
-    menuRef,
-}: {
-    readonly name: string;
-    readonly items: readonly JSX.Element[];
-    readonly menuRef: RefObject<HTMLDivElement>;
-}): JSX.Element {
-    const [open, setOpen] = useState(false);
-
-    return (
-        <Dropdown
-            ref={menuRef}
-            isOpen={open}
-            onOpenChange={setOpen}
-            onSelect={() => setOpen(false)}
-            shouldFocusToggleOnSelect
-            popperProps={{ position: "end" }}
-            toggle={(ref) => (
-                <MenuToggle
-                    ref={ref}
-                    variant="plain"
-                    icon={<EllipsisVIcon />}
-                    aria-label={cockpit.format(_("Actions for $0"), name)}
-                    isExpanded={open}
-                    onClick={() => setOpen(!open)}
-                    data-action="menu"
-                />
-            )}
-        >
-            <DropdownList>{items}</DropdownList>
-        </Dropdown>
-    );
-}
-
 function RowView({
     row,
     failure,
@@ -253,7 +211,9 @@ function RowView({
                             </Button>
                         </FlexItem>
                         <FlexItem>
-                            <RowMenu name={name} items={menu} menuRef={menuRef} />
+                            <RowMenu label={cockpit.format(_("Actions for $0"), name)} menuRef={menuRef}>
+                                {menu}
+                            </RowMenu>
                         </FlexItem>
                     </Flex>
                 </Td>
