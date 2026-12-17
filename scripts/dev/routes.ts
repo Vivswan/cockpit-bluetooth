@@ -157,6 +157,11 @@ async function press(world: World, id: string, fill: Fill): Promise<Response> {
     return new Response("ok");
 }
 
+/** The request's media type, lower-cased, without its parameters; "" when the header is absent. */
+function mediaType(request: Request): string {
+    return (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+}
+
 /** The press's body, or undefined when it is not a JSON object. */
 async function fillOf(request: Request): Promise<Fill | undefined> {
     let body: unknown;
@@ -222,6 +227,11 @@ export async function route(world: World, request: Request, server: Pick<Server<
 
     const pressed = /^\/api\/call\/([\w-]+)$/.exec(url.pathname);
     if (pressed !== null && request.method === "POST") {
+        // A page on another site can send a form or text POST to this loopback server without asking; a JSON content
+        // type, like any type outside the form kinds, makes the browser ask first, and this server answers no preflight.
+        if (mediaType(request) !== "application/json") {
+            return new Response("a press carries application/json", { status: 415 });
+        }
         const fill = await fillOf(request);
         if (fill === undefined) {
             return new Response("the body is a JSON object: {device?, values?}", { status: 400 });

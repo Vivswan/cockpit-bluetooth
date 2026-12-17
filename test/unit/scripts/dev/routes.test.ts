@@ -129,6 +129,28 @@ test.each([
     expect([answer?.status, await answer?.text(), made]).toEqual([status, text, calls]);
 });
 
+// A browser sends a form or text POST to any origin without asking first; a JSON content type, like any type outside
+// the form kinds, makes it ask, and this server answers no preflight. A press with a form or text media type, even with
+// a JSON body, is refused and calls nothing.
+test("a press whose content type is not application/json is refused before its body is read", async () => {
+    const made: string[] = [];
+    using over = worldOver(async (argv) => {
+        if (argv.includes("call")) made.push(argv.slice(argv.indexOf("call") + 4).join(" "));
+        return { status: 0, stdout: argv.includes("list") ? JSON.stringify([{ name: "org.bluez" }]) : "", stderr: "" };
+    });
+    const { world, session, fake } = over;
+    await up(fake, session.harness);
+    world.controls = CONTROLS;
+    world.startup = "done";
+    const body = JSON.stringify({ device: KEYBOARD, values: PICKS });
+    const text = new Request("http://panel/api/call/fail-device", { method: "POST", headers: { "content-type": "text/plain" }, body });
+    const bare = new Request("http://panel/api/call/fail-device", { method: "POST", body });
+
+    const answers = await Promise.all([text, bare].map(async (request) => (await route(world, request, SERVER))?.status));
+
+    expect([answers, made]).toEqual([[415, 415], []]);
+});
+
 test("a press whose engine call fails on the way: the answer says so, the calls pane carries the error", async () => {
     using over = worldOver(async (argv) => {
         if (argv.includes("call")) throw new Error("engine fell over");
