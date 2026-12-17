@@ -30,7 +30,10 @@ Properties.Set, Connect, Disconnect, StartDiscovery, StopDiscovery and RemoveDev
 adapter and device, so they answer and cascade as bluetoothd does (BlueZ 5.50's wording), and the template's
 ConnectDevice, DisconnectDevice and BlockDevice take the same transitions. The template's versions fall short: Connect
 and Disconnect emit a hidden attribute without storing it, StartDiscovery needs a filter property first, RemoveDevice
-names Device1 alone. Nothing arrives on its own unless ArmNearby armed it, so a test that never arms sees a still world.
+names Device1 alone.
+
+ConnectProfile answers as BlueZ 5.87's src/device.c does: the pattern, the power, then the listed profiles. Nothing
+arrives on its own unless ArmNearby armed it, so a test that never arms sees a still world.
 
 The mock loads this file as a module, with dbusmock's own template loader (main() ships that one call), so the helpers
 are plain functions; 20_pairing.py ships its install() source instead, which is why its helpers nest. Python stdlib,
@@ -39,6 +42,7 @@ dbus-python, PyGObject (GLib's clock) and dbusmock only. Idempotent: a second ru
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from collections.abc import Callable, Iterable
@@ -62,11 +66,25 @@ OBJECT_MANAGER_IFACE = "org.freedesktop.DBus.ObjectManager"
 PAIRING_METHODS = frozenset({"Pair", "CancelPairing"})
 UUID_HID_OVER_GATT = "00001812-0000-1000-8000-00805f9b34fb"
 UUID_AUDIO_SOURCE = "0000110a-0000-1000-8000-00805f9b34fb"
+BASE_UUID_TAIL = "-0000-1000-8000-00805f9b34fb"
+# What src/uuid-helper.c's is_uuid128 checks (5.87, :144-151), over the UTF-8 bytes as C sees them: 36 bytes with
+# dashes at these four offsets, nothing more.
+UUID128_LENGTH = 36
+UUID128_DASHES = (8, 13, 18, 23)
+DASH = ord("-")
+# The hex number bt_name2string takes after that: strtoul in base 16, up to 0xffff, nothing after it.
+UUID16 = re.compile(r"(0x)?0*[0-9a-f]{1,4}")
 
 Properties = dict[str, object]
 Converter = Callable[[object], object]
-# A pending failure: the D-Bus error name and its message.
+# A pending failure, and a refusal: the D-Bus error name and its message.
 Failure = tuple[str, str]
+# ConnectProfile's refusals, name and text. BlueZ 5.87's src/device.c:2879-2897 checks the pattern first, then
+# device_connect_profiles (:2773-2794) the power and the listed profiles; texts from src/error.h:25-28 and
+# src/error.c:131-135.
+PROFILE_NOT_A_UUID: Failure = ("org.bluez.Error.InvalidArguments", "br-connection-invalid-argument")
+PROFILE_ADAPTER_OFF: Failure = ("org.bluez.Error.NotReady", "br-connection-adapter-not-powered")
+PROFILE_UNAVAILABLE: Failure = ("org.bluez.Error.BREDR.ProfileUnavailable", "No more profiles to connect to")
 strings: Converter = partial(dbus.Array, signature="s")
 # Property -> its D-Bus type, from BlueZ's doc/org.bluez.Device.rst and doc/org.bluez.Adapter.rst; Address and
 # Adapter stay out, since AddDevice derives the object path from them.
@@ -610,6 +628,42 @@ def disconnect(device: DBusMockObject) -> None:
     set_connected(device, False)
 
 
+def profile_uuid(pattern: str) -> str | None:
+    """The folded UUID a pattern names, or None for one bt_name2string (5.87 src/uuid-helper.c:171) refuses.
+
+    One normalisation for the argument and the listed UUIDs. BlueZ compares the argument against a connectable
+    profile's remote UUID with strcasecmp (src/device.c find_connectable_service, :2531-2543), so the fold is ASCII
+    case alone, over the bytes as C sees them; the fake's listed-UUID shortcut stands in for that.
+
+    Expanding a listed 16-bit hex number is this fake's convenience for a harness: bluetoothd lists the 128-bit form
+    itself and expands the argument alone. The page sends the canonical lower-case 128-bit form; the friendly service
+    names bt_name2string also takes (a2dp-sink and kin) are left out.
+    """
+
+    raw = str(pattern).encode()
+    folded = raw.lower().decode()
+    if len(raw) == UUID128_LENGTH and all(raw[index] == DASH for index in UUID128_DASHES):
+        return folded
+    if UUID16.fullmatch(folded):
+        return f"{int(folded, 16):08x}" + BASE_UUID_TAIL
+
+    return None
+
+
+def connect_profile(device: DBusMockObject, pattern: str) -> None:
+    """ConnectProfile as device.c answers it; a listed UUID connects the device, as Connect does here."""
+
+    uuid = profile_uuid(pattern)
+    if uuid is None:
+        raise error(*PROFILE_NOT_A_UUID)
+    if not adapter_of(device).props[ADAPTER_IFACE]["Powered"]:
+        raise error(*PROFILE_ADAPTER_OFF)
+    if uuid not in {profile_uuid(str(listed)) for listed in device.props[DEVICE_IFACE]["UUIDs"]}:
+        raise error(*PROFILE_UNAVAILABLE)
+
+    set_connected(device, True)
+
+
 def start_discovery(adapter: DBusMockObject) -> None:
     props = adapter.props[ADAPTER_IFACE]
     if not props["Powered"]:
@@ -673,6 +727,7 @@ def hook(obj: DBusMockObject) -> None:
         publish(obj, DEVICE_IFACE, bonding_properties(obj.props[DEVICE_IFACE]))
         replace_code(obj, DEVICE_IFACE, "Connect", connect)
         replace_code(obj, DEVICE_IFACE, "Disconnect", disconnect)
+        replace_code(obj, DEVICE_IFACE, "ConnectProfile", connect_profile)
 
 
 def drop_misplaced_root_methods(root_obj: DBusMockObject) -> None:

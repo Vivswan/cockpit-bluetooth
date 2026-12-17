@@ -50,6 +50,13 @@ BATTERY_IFACE = "org.bluez.Battery1"
 INVALID_ARGUMENTS = MOCK_IFACE + ".InvalidArguments"
 UUID_HID_OVER_GATT = "00001812-0000-1000-8000-00805f9b34fb"
 UUID_AUDIO_SOURCE = "0000110a-0000-1000-8000-00805f9b34fb"
+# the contract's two ConnectProfile patterns (test/contract/scenarios.py); one is_uuid128 passes on shape alone; two
+# with a two-byte letter, since is_uuid128 counts UTF-8 bytes: 35 characters in 36 bytes pass, 36 in 37 do not
+UNASSIGNED_UUID = "7b0f6fdc-7b42-4a77-9b9d-1f7f0c5d2e11"
+NOT_A_UUID = "no-such-profile"
+SHAPED_LIKE_A_UUID = "g000110a-0000-1000-8000-00805f9b34fb"
+SHAPED_IN_BYTES = "\u00e9000110-0000-1000-8000-00805f9b34fb"
+SHAPED_IN_CHARACTERS = "\u00e9000110a-0000-1000-8000-00805f9b34fb"
 # The signals the page's client reads, by name and interface.
 SIGNALS = (
     ("InterfacesAdded", OBJECT_MANAGER_IFACE),
@@ -257,6 +264,17 @@ class FakeBluezDevices(DBusTestCase):
 
         self.assertEqual(caught.exception.get_dbus_name(), name)
         return caught.exception
+
+    def profile_refusals(self, device: dbus.Interface, patterns: tuple[str, ...]) -> dict[str, tuple[str, str]]:
+        """Each pattern's ConnectProfile refusal: the error name and its text."""
+
+        answers = {}
+        for pattern in patterns:
+            with self.assertRaises(dbus.exceptions.DBusException) as caught:
+                device.ConnectProfile(pattern)
+            answers[pattern] = (caught.exception.get_dbus_name(), caught.exception.get_dbus_message())
+
+        return answers
 
     def test_add_device_full_lands_typed_and_without_the_template_phone(self) -> None:
         # Plain Python values: dbus-python sends an int as i, a bool as b, so the fake must retype them.
@@ -558,6 +576,7 @@ class FakeBluezDevices(DBusTestCase):
         path = self.add(FIRST, "Failing one", {"Paired": True})
         device = self.interface(path, DEVICE_IFACE)
         device_props = self.interface(path, PROPERTIES_IFACE)
+        profiled = self.add(SECOND, "Failing profile one", {"UUIDs": [UUID_AUDIO_SOURCE]})
         cases = (
             (
                 "Connect",
@@ -570,12 +589,12 @@ class FakeBluezDevices(DBusTestCase):
             ),
             (
                 "ConnectProfile",
-                path,
+                profiled,
                 "org.bluez.Error.NotSupported",
                 "Operation is not supported",
-                device.ConnectProfile,
+                self.interface(profiled, DEVICE_IFACE).ConnectProfile,
                 (UUID_AUDIO_SOURCE,),
-                None,
+                lambda: self.props(profiled)["Connected"],
             ),
             (
                 "Set Trusted",
@@ -615,16 +634,16 @@ class FakeBluezDevices(DBusTestCase):
             ),
         )
 
-        # done: the state the operation leaves behind, None for ConnectProfile, a no-op in the template.
+        # done: the state the operation leaves behind, absent after the refusal and present after the retry
         for operation, target, error_name, message, call, args, done in cases:
             with self.subTest(operation=operation):
                 self.mock.FailNext(target, operation, error_name, message)
 
                 exception = self.assert_raises_dbus(error_name, call, *args)
-                self.assertEqual((exception.get_dbus_message(), done is not None and bool(done())), (message, False))
+                self.assertEqual((exception.get_dbus_message(), bool(done())), (message, False))
 
                 call(*args)
-                self.assertTrue(done is None or done())
+                self.assertTrue(done())
 
     def test_fail_next_refuses_pairing_and_unknown_operations(self) -> None:
         path = self.add(FIRST, "Guarded one", {})
@@ -1102,6 +1121,47 @@ class FakeBluezDevices(DBusTestCase):
         self.signals.wait("PropertiesChanged", ADAPTER_PATH, discoverable_off, times=2)
         self.assertEqual(
             (bool(self.props(ADAPTER_PATH, ADAPTER_IFACE)["Discoverable"]), len(self.nearby_paths())), (False, 1)
+        )
+
+    def test_connect_profile_answers_as_bluetoothd(self) -> None:
+        """BlueZ 5.85 recorded: a pattern that is no UUID is InvalidArguments, an unlisted UUID BREDR.ProfileUnavailable. Texts and check order: 5.87's src/device.c:2879-2897 and :2773-2794, src/error.c:131-135, src/error.h:25-28."""
+
+        invalid = ("org.bluez.Error.InvalidArguments", "br-connection-invalid-argument")
+        path = self.add(FIRST, "Audio one", {"UUIDs": [UUID_AUDIO_SOURCE]})
+        device = self.interface(path, DEVICE_IFACE)
+        unlisted = ("org.bluez.Error.BREDR.ProfileUnavailable", "No more profiles to connect to")
+        patterns = (NOT_A_UUID, UNASSIGNED_UUID, SHAPED_LIKE_A_UUID, SHAPED_IN_BYTES, SHAPED_IN_CHARACTERS)
+        self.assertEqual(
+            self.profile_refusals(device, patterns),
+            {
+                NOT_A_UUID: invalid,
+                UNASSIGNED_UUID: unlisted,
+                SHAPED_LIKE_A_UUID: unlisted,
+                SHAPED_IN_BYTES: unlisted,
+                SHAPED_IN_CHARACTERS: invalid,
+            },
+        )
+        self.assertFalse(self.props(path)["Connected"])
+
+        # one normalisation on both sides: the page's canonical 128-bit form and bt_name2string's hex number, with the
+        # 0x and the leading zeros strtoul takes, name the same service as the argument or as the listed UUID
+        device.ConnectProfile("110a")
+        short = self.add(SECOND, "Short one", {"UUIDs": ["0x0000110A"]})
+        self.interface(short, DEVICE_IFACE).ConnectProfile(UUID_AUDIO_SOURCE)
+        self.assertEqual([bool(self.props(each)["Connected"]) for each in (path, short)], [True, True])
+
+        # unpowered, the pattern is still checked first and the listed profiles not at all
+        self.set_powered(False)
+        unpowered = ("org.bluez.Error.NotReady", "br-connection-adapter-not-powered")
+        self.assertEqual(
+            self.profile_refusals(device, patterns),
+            {
+                NOT_A_UUID: invalid,
+                UNASSIGNED_UUID: unpowered,
+                SHAPED_LIKE_A_UUID: unpowered,
+                SHAPED_IN_BYTES: unpowered,
+                SHAPED_IN_CHARACTERS: invalid,
+            },
         )
 
     def test_blocking_a_device_ends_its_connection(self) -> None:
