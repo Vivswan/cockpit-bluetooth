@@ -144,8 +144,14 @@ async function press(world: World, id: string, fill: Fill): Promise<Response> {
             await call(world, run, fill);
         }
     } catch (error) {
-        // a refusal is the press's answer, in the action's words; anything else failed on the way
-        return error instanceof Refusal ? new Response(error.message, { status: 409 }) : new Response(describe(error), { status: 500 });
+        // a refusal is the press's answer, in the action's words
+        if (error instanceof Refusal) {
+            return new Response(error.message, { status: 409 });
+        }
+
+        // anything else failed on the way: the calls pane carries the failure, the answer says only that it failed
+        world.publish({ kind: "call", line: `! ${describe(error)}`, error: true });
+        return new Response(`${id} failed; the calls pane has the error`, { status: 500 });
     }
 
     return new Response("ok");

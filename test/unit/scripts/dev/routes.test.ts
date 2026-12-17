@@ -57,11 +57,14 @@ async function heldWith(world: World, ids: readonly string[]): Promise<(string |
 // recovery rows enabled and the ordinary rows disabled with the words.
 test("a restart held after a refused cleanup: the lifecycle publishes its retryability and reason, and the state shows the recovery rows enabled", async () => {
     using over = worldOver(async () => ({ status: 0, stdout: "[]", stderr: "" }));
-    const { world, session, fake, shown } = over;
+    const { world, session, fake, shown, published } = over;
     const { restarting, second } = await replacing(world, fake, await up(fake, session.harness));
     fake.fail(second, new Error("did not answer 200 within 120 s"));
     await flush();
-    expect((await (await restarting)?.text())?.startsWith("Error: did not answer")).toBe(true);
+    expect((await (await restarting)?.text())?.endsWith("failed; the calls pane has the error")).toBe(true);
+    expect(published.filter((event) => event.kind === "call" && event.error)).toEqual([
+        { kind: "call", line: "! Error: did not answer 200 within 120 s", error: true },
+    ]);
     fake.stopRefused(second, new Error("podman stop exited with 125"));
     await flush();
     const before = shown.length;
@@ -124,6 +127,24 @@ test.each([
     const answer = await route(world, post("fail-device", body), SERVER);
 
     expect([answer?.status, await answer?.text(), made]).toEqual([status, text, calls]);
+});
+
+test("a press whose engine call fails on the way: the answer says so, the calls pane carries the error", async () => {
+    using over = worldOver(async (argv) => {
+        if (argv.includes("call")) throw new Error("engine fell over");
+        return { status: 0, stdout: argv.includes("list") ? JSON.stringify([{ name: "org.bluez" }]) : "", stderr: "" };
+    });
+    const { world, session, fake, published } = over;
+    await up(fake, session.harness);
+    world.controls = CONTROLS;
+    world.startup = "done";
+
+    const answer = await route(world, post("fail-device", { device: KEYBOARD, values: PICKS }), SERVER);
+
+    expect([answer?.status, await answer?.text()]).toEqual([500, "fail-device failed; the calls pane has the error"]);
+    expect(published.filter((event) => event.kind === "call" && event.error)).toEqual([
+        { kind: "call", line: "! Error: engine fell over", error: true },
+    ]);
 });
 
 /**
