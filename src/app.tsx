@@ -229,7 +229,7 @@ function RadioOffBanner({ radio }: { readonly radio: RadioReading }): JSX.Elemen
     };
 
     return (
-        <>
+        <Stack hasGutter>
             <Alert
                 isInline
                 variant="warning"
@@ -255,7 +255,7 @@ function RadioOffBanner({ radio }: { readonly radio: RadioReading }): JSX.Elemen
                 label={_("Unblock")}
                 {...(soft !== null && { onRetry: () => void lift(soft) })}
             />
-        </>
+        </Stack>
     );
 }
 

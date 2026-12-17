@@ -1,11 +1,13 @@
 // The host state's recovery actions against what the session may do. A plain user (HARNESS_USER=limited) gets the
-// admin-access tier on Unblock and on Start: the alert offers Cockpit's administrative-access switch. Root's Unblock
-// clears a software block through rfkill and the page reads the switch again at once; a hardware block offers no
-// Unblock. A switch flipped while the adapter is already off, with no Powered change to read on, reaches the page
-// within its recheck interval. Root's Start starts the unit, and the page is ready once org.bluez is owned again.
-// View logs opens Cockpit's own journal page filtered to bluetooth.service. On the VM lane the block is the server's
-// real rfkill; the stopped unit never shows there, since the page's channel activates it, so those rows skip.
-import { expect, lane, pageFrame, setUnit, skipOnReal, test, UNIT_IFACE, UNIT_PATH } from "./fixtures";
+// admin-access tier on Unblock and on Start: the alert offers Cockpit's administrative-access switch; Unblock's sits
+// one page gutter under the banner. Root's Unblock clears a software block through rfkill and the page reads the
+// switch again at once; a hardware block offers no Unblock. A switch flipped while the adapter is already off, with no
+// Powered change to read on, reaches the page within its recheck interval. Root's Start starts the unit, and the page
+// is ready once org.bluez is owned again. View logs opens Cockpit's own journal page filtered to bluetooth.service. On
+// the VM lane the block is the server's real rfkill; the stopped unit never shows there, since the page's channel
+// activates it, so those rows skip.
+import type { Locator } from "@playwright/test";
+import { atViewport, expect, lane, pageFrame, setUnit, skipOnReal, test, UNIT_IFACE, UNIT_PATH } from "./fixtures";
 
 const ADAPTER_NAME = "hci0";
 const ADMIN_ACCESS = "Turn on administrative access";
@@ -13,6 +15,23 @@ const NO_PERMISSION = "You don't have permission for this action.";
 const UNBLOCK = '[data-action="unblock"]';
 
 test.describe.configure({ mode: "serial" });
+
+/**
+ * The space between the radio-off banner's bottom edge and `alert`'s top edge, with the page column's own row gap
+ * as the rhythm to hold it to; both read in one evaluate, from one layout.
+ */
+function gapUnderBanner(alert: Locator): Promise<{ readonly gap: number; readonly gutter: number }> {
+    return alert.evaluate((node) => {
+        const banner = document.querySelector('[data-testid="radio-off"]');
+        const column = document.querySelector(".pf-v6-l-stack.pf-m-gutter");
+        if (banner === null || column === null) throw new Error("the banner or the page column is not rendered");
+
+        return {
+            gap: node.getBoundingClientRect().top - banner.getBoundingClientRect().bottom,
+            gutter: Number.parseFloat(getComputedStyle(column).rowGap),
+        };
+    });
+}
 
 test.beforeAll(async ({ sharedPage }) => {
     await sharedPage.goto("/bluetooth");
@@ -37,7 +56,10 @@ test.describe("a software block on the radio", () => {
         await expect(frame.getByTestId("radio-off").locator(UNBLOCK)).toBeVisible();
     });
 
-    test("a plain user's Unblock gets the administrative-access switch", async ({ page, sessionUser }) => {
+    test("a plain user's Unblock gets the administrative-access switch, one page gutter under the banner", async ({
+        page,
+        sessionUser,
+    }) => {
         test.skip(sessionUser !== "limited", "the admin-access tier needs a session without administrative access");
         const frame = pageFrame(page);
 
@@ -46,6 +68,16 @@ test.describe("a software block on the radio", () => {
         const alert = frame.getByTestId("action-alert").filter({ hasText: "Unblock" });
         await expect(alert).toContainText(NO_PERMISSION);
         await expect(alert.getByRole("button", { name: ADMIN_ACCESS })).toBeVisible();
+
+        await test.step("the alert sits one page gutter under the banner, at 2000, 1280 and 900", async () => {
+            for (const width of [2000, 1280, 900]) {
+                await atViewport(page, { width, height: 720 }, async () => {
+                    const rhythm = await gapUnderBanner(alert);
+                    expect(rhythm.gutter, `the page column's gutter at ${width}`).toBeGreaterThan(0);
+                    expect(rhythm.gap, `the gap under the banner at ${width}`).toBeCloseTo(rhythm.gutter, 0);
+                });
+            }
+        });
     });
 
     test("root's Unblock clears the block, and the page reads the switch again", async ({
