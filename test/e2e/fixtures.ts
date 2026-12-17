@@ -203,6 +203,37 @@ export function centreY(element: Locator): Promise<number> {
     return element.evaluate((node) => node.getBoundingClientRect().y + node.getBoundingClientRect().height / 2);
 }
 
+/** The two styles Cockpit's shell and the page frame take from the browser's prefers-color-scheme while the shell's style setting is auto, as a fresh session's is. */
+export type Theme = "light" | "dark";
+
+// The class each document carries in the dark theme: the shell's, under either PatternFly version cockpit ships, and
+// the page's own (pkg/lib/cockpit-dark-theme.ts).
+const THEME_MARKS = {
+    shell: {
+        dark: "html.pf-v5-theme-dark, html.pf-v6-theme-dark",
+        light: "html:not(.pf-v5-theme-dark):not(.pf-v6-theme-dark)",
+    },
+    frame: { dark: "html.pf-v6-theme-dark", light: "html:not(.pf-v6-theme-dark)" },
+} as const;
+
+/** Waits until the shell's document and the page frame's both carry the theme's class, or both lack it. */
+export async function themeApplied(page: Page, theme: Theme): Promise<void> {
+    await page.locator(THEME_MARKS.shell[theme]).waitFor({ state: "attached" });
+    await pageFrame(page).locator(THEME_MARKS.frame[theme]).waitFor({ state: "attached" });
+}
+
+/** Runs `body` with the browser preferring `theme`, then puts the browser's default back and waits for the light marks: the tests of a spec file share one page. */
+export async function underTheme(page: Page, theme: Theme, body: () => Promise<void>): Promise<void> {
+    await page.emulateMedia({ colorScheme: theme });
+    await themeApplied(page, theme);
+    try {
+        await body();
+    } finally {
+        await page.emulateMedia({ colorScheme: null });
+        await themeApplied(page, "light");
+    }
+}
+
 /** Runs `body` with the page's viewport at `size`, then restores it whatever `body` did: the tests of a spec file share one page. */
 export async function atViewport(
     page: Page,

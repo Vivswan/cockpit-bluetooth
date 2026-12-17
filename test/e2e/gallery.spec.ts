@@ -20,6 +20,7 @@ import {
     pageFrame,
     setUnit,
     skipOnReal,
+    themeApplied,
     toggleOf,
 } from "./fixtures";
 
@@ -57,14 +58,6 @@ const MAX_TABS = 20;
 const WIDTHS = [900, 1280, 2000] as const;
 const HEIGHT = 1000;
 const THEMES = ["light", "dark"] as const;
-// The class each document carries in the dark theme: the shell's, under either PatternFly version cockpit ships, and the page's own.
-const THEME_MARKS = {
-    shell: {
-        dark: "html.pf-v5-theme-dark, html.pf-v6-theme-dark",
-        light: "html:not(.pf-v5-theme-dark):not(.pf-v6-theme-dark)",
-    },
-    frame: { dark: "html.pf-v6-theme-dark", light: "html:not(.pf-v6-theme-dark)" },
-} as const;
 // The unit while nobody owns org.bluez: what each state sets on the fake unit, and the title the page shows for it.
 const UNIT_STATES = [
     { state: "service-stopped", active: "inactive", load: "loaded", title: "Bluetooth service is stopped" },
@@ -132,16 +125,8 @@ const PROMPTS = [
     },
 ] as const;
 
-type Theme = (typeof THEMES)[number];
-
 /** Writes one state's captures, every width in every theme, with `shown`, the state's own element, inside the frame. */
 type Capture = (state: string, shown: Locator) => Promise<void>;
-
-/** Waits until the shell's document and the page frame's both carry the theme's class, or both lack it. */
-async function themeApplied(page: Page, theme: Theme): Promise<void> {
-    await page.locator(THEME_MARKS.shell[theme]).waitFor({ state: "attached" });
-    await pageFrame(page).locator(THEME_MARKS.frame[theme]).waitFor({ state: "attached" });
-}
 
 /** Every width in every theme of one state; animations are stopped, so a drawer or a spinner is caught at rest. */
 async function captureState(page: Page, world: string, state: string, shown: Locator): Promise<void> {

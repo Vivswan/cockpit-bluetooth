@@ -3,9 +3,21 @@
 // to ready. Zero serious or critical violations is the bar, with axe shown to have scanned the page frame; every
 // exposed control has an accessible name; Tab reaches the adapter card's controls and the scan button. The smoke
 // spec checks the first paint for serious and critical violations. The details drawer is scanned open on a device
-// with services, its title holding focus; the device list's own rows are the devices spec's.
+// with services, its title holding focus; the device list's own rows are the devices spec's. The ready page with
+// its devices and the radio-off banner with the plain user's Unblock alert are scanned under the dark style too,
+// where axe's colour-contrast rule reads the dark tokens.
 import type { FrameLocator, Locator, Page } from "@playwright/test";
-import { type BluezMock, expect, expectAccessible, lane, pageFrame, setUnit, skipOnReal, test } from "./fixtures";
+import {
+    type BluezMock,
+    expect,
+    expectAccessible,
+    lane,
+    pageFrame,
+    setUnit,
+    skipOnReal,
+    test,
+    underTheme,
+} from "./fixtures";
 
 const ADAPTER_NAME = "hci0";
 const ADAPTER_ALIAS = "Test box";
@@ -254,6 +266,15 @@ test("the drawer's profile actions, their retry and the wake switch wait while t
     await expect(drawer.locator("h2")).toHaveCount(0);
 });
 
+test("dark style: the ready page with both device groups", async ({ page }) => {
+    skipOnReal("the fixture set is the fake's");
+    const frame = pageFrame(page);
+    await expect(frame.locator('[data-testid="device-group"][data-group="paired"]')).toBeVisible();
+    await expect(frame.locator('[data-testid="device-group"][data-group="unpaired"]')).toBeVisible();
+
+    await underTheme(page, "dark", () => expectAccessibleAndNamed(page));
+});
+
 test("radio switched off", async ({ page, bluez, rfkill }) => {
     const frame = pageFrame(page);
     rfkill.set({ soft: true, hard: false });
@@ -264,6 +285,36 @@ test("radio switched off", async ({ page, bluez, rfkill }) => {
 
     await expectAccessibleAndNamed(page);
 
+    rfkill.set({ soft: false, hard: false });
+    bluez.setAdapterProperty(ADAPTER_NAME, "Powered", true);
+    await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
+});
+
+test("dark style: the radio-off banner with the plain user's Unblock alert under it", async ({
+    page,
+    bluez,
+    rfkill,
+    sessionUser,
+}) => {
+    test.skip(
+        sessionUser !== "limited",
+        "the Unblock alert needs the admin-access tier, a session without administrative access",
+    );
+    const frame = pageFrame(page);
+    const alert = frame.getByTestId("action-alert").filter({ hasText: "Unblock" });
+    rfkill.set({ soft: true, hard: false });
+    bluez.setAdapterProperty(ADAPTER_NAME, "Powered", false);
+    await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "radio-off");
+
+    await underTheme(page, "dark", async () => {
+        await frame.getByTestId("radio-off").locator('[data-action="unblock"]').click();
+        await expect(alert.getByRole("button", { name: "Turn on administrative access" })).toBeVisible();
+
+        await expectAccessibleAndNamed(page);
+    });
+
+    await alert.getByRole("button", { name: /^Close/ }).click();
+    await expect(alert).toHaveCount(0);
     rfkill.set({ soft: false, hard: false });
     bluez.setAdapterProperty(ADAPTER_NAME, "Powered", true);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
