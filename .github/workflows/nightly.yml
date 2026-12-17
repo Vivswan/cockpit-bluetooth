@@ -1,9 +1,9 @@
 # Runs the nightly CI, as the starter written once by Vivswan/repo-platform and never overwritten by a
 # later sync.
 #
-# Five tiers run every night on main: the static checks, the browser suite per distro, the real-BlueZ tier on the
-# runner's kernel, the package installs, and the release gate (docs/all-green.md, "The release-gate hook"), whose VM
-# recording the contract job then holds to the committed one. The report job files one label-deduplicated tracking
+# Four tiers run every night on main: the static checks, the browser suite per distro, the package installs, and the
+# release gate (docs/all-green.md, "The release-gate hook"), whose VM runs the browser suite on real bluetoothd and
+# whose recording the contract job then holds to the committed one. The report job files one label-deduplicated tracking
 # issue on a red night and closes it on a green one (docs/modules/nightly.md).
 name: Nightly
 
@@ -67,21 +67,6 @@ jobs:
           HARNESS_IMAGE: ${{ matrix.image }}
           HARNESS_PORT: ${{ matrix.port }}
 
-  # Virtual controllers from btvirt on the runner's own bluetoothd (test/harness/host-bluez): the script installs bluez
-  # and loads hci_vhci with sudo, and fails loud when the module does not load.
-  host-bluez:
-    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - run: bun run test:host-bluez
-
   # The rpm and the deb built by make in their containers, installed into clean containers beside Cockpit, and read back
   # (test/harness/packages). fetch-depth 0 lets git describe name the version.
   packages:
@@ -138,7 +123,7 @@ jobs:
   # A CANCELLED job counts as red: hitting the timeout cancels rather
   # than fails, and a hang is exactly what a nightly exists to catch.
   report:
-    needs: [checks, e2e, host-bluez, packages, release-gate, contract]
+    needs: [checks, e2e, packages, release-gate, contract]
     if: always()
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
     # A hung reporter is the residual silence window; keep this tight.
@@ -151,7 +136,6 @@ jobs:
         if: >-
           needs.checks.result == 'failure' || needs.checks.result == 'cancelled' ||
           needs.e2e.result == 'failure' || needs.e2e.result == 'cancelled' ||
-          needs.host-bluez.result == 'failure' || needs.host-bluez.result == 'cancelled' ||
           needs.packages.result == 'failure' || needs.packages.result == 'cancelled' ||
           needs.release-gate.result == 'failure' || needs.release-gate.result == 'cancelled' ||
           needs.contract.result == 'failure' || needs.contract.result == 'cancelled'
@@ -167,8 +151,8 @@ jobs:
       - name: Close the nightly issue on a green night
         if: >-
           needs.checks.result == 'success' && needs.e2e.result == 'success' &&
-          needs.host-bluez.result == 'success' && needs.packages.result == 'success' &&
-          needs.release-gate.result == 'success' && needs.contract.result == 'success'
+          needs.packages.result == 'success' && needs.release-gate.result == 'success' &&
+          needs.contract.result == 'success'
         uses: Vivswan/repo-platform/actions/fuzz-issue@stable
         with:
           mode: resolve

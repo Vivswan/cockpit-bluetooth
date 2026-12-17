@@ -1,8 +1,8 @@
 /// <reference types="bun" />
-// What a harness tier measures, under one guarantee: A reading produced by `run`, `settle`, `parse` or a scan
-// session reaches a pass row only through `verdict`, `report` accepts only rows built by `verdict` or `failedRow`,
-// and a failure of a command, poll, parse or session is terminal; deliberate construction of fake rows or readings
-// by project code (generic spread copies, hand-made thenables) is out of scope.
+// What a harness tier measures, under one guarantee: A reading produced by `run`, `settle` or `parse` reaches a
+// pass row only through `verdict`, `report` accepts only rows built by `verdict` or `failedRow`, and a failure of a
+// command, poll or parse is terminal; deliberate construction of fake rows or readings by project code (generic
+// spread copies, hand-made thenables) is out of scope.
 //
 // A failure is terminal unless its caller made it with `pending`, the one mark for a state that is legitimately not
 // there yet. The classes keep their fields private, so only this module builds a reading or a row.

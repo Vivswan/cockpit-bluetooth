@@ -23,8 +23,7 @@
         "test": "bun test",
         "check": "bun run --sequential --no-exit-on-error lint stylelint lint:py typecheck knip test",
         "e2e": "bun test/harness/container/run.mts",
-        "test:packages": "bun test/harness/packages/run.mts",
-        "test:host-bluez": "bun test/harness/host-bluez/check.mts"
+        "test:packages": "bun test/harness/packages/run.mts"
     },
     "dependencies": {
         "@patternfly/patternfly": "6.7.0",

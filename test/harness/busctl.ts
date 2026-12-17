@@ -1,5 +1,5 @@
 // busctl --json=short's answer to GetManagedObjects: the one declaration of its shape, and the one place it is decoded,
-// for the host checker and the dev panel alike.
+// for the browser fixtures and the dev panel alike.
 
 /** busctl --json's shape of a variant. */
 interface Variant {
