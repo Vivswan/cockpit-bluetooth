@@ -280,7 +280,8 @@ export class Session implements AsyncDisposable {
             const killed = this.harness.abandon();
             this.deadline.abort.abort();
             this.harness.close();
-            // every container the engine ran, gone or not: the end's removal (rm --ignore) is idempotent, so a named one may be gone already
+            // the containers still owed a removal: one removed before a restart is neither removed again nor confirmed absent; the end's
+            // removal (rm --ignore) tolerates one gone meanwhile
             const owned = this.engine.owned();
             const removal = owned.length === 0 ? "no container to remove by ID" : `the removal by ID of ${owned.join(", ")} did not run`;
             const line = `the shutdown passed ${this.deadline.ms / 1000} s: ${killed ? "SIGKILL requested for the container's client" : "no client left to kill"}; ${names.length} panel command(s) aborted (${names.join(", ")}); ${removal}`;

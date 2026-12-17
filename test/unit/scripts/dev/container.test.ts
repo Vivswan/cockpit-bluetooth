@@ -925,7 +925,7 @@ test("the ID is read once the engine wrote the cidfile, once more when the child
 // scenario below runs in a child bun (this file, filtered to it) whose PATH leads with the stand-in and whose knobs
 // are the test's; the scratch comes in as BINDING_SCRATCH, and the log and the child's exit are read back here.
 const BINDING_SCRATCH = process.env.BINDING_SCRATCH;
-const SCENARIO = "binding scenario: an ID once observed outlives its cidfile and goes first; an unreadable unresolved cidfile closes the gate before the next spawn";
+const SCENARIO = "binding scenario: an observed ID outlives its cidfile and goes first, owed no more once removed; an unreadable unresolved cidfile closes the gate; an aborted end removes nothing still owed";
 
 /** A binding over the stand-in engine with its cidfiles under `scratch`, its commands under `signal`. */
 function bindingAt(scratch: string, signal: AbortSignal): ContainerEngine {
@@ -955,7 +955,7 @@ test.if(BINDING_SCRATCH !== undefined)(SCENARIO, async () => {
     writeFileSync(next, "id-one\n");
     const first = await engine.run("root");
     expect([await engine.created(first), await first.exited]).toEqual(["id-one", 0]);
-    // the cidfile becomes unreadable (a directory in its place): the ID observed stays owned, and goes first
+    // the cidfile becomes unreadable (a directory in its place): the ID observed stays owed, and goes first; its removal completed, it is owed no more
     rmSync(first.cidfile);
     mkdirSync(first.cidfile);
     rmSync(next);
@@ -964,13 +964,17 @@ test.if(BINDING_SCRATCH !== undefined)(SCENARIO, async () => {
     // the second never wrote its cidfile; a directory in its place leaves its ID unknowable: nothing spawns over it
     mkdirSync(second.cidfile);
     await expect(engine.run("root")).rejects.toThrow("could not be read");
-    // the end-of-session removal runs under the session's signal: once it is aborted nothing runs, and every owned container is named as left
+    // unreadable, the second is owed a removal it cannot be given, and is named by its file; the end's removal then runs no
+    // command and yields the outcome named by the file, with the unknown ID as its presence failure
+    expect(engine.owned()).toEqual([`${second.cidfile} (ID unreadable)`]);
+    expect(await engine.cleanup()).toEqual([{ id: second.cidfile, removal: expect.any(String), presence: { failure: expect.any(String) } }]);
+    // the file lands late, with the ID (an ID read is kept): the second is owed a removal by it
+    rmSync(second.cidfile, { recursive: true });
+    writeFileSync(second.cidfile, "id-two\n");
+    // the end-of-session removal runs under the session's signal: once it is aborted nothing runs, and the container still owed a removal is named as left; the first, its removal completed before the second spawned, is no target
     session.abort();
     const outcomes = await engine.cleanup();
-    expect(outcomes.map((outcome) => [outcome.id, outcome.removal !== undefined, outcome.presence !== "absent"])).toEqual([
-        ["id-one", true, true],
-        [second.cidfile, true, true],
-    ]);
+    expect(outcomes.map((outcome) => [outcome.id, outcome.removal !== undefined, typeof outcome.presence === "object" && "failure" in outcome.presence])).toEqual([["id-two", true, true]]);
 });
 
 test.if(BINDING_SCRATCH !== undefined)("binding scenario: a listing under the session's signal is cut short by its abort, as the engine's failure", async () => {
@@ -979,6 +983,23 @@ test.if(BINDING_SCRATCH !== undefined)("binding scenario: a listing under the se
     const started = Date.now();
     await expect(leftoversOf("podman", 9090, session.signal)).rejects.toThrow("podman ps for the containers of port 9090 exited with");
     expect(Date.now() - started).toBeLessThan(5000);
+});
+
+test.if(BINDING_SCRATCH !== undefined)("binding scenario: a removal by ID the engine refuses leaves the container owed, and nothing spawns over it", async () => {
+    if (BINDING_SCRATCH === undefined) throw new Error("BINDING_SCRATCH names the scratch");
+    const next = join(BINDING_SCRATCH, "next-id");
+    const engine = bindingAt(join(BINDING_SCRATCH, "refused"), new AbortController().signal);
+
+    writeFileSync(next, "id-kept\n");
+    const first = await engine.run("root");
+    expect([await engine.created(first), await first.exited]).toEqual(["id-kept", 0]);
+    // the stand-in's rm exits 125 while the marker stands: the removal failed, so the start fails and the container stays owed
+    writeFileSync(join(BINDING_SCRATCH, "rm-fails"), "");
+    await expect(engine.run("root")).rejects.toThrow("podman rm id-kept exited with 125");
+    rmSync(join(BINDING_SCRATCH, "rm-fails"));
+    rmSync(next);
+
+    expect(engine.owned()).toEqual(["id-kept"]);
 });
 
 // No child without the session's signal. The run child carries it: the abort ends a run still attached. And no child
@@ -1013,7 +1034,7 @@ test.if(BINDING_SCRATCH !== undefined)("binding scenario: the run child ends at 
     expect(performance.now() - since).toBeLessThan(2000);
 });
 
-test.if(BINDING_SCRATCH === undefined)("the binding keeps an ID once observed and removes it before the next run though its cidfile became unreadable; an unreadable unresolved one spawns nothing", () => {
+test.if(BINDING_SCRATCH === undefined)("the binding removes an observed ID before the next run though its cidfile became unreadable, then owes it no more; an unreadable unresolved one spawns nothing; an aborted end removes nothing owed", () => {
     using scratch = mkdtempDisposableSync(join(tmpdir(), "cockpit-bluetooth-binding-"));
     const log = join(scratch.path, "engine.log");
     const next = join(scratch.path, "next-id");
@@ -1030,6 +1051,8 @@ test.if(BINDING_SCRATCH === undefined)("the binding keeps an ID once observed an
         'esac; fi; shift; done; [ -n "$HOLD" ] && exec sleep 30; fi',
         // a listing that never answers on its own: only the session's signal ends it
         'if [ "$1" = ps ]; then exec sleep 30; fi',
+        // once asked to, a removal is refused, as an engine refuses one of a container in use
+        `if [ "$1" = rm ] && [ -f "${scratch.path}/rm-fails" ]; then echo "container is in use" >&2; exit 125; fi`,
         // once asked to, a removal exits 0 at once while a descendant keeps its pipes open a while
         `if [ "$1" = rm ] && [ -f "${scratch.path}/hold-pipes" ]; then sleep 3 & exit 0; fi`,
         "exit 0",
@@ -1039,9 +1062,24 @@ test.if(BINDING_SCRATCH === undefined)("the binding keeps an ID once observed an
     const run = Bun.spawnSync([process.execPath, "test", import.meta.path, "-t", "binding scenario"], { cwd: ROOT, env, stdout: "pipe", stderr: "pipe" });
     expect({ exit: run.exitCode, output: run.stderr.toString() }).toMatchObject({ exit: 0 });
     const argv = readFileSync(log, "utf8").trim().split("\n");
-    // the last scenario's attached run, its second binding's run, and the held removal end the log: nothing ran after it
-    expect(argv.map((line) => line.split(" ")[0])).toEqual(["run", "rm", "run", "ps", "run", "run", "rm"]);
-    expect([argv[1], argv.at(-1)]).toEqual(["rm --force --ignore id-one", "rm --force --ignore id-held"]);
+    // the refused removal asked once, then the last scenario's attached run, its second binding's run, and the held removal end the log: nothing ran after it
+    expect(argv.map((line) => line.split(" ")[0])).toEqual(["run", "rm", "run", "ps", "run", "rm", "run", "run", "rm"]);
+    // id-one's removal ran before the second spawn; id-two, owed at the aborted end, was never asked of the engine
+    expect([argv[1], argv[5], argv.at(-1), argv.filter((line) => line.includes("id-two"))]).toEqual(["rm --force --ignore id-one", "rm --force --ignore id-kept", "rm --force --ignore id-held", []]);
+});
+
+// The fake engine's ownership follows the real binding's: a container removed by ID before a restart is asked nothing at the
+// end, so a test's deadline line and cleanup outcomes mean what the real ones would.
+test("the fake engine's cleanup() after a restart asks nothing of the container removed by ID: its outcomes name the second alone", async () => {
+    const fake = fakeEngine();
+    await fake.engine.run("root");
+    fake.create(fake.current());
+    await fake.engine.run("root");
+    fake.create(fake.current());
+
+    const outcomes = await fake.engine.cleanup();
+
+    expect([outcomes.map((outcome) => outcome.id), fake.log.filter((line) => line.includes("id1"))]).toEqual([["id2"], ["remove id1"]]);
 });
 
 // The dev container's run arguments as the engine gets them, under controlled knobs (the port and PODMAN_RUN_ARGS,

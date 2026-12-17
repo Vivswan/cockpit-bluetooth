@@ -25,6 +25,8 @@ export interface Record {
     running: boolean;
     /** the engine's word on it was "stopped" (there, not running); with `exists`, the driver owes it a removal by ID */
     saidStopped: boolean;
+    /** a removal by ID succeeded (before a later run, or a reclaim): the real binding records it, and names the container no more */
+    removedById: boolean;
     alive: boolean;
     lost: boolean;
     readyAnswered: boolean;
@@ -58,6 +60,7 @@ function newRecord(id: string): Record {
         exists: false,
         running: false,
         saidStopped: false,
+        removedById: false,
         alive: true,
         lost: false,
         readyAnswered: false,
@@ -92,6 +95,32 @@ interface Cleanup {
     removalFails: { [id: string]: string };
 }
 
+/** The containers still owed a removal: created, and not yet removed by ID; what run(), cleanup() and owned() act on, as the real binding's ownedBy. */
+function ownedRecords(records: Record[]): Record[] {
+    return records.filter((candidate) => candidate.created && !candidate.removedById);
+}
+
+/**
+ * The removals before a run, each an awaited command, as the real engine does: the containers still owed one go by ID;
+ * one removed before an earlier restart is asked nothing again. A removal set to fail throws, as the real binding's does.
+ */
+async function removePrevious(records: Record[], log: string[], cleanup: Cleanup): Promise<void> {
+    for (const previous of ownedRecords(records)) {
+        await Promise.resolve();
+        log.push(`remove ${previous.id}`);
+        const failure = cleanup.removalFails[previous.id];
+        if (failure !== undefined) {
+            throw new Error(failure);
+        }
+        if (previous.exists) {
+            previous.exists = false;
+            previous.running = false;
+            cleanup.removed.push(previous.id);
+        }
+        previous.removedById = true;
+    }
+}
+
 function engineOver(records: Record[], wire: Wire, log: string[], cleanup: Cleanup): ContainerEngine {
     const byId = (id: string): Record => {
         const found = records.find((record) => record.id === id);
@@ -105,20 +134,7 @@ function engineOver(records: Record[], wire: Wire, log: string[], cleanup: Clean
 
     return {
         async run(user) {
-            // the previous run's containers go by ID before the next starts, each an awaited command, as the real engine does
-            for (const previous of records.filter((candidate) => candidate.created)) {
-                await Promise.resolve();
-                log.push(`remove ${previous.id}`);
-                const failure = cleanup.removalFails[previous.id];
-                if (failure !== undefined) {
-                    throw new Error(failure);
-                }
-                if (previous.exists) {
-                    previous.exists = false;
-                    previous.running = false;
-                    cleanup.removed.push(previous.id);
-                }
-            }
+            await removePrevious(records, log, cleanup);
             log.push(`run ${user}`);
             const record = newRecord(`id${records.length + 1}`);
             records.push(record);
@@ -162,7 +178,7 @@ function engineOver(records: Record[], wire: Wire, log: string[], cleanup: Clean
             cleanup.calls += 1;
             log.push("cleanup");
             const outcomes: CleanupOutcome[] = [];
-            for (const record of records.filter((candidate) => candidate.created)) {
+            for (const record of ownedRecords(records)) {
                 const failure = cleanup.failures[record.id];
                 if (failure === undefined && record.exists) {
                     record.exists = false;
@@ -175,7 +191,7 @@ function engineOver(records: Record[], wire: Wire, log: string[], cleanup: Clean
             return outcomes;
         },
         owned() {
-            return records.filter((candidate) => candidate.created).map((record) => record.id);
+            return ownedRecords(records).map((record) => record.id);
         },
     };
 }
@@ -303,6 +319,7 @@ function answers(wire: Wire) {
             settle(record, () => {
                 record.exists = false;
                 record.running = false;
+                record.removedById = true;
                 record.reclaim?.resolve();
             }),
         reclaimFailed: (record: Record, error: Error) =>

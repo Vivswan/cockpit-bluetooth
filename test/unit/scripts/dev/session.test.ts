@@ -381,6 +381,31 @@ test("a panel command that outlasts the deadline is sent its abort and named, an
     expect(reports).toEqual(["the shutdown passed 0.05 s: no client left to kill; 1 panel command(s) aborted (sh /world.sh); the removal by ID of id1 did not run"]);
 });
 
+// A restart removed the first container by ID before the second spawned: the deadline's line names the second alone,
+// since the first's removal completed and nothing owes it another.
+test("the deadline line excludes completed removals by ID: a restart's first container is not among the containers it names", async () => {
+    const fake = fakeEngine();
+    const { session, reports } = sessionOver(fake, 50);
+    const first = await up(fake, session.harness);
+    const restarted = session.harness.stop().then(() => session.harness.start("root"));
+    await flush();
+    fake.stopOk(first);
+    await flush();
+    fake.die(first, 0);
+    await flush();
+    const second = fake.current();
+    fake.create(second);
+    fake.answer(second);
+    await restarted;
+    expect(fake.log).toEqual(["run root", "ready?", "stop id1", "remove id1", "run root", "ready?"]);
+
+    // the shutdown's stop goes unanswered: the deadline passes with the removal by ID unrun
+    const code = session.begin();
+
+    expect([await code, fake.cleanup.calls]).toEqual([1, 0]);
+    expect(reports).toEqual([passedBefore("SIGKILL requested for the container's client", "id2")]);
+});
+
 test.each([
     ["a stop the engine never answers", (_fake: Fake, _record: Container) => undefined, "stop id1"],
     [

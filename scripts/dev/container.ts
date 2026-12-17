@@ -67,10 +67,14 @@ export interface ContainerEngine {
     /** Stops and removes the container by ID, whatever its state; rejects when the engine refused. */
     reclaim(id: string): Promise<void>;
 
-    /** The end of the session: every container this engine ran removed by force, by ID; what each removal and the presence check after it said. */
+    /** The end of the session: every container still owed a removal removed by force, by ID; what each removal and the presence check after it said. */
     cleanup(): Promise<CleanupOutcome[]>;
 
-    /** What the end's removal takes: every container this engine ran, by ID, or by its cidfile when the ID could not be read; named when the deadline leaves the removal unrun. */
+    /**
+     * What the end's removal would take: the containers still owed one, each by ID, or by its cidfile when the ID could
+     * not be read; named when the deadline leaves the removal unrun. One removed before a restart is neither removed
+     * again nor confirmed absent.
+     */
     owned(): readonly string[];
 }
 
@@ -436,64 +440,104 @@ export function devRunArguments(binding: PodmanBinding, user: SessionUser, run: 
     return runArgs({ name: run.name, cidfile: run.cidfile, user, volumes, env, labels }, image, knobs);
 }
 
-/** One spawn of the session's engine: its cidfile, and its ID once observed, kept from then on whatever becomes of the file. */
-interface Spawn {
-    readonly cidfile: string;
-    id: string | undefined;
-}
+/** One spawn of the session's engine, by its cidfile: unresolved while no ID was read from the file, identified once one was (kept whatever becomes of the file), removed once a removal by that ID completed. */
+type Spawn =
+    | { readonly cidfile: string; readonly state: "unresolved" }
+    | { readonly cidfile: string; readonly state: "identified"; readonly id: string }
+    | { readonly cidfile: string; readonly state: "removed"; readonly id: string };
 
 /**
- * The IDs of every container the engine ran: those observed already, and those read now from the cidfiles of the
- * spawns still unresolved (an ID read is kept); an unresolved one whose cidfile cannot be read is named as such.
- * A stopped container stays until the next run or the end removes it by ID: the Stop row adds no removal of its own.
+ * The containers still owed a removal: the IDs identified already, and those read now from the cidfiles of the spawns
+ * still unresolved (a spawn so identified stays so); an unresolved one whose cidfile cannot be read is named by the
+ * file. A stopped container stays owed until the next run or the end removes it by ID: the Stop row adds no removal
+ * of its own. A spawn whose removal by ID completed (before a later run, or by a reclaim) is owed nothing and named
+ * nowhere.
  */
 function ownedBy(spawns: Spawn[]): { ids: string[]; unreadable: CleanupOutcome[] } {
     const ids: string[] = [];
     const unreadable: CleanupOutcome[] = [];
-    for (const spawn of spawns) {
-        if (spawn.id === undefined) {
-            try {
-                const id = idIn(spawn.cidfile);
-                spawn.id = id === "" ? undefined : id;
-            } catch (error) {
-                unreadable.push({ id: spawn.cidfile, removal: describe(error), presence: { failure: "its ID is unknown" } });
-            }
+    for (const [index, spawn] of spawns.entries()) {
+        if (spawn.state === "removed") {
+            continue;
         }
 
-        if (spawn.id !== undefined) {
+        if (spawn.state === "identified") {
             ids.push(spawn.id);
+            continue;
+        }
+
+        try {
+            const id = idIn(spawn.cidfile);
+            if (id !== "") {
+                spawns[index] = { cidfile: spawn.cidfile, state: "identified", id };
+                ids.push(id);
+            }
+        } catch (error) {
+            unreadable.push({ id: spawn.cidfile, removal: describe(error), presence: { failure: "its ID is unknown" } });
         }
     }
 
     return { ids, unreadable };
 }
 
+/** The spawns of one binding and what is owed for them: the removal targets now, a fresh spawn's cidfile, a spawn's ID once observed, and a removal by ID that completed. */
+function ownershipOf(engine: Engine, scratch: string, signal: AbortSignal) {
+    const spawns: Spawn[] = [];
+
+    return {
+        owned: (): { ids: string[]; unreadable: CleanupOutcome[] } => ownedBy(spawns),
+        /** a fresh cidfile per spawn (Docker refuses one that exists; podman truncates it); its spawn is unresolved until the file reads an ID */
+        spawn(): string {
+            const cidfile = `${scratch}/container-${spawns.length + 1}.cid`;
+            spawns.push({ cidfile, state: "unresolved" });
+
+            return cidfile;
+        },
+        /** the ID the engine wrote for the spawn of `cidfile`, kept from now on whatever becomes of the file */
+        identified(cidfile: string, id: string): void {
+            const index = spawns.findIndex((candidate) => candidate.cidfile === cidfile);
+            const spawn = spawns[index];
+            if (spawn?.state === "unresolved") {
+                spawns[index] = { cidfile, state: "identified", id };
+            }
+        },
+        /** the removal by ID: one that completed (the container removed, or the engine no longer had it) ends the spawn's ownership; one refused leaves it owed */
+        async remove(id: string): Promise<void> {
+            await removeById(engine, id, signal);
+            for (const [index, spawn] of spawns.entries()) {
+                if (spawn.state === "identified" && spawn.id === id) {
+                    spawns[index] = { ...spawn, state: "removed" };
+                }
+            }
+        },
+    };
+}
+
 /**
- * The engine bound to the developer session's containers. Every container this engine ran is removed by ID before
- * the next run and at the end of the session (the normal, SIGINT and SIGTERM paths alike); what an earlier session
- * left for this harness port, the preflight removes by ID before anything starts.
+ * The engine bound to the developer session's containers. Every container this engine ran is removed by ID once:
+ * before the next run, by a reclaim, or at the end of the session (the normal, SIGINT and SIGTERM paths alike), and a
+ * completed removal ends its ownership. What an earlier session left for this harness port, the preflight removes by
+ * ID before anything starts.
  */
 export function containerEngine(binding: PodmanBinding): ContainerEngine {
     const { engine, name, onLine, scratch, signal } = binding;
     // podman's --ignore keeps a container that already left out of stderr; docker has no such flag.
     const ignore = engine === "podman" ? ["--ignore"] : [];
-    const spawns: Spawn[] = [];
-    const owned = (): { ids: string[]; unreadable: CleanupOutcome[] } => ownedBy(spawns);
+    const spawns = ownershipOf(engine, scratch, signal);
 
     return {
         run(user) {
-            // the previous run's containers go first, by ID, and a removal that fails fails the start: a session never
-            // relies on --rm (the run arguments may have eaten it), and the end-of-session removal confirms; one whose
-            // ID cannot be known cannot be removed, so nothing spawns over it
-            const { ids, unreadable } = owned();
+            // the containers still owed a removal go first, by ID, and a removal that fails fails the start: a session never
+            // relies on --rm (the run arguments may have eaten it); one removed before a restart is neither removed again nor
+            // confirmed absent at the end; one whose ID cannot be known cannot be removed, so nothing spawns over it
+            const { ids, unreadable } = spawns.owned();
             if (unreadable.length > 0) {
                 return Promise.reject(new Error(`a previous container's ID could not be read: ${unreadable.map((outcome) => `${outcome.id}: ${outcome.removal}`).join("; ")}`));
             }
 
-            return removeThenSpawn(ids, (id) => removeById(engine, id, signal), () => {
-                // a fresh cidfile per spawn: the engine refuses one that exists; a fresh name, since a stopped namesake may still be there
-                const cidfile = `${scratch}/container-${spawns.length + 1}.cid`;
-                spawns.push({ cidfile, id: undefined });
+            return removeThenSpawn(ids, spawns.remove, () => {
+                // a fresh name, since a stopped namesake may still be there
+                const cidfile = spawns.spawn();
                 const run = { name: `${name}-${randomBytes(4).toString("hex")}`, cidfile };
                 // The one child in the terminal's process group: its Ctrl-C reaches podman, and podman passes it on. Under
                 // the session's signal: refused once it fired (the removals before it may have ended at the deadline, a
@@ -510,9 +554,8 @@ export function containerEngine(binding: PodmanBinding): ContainerEngine {
         },
         created(child) {
             return awaitCreation(child).then((id) => {
-                const spawn = spawns.find((candidate) => candidate.cidfile === child.cidfile);
-                if (spawn !== undefined && id !== undefined) {
-                    spawn.id = id;
+                if (id !== undefined) {
+                    spawns.identified(child.cidfile, id);
                 }
 
                 return id;
@@ -537,18 +580,18 @@ export function containerEngine(binding: PodmanBinding): ContainerEngine {
             return inspected.stdout === "running" ? "running" : "stopped";
         },
         async reclaim(id) {
-            await removeById(engine, id, signal);
+            await spawns.remove(id);
         },
         async cleanup() {
             // under the session's one signal: at the deadline its commands are aborted, and the session awaits nothing more of it
-            const { ids, unreadable } = owned();
+            const { ids, unreadable } = spawns.owned();
             const outcomes = await cleanupContainers(engine, ids, (argv) => runDetached(argv, signal));
 
             return [...outcomes, ...unreadable];
         },
 
         owned() {
-            const { ids, unreadable } = owned();
+            const { ids, unreadable } = spawns.owned();
 
             return [...ids, ...unreadable.map((outcome) => `${outcome.id} (ID unreadable)`)];
         },
