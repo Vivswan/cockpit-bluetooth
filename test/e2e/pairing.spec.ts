@@ -13,12 +13,12 @@ import type { Peer } from "../harness/nixos-vm/knobs";
 import {
     answerHere,
     anyPairingDialog,
-    type BluezMock,
-    deviceRow,
     devicePath,
+    deviceRow,
     expect,
     expectAccessible,
     lane,
+    methodCallCount,
     pageFrame,
     pairingDialog,
     skipOnReal,
@@ -176,11 +176,6 @@ function lastAgentReply(mock: { property: (path: string, iface: string, name: st
     return mock.property(MANAGER, BLUEZ_MOCK, "LastAgentReply");
 }
 
-/** How many times the fake saw a method on an object. */
-function calls(mock: BluezMock, path: string, method: string): number {
-    return mock.methodCalls(path, method).length;
-}
-
 test.beforeAll(({ mock }) => {
     // the fake's seeds; the VM lane has the peer alone
     if (lane.real) return;
@@ -202,7 +197,7 @@ test("the page loads, the helper is ready, and no agent is registered yet", asyn
     await expect(answerHere(page)).toBeEnabled();
     await expect(answerHere(page)).not.toBeChecked();
     await expectAccessible(page);
-    expect(calls(mock, MANAGER, "RegisterAgent")).toBe(0);
+    expect(methodCallCount(mock, MANAGER, "RegisterAgent")).toBe(0);
 });
 
 test("our Pair registers the agent for its duration, asks to confirm the passkey, and pairs on Confirm", async ({
@@ -221,15 +216,15 @@ test("our Pair registers the agent for its duration, asks to confirm the passkey
     await expect(confirm).toContainText(PHONE.address);
     await expect(confirm).toContainText(ADAPTER_ALIAS);
     await expectAccessible(page);
-    expect(calls(mock, MANAGER, "RegisterAgent")).toBe(1);
-    expect(calls(mock, MANAGER, "UnregisterAgent")).toBe(0);
+    expect(methodCallCount(mock, MANAGER, "RegisterAgent")).toBe(1);
+    expect(methodCallCount(mock, MANAGER, "UnregisterAgent")).toBe(0);
     await confirm.locator('[data-action="confirm"]').click();
 
     await expect(deviceRow(page, PHONE.address)).toHaveAttribute("data-paired", "true");
     await expect(notice(page, "success", `${PHONE.alias} paired.`)).toBeVisible();
     expect(lastAgentReply(mock)).toBe('s "RequestConfirmation:ok"');
-    await expect.poll(() => calls(mock, MANAGER, "UnregisterAgent")).toBe(1);
-    expect(calls(mock, MANAGER, "RequestDefaultAgent")).toBe(0);
+    await expect.poll(() => methodCallCount(mock, MANAGER, "UnregisterAgent")).toBe(1);
+    expect(methodCallCount(mock, MANAGER, "RequestDefaultAgent")).toBe(0);
 });
 
 test("Reject answers Rejected and the page says the request was rejected", async ({ page, mock }) => {
@@ -275,7 +270,7 @@ test("Cancel on our own prompt sends CancelPairing once and ends quietly", async
     await expect(progress(page, SPEAKER.address)).toHaveCount(0);
     await expect(notices(page, "danger")).toHaveCount(0);
     await expect(deviceRow(page, SPEAKER.address)).toHaveAttribute("data-paired", "false");
-    expect(calls(mock, devicePath(SPEAKER.address), "CancelPairing")).toBe(1);
+    expect(methodCallCount(mock, devicePath(SPEAKER.address), "CancelPairing")).toBe(1);
 });
 
 test("a stored pin behaviour asks for the PIN on every Pair, and pairs on 0000 only", async ({ page, mock }) => {
@@ -346,7 +341,7 @@ test("once the device is paired, the prompt and the toast only wait for the fini
     await expect(anyPairingDialog(page)).toHaveCount(0);
     await expect(notice(page, "success", `${SPEAKER.alias} paired.`)).toBeVisible();
     await expect(deviceRow(page, SPEAKER.address)).toHaveAttribute("data-paired", "true");
-    expect(calls(mock, devicePath(SPEAKER.address), "CancelPairing")).toBe(1);
+    expect(methodCallCount(mock, devicePath(SPEAKER.address), "CancelPairing")).toBe(1);
 });
 
 test("Answer pairing requests here registers the agent as default, and an incoming request then prompts", async ({
@@ -354,15 +349,15 @@ test("Answer pairing requests here registers the agent as default, and an incomi
     mock,
 }) => {
     skipOnReal("SimulateRequestAuthorization and dbusmock's call counts are the fake's");
-    const registrations = calls(mock, MANAGER, "RegisterAgent");
+    const registrations = methodCallCount(mock, MANAGER, "RegisterAgent");
 
     // a controlled switch: checked while the claim is on its way, enabled again once the helper answers, so click
     // and wait rather than check()
     await toggleOf(answerHere(page)).click();
     await expect(answerHere(page)).toBeChecked();
     await expect(answerHere(page)).toBeEnabled();
-    expect(calls(mock, MANAGER, "RegisterAgent")).toBe(registrations + 1);
-    expect(calls(mock, MANAGER, "RequestDefaultAgent")).toBe(1);
+    expect(methodCallCount(mock, MANAGER, "RegisterAgent")).toBe(registrations + 1);
+    expect(methodCallCount(mock, MANAGER, "RequestDefaultAgent")).toBe(1);
 
     mock.harness("SimulateRequestAuthorization", "s", devicePath(HEADSET.address));
 
@@ -395,16 +390,16 @@ test("a display passkey updates in the same prompt, and Cancel from bluetoothd e
 
 test("turning the switch off unregisters the agent, which has nothing else to do", async ({ page, mock }) => {
     skipOnReal("dbusmock's call counts are the fake's");
-    const registrations = calls(mock, MANAGER, "RegisterAgent");
-    const removals = calls(mock, MANAGER, "UnregisterAgent");
+    const registrations = methodCallCount(mock, MANAGER, "RegisterAgent");
+    const removals = methodCallCount(mock, MANAGER, "UnregisterAgent");
 
     await toggleOf(answerHere(page)).click();
 
     await expect(answerHere(page)).not.toBeChecked();
     await expect(answerHere(page)).toBeEnabled();
-    expect(calls(mock, MANAGER, "UnregisterAgent")).toBe(removals + 1);
-    expect(calls(mock, MANAGER, "RegisterAgent")).toBe(registrations);
-    expect(calls(mock, MANAGER, "RequestDefaultAgent")).toBe(1);
+    expect(methodCallCount(mock, MANAGER, "UnregisterAgent")).toBe(removals + 1);
+    expect(methodCallCount(mock, MANAGER, "RegisterAgent")).toBe(registrations);
+    expect(methodCallCount(mock, MANAGER, "RequestDefaultAgent")).toBe(1);
 });
 
 test("hiding the page gives the opt-in up; showing it again does not take it back", async ({ page, mock }) => {
@@ -412,17 +407,17 @@ test("hiding the page gives the opt-in up; showing it again does not take it bac
     await toggleOf(answerHere(page)).click();
     await expect(answerHere(page)).toBeChecked();
     await expect(answerHere(page)).toBeEnabled();
-    const removals = calls(mock, MANAGER, "UnregisterAgent");
+    const removals = methodCallCount(mock, MANAGER, "UnregisterAgent");
 
     await setHidden(page, true);
 
     await expect(answerHere(page)).not.toBeChecked();
-    await expect.poll(() => calls(mock, MANAGER, "UnregisterAgent")).toBe(removals + 1);
+    await expect.poll(() => methodCallCount(mock, MANAGER, "UnregisterAgent")).toBe(removals + 1);
 
     await setHidden(page, false);
     await expect(answerHere(page)).toBeEnabled();
     await expect(answerHere(page)).not.toBeChecked();
-    expect(calls(mock, MANAGER, "RequestDefaultAgent")).toBe(2);
+    expect(methodCallCount(mock, MANAGER, "RequestDefaultAgent")).toBe(2);
 });
 
 test("a release from bluetoothd turns the switch off with a word, and it can be turned on again", async ({
@@ -443,7 +438,7 @@ test("a release from bluetoothd turns the switch off with a word, and it can be 
     await toggleOf(answerHere(page)).click();
     await expect(answerHere(page)).toBeChecked();
     await expect(answerHere(page)).toBeEnabled();
-    expect(calls(mock, MANAGER, "RequestDefaultAgent")).toBe(4);
+    expect(methodCallCount(mock, MANAGER, "RequestDefaultAgent")).toBe(4);
 });
 
 test("a helper that dies leaves the page in the failed state; the retry starts fresh, opt-in off", async ({ page }) => {

@@ -1,14 +1,21 @@
 // What drifts silently: a reply standing in for BlueZ's Discovering, or a power event standing in for a reply. A start
 // BlueZ answered but never acted on is retried at each grace boundary, then given up with one notice and one stop; a
-// start that timed out and took effect later is still stopped at the deadline; a power cycle changes nothing about
-// what we asked for, and a scan that ran earns a fresh budget; a reply for a call that is not the one out is dropped,
-// and a reply for a call whose intent moved on records BlueZ's fact (our client gone after an ok stop) but is judged
-// no further; a stop that failed is tried again after a grace, three times, and a stop the page issued by itself
-// tells the user nothing; another application's scan is joined without a call and never stopped; leaving and
-// removal release what we asked for; a swap moves starts with no issuer to the next client, and every call goes
-// through the existing issuer until it is released; a closed client leaves nothing to stop, and a start
-// it took with it counts as an attempt; an unchanged observation keeps the state object; an entry that waits for
-// nothing is never a bare intent.
+// start that timed out and took effect later is still stopped at the deadline; the power going ends what we asked for
+// and releases what BlueZ held of ours, nothing starts when it returns, and a Scan while the adapter is off is
+// refused; a scan that ran earns a fresh budget; a reply for a call that is not the one out is dropped, and a reply
+// for a call whose intent moved on records BlueZ's fact (our client gone after an ok stop) but is judged no further;
+// a stop that failed is tried again after a grace, three times, and a stop the page issued by itself tells the user
+// nothing; another application's scan is joined without a call and never stopped; leaving releases what we asked
+// for, and removal drops everything of the path's but a call still out, kept until its reply, so a replacement
+// adapter inherits no client, error or deadline of ours; a swap moves starts with no issuer to the next client, and
+// every call goes through the existing issuer until it is released; a closed client leaves nothing to stop, and a
+// start it took with it counts as an attempt; an unchanged observation keeps the state object; a live intent always
+// holds a call, a grace or its deadline; a scan of ours whose stop BlueZ refused, failed or paced stays ours on the
+// bar, without a countdown; an ok stop settles for one changed observation or tick, since bluetoothd answers it before
+// it announces Discovering false, a same-valued observation leaves it settling, and a call that outlived its entry
+// settles nothing on a replacement; the BlueZ store gone (no owner) ends every intent and releases every issuer with
+// no call, lost (its channel) ends every intent and keeps each issuer until a cleanup stop releases it; and the bar is
+// idle while the adapter is off, whatever Discovering says.
 import { describe, expect, test } from "bun:test";
 
 import {
@@ -18,6 +25,7 @@ import {
     MAX_STOPS,
     type Outcome,
     SCAN_DURATION_MS,
+    type ScanEffect,
     type ScanEvent,
     type ScanState,
     type Seen,
@@ -29,6 +37,8 @@ import {
 import type { ObjectPath } from "../../../src/bluez/types";
 
 const HCI0 = "/org/bluez/hci0" as ObjectPath;
+/** The unique name of the bluetoothd every observation is read under, unless a row names another. */
+const OWNER = ":1.5";
 const ERROR = { sentence: "x", tier: "try-again", detail: "x" } as const;
 const OK: Outcome = { result: "ok" };
 const FAILED: Outcome = { result: "failed", error: ERROR };
@@ -42,11 +52,14 @@ const START = (id: number, sender = 0) => ({ effect: "start", id, adapter: HCI0,
 const STOP = (id: number, sender = 0) => ({ effect: "stop", id, adapter: HCI0, sender }) as const;
 const SWAP = (now: number): ScanEvent => ({ type: "client-swap", now });
 const CLOSE = (sender: number, now: number): ScanEvent => ({ type: "client-close", sender, now });
-const seen = (discovering: boolean, now = 0, powered = true): ScanEvent => ({
+const LOST = (now: number): ScanEvent => ({ type: "bluez-lost", now });
+const GONE = (now: number): ScanEvent => ({ type: "bluez-gone", now });
+const seen = (discovering: boolean, now = 0, powered = true, owner = OWNER): ScanEvent => ({
     type: "adapter-changed",
     adapter: HCI0,
     discovering,
     powered,
+    owner,
     now,
 });
 const want = (desired: boolean, now = 0): ScanEvent => ({ type: "desired-changed", adapter: HCI0, desired, now });
@@ -80,6 +93,8 @@ const display = (state: ScanState, at: Seen, now = 0) => scanDisplay(entry(state
 const STARTED = run([seen(false), want(true), reply(0, OK)]).state;
 /** Our scan, observed running: Discovering seen at 0, deadline at SCAN_DURATION_MS; one call made. */
 const RUNNING = run([seen(true)], STARTED).state;
+/** The running scan after its read channel failed: the intent over, nothing sent, the issuer retained. */
+const LOST_RUNNING = run([{ type: "bluez-lost", now: 100 }], RUNNING).state;
 
 describe("apply: our scan", () => {
     test("Scan starts once; Discovering, not the reply, shows it; the deadline stops it", () => {
@@ -137,7 +152,7 @@ describe("apply: our scan", () => {
     test("a start that timed out and took effect later is still stopped, at the deadline and not before", () => {
         const late = run([seen(false), want(true, 0), reply(0, FAILED, 15000), seen(true, 15100)]);
         expect(late.effects).toEqual([START(0)]);
-        expect(entry(late.state)).toMatchObject({ desired: true, lastError: null, issuer: 0 });
+        expect(entry(late.state)).toMatchObject({ desired: true, lastError: null, issuer: { sender: 0 } });
         expect(run([tick(15100 + SCAN_DURATION_MS - 1)], late.state).effects).toEqual([]);
         const ended = run([tick(15100 + SCAN_DURATION_MS)], late.state);
         expect(ended.effects).toEqual([STOP(1)]);
@@ -163,16 +178,16 @@ describe("apply: our scan", () => {
     });
 });
 
-describe("apply: power and stale replies", () => {
-    test("a scan that ran earns a fresh budget: after a power cycle the intent starts again", () => {
+describe("apply: budgets", () => {
+    test("a scan that ran earns a fresh budget: once Discovering falls the intent starts again", () => {
         const events: ScanEvent[] = [seen(false), want(true, 0), reply(0, FAILED, 0), tick(GRACE_MS)];
         events.push(reply(1, FAILED, GRACE_MS), tick(2 * GRACE_MS), reply(2, OK, 2 * GRACE_MS));
         const third = run(events);
         expect(third.effects).toEqual([START(0), START(1), START(2)]);
         const ran = run([seen(true, 7000)], third.state);
         expect(entry(ran.state)).toMatchObject({ starts: 0, graceUntil: null, desired: true });
-        const cycled = run([seen(false, 8000, false), seen(false, 9000, true)], ran.state);
-        expect(cycled.effects).toEqual([START(3)]);
+        const fallen = run([seen(false, 8000)], ran.state);
+        expect(fallen.effects).toEqual([START(3)]);
     });
 
     test("a start answered after Discovering already met the intent costs the next gap nothing", () => {
@@ -186,29 +201,52 @@ describe("apply: power and stale replies", () => {
         );
         expect(spent.effects).toEqual([START(2), START(3)]);
     });
+});
 
-    test("a power cycle changes nothing about what we asked, and what we asked for is stopped whatever Discovering says", () => {
-        const cycled = run([seen(false), want(true, 0), seen(false, 10, false), seen(false, 20)]);
-        expect(cycled.effects).toEqual([START(0)]);
-        expect(entry(cycled.state)).toMatchObject({ desired: true, issuer: 0 });
-        const landed = run([reply(0, OK, 30), seen(true, 40)], cycled.state);
-        expect(display(landed.state, ON, 40)).toMatchObject({ kind: "scanning", ours: true });
-        expect(run([tick(40 + SCAN_DURATION_MS)], landed.state).effects).toEqual([STOP(1)]);
+describe("apply: the power going", () => {
+    test("the power going ends the intent and releases the issuer: nothing starts when it returns, no notice, no stop", () => {
+        // under the running scan: the bar goes idle, and the power's return and the old deadline bring nothing
+        const dark = run([seen(false, 100, false)], RUNNING);
+        expect(dark.effects).toEqual([]);
+        expect(entry(dark.state)).toMatchObject({ desired: false, issuer: null, deadline: null, lastError: null });
+        expect(display(dark.state, DARK, 100)).toEqual({ kind: "idle" });
+        // the outside power-off shows Powered false a snapshot before Discovering follows: idle already, not theirs
+        expect(display(RUNNING, { discovering: true, powered: false }, 100)).toEqual({ kind: "idle" });
+        const back = run([seen(false, 200), tick(SCAN_DURATION_MS)], dark.state);
+        expect(back.effects).toEqual([]);
+        expect(display(back.state, OFF, SCAN_DURATION_MS)).toEqual({ kind: "idle" });
 
-        // Stop pressed while the adapter is off: the start we sent is released as soon as its reply frees the slot
-        const off = run([seen(false), want(true, 0), seen(false, 10, false), want(false, 15)]);
-        expect(off.effects).toEqual([START(0)]);
-        expect(run([reply(0, OK, 25)], off.state).effects).toEqual([STOP(1)]);
+        // with the start out: its reply is judged no further, a Stop meanwhile has nothing to stop, and a second
+        // observation of the dark adapter keeps the state object
+        const pending = run([seen(false), want(true, 0), seen(false, 8, false), want(false, 9)]);
+        expect(pending.effects).toEqual([START(0)]);
+        expect(entry(pending.state)).toMatchObject({ desired: false, issuer: null, inFlight: { status: "stale" } });
+        expect(display(pending.state, DARK, 9)).toEqual({ kind: "idle" });
+        expect(apply(pending.state, seen(false, 9, false)).state).toBe(pending.state);
+        for (const outcome of [OK, NOT_READY, FAILED]) {
+            const answered = run([reply(0, outcome, 10), seen(false, 20)], pending.state);
+            expect(answered.effects).toEqual([]);
+            expect(entry(answered.state)).toMatchObject({ issuer: null, inFlight: null, graceUntil: null });
+            expect(entry(answered.state)?.lastError).toBeNull();
+        }
+
+        // in the last start's grace: the power takes the scan without the give-up notice
+        const spent = run([seen(false), want(true, 0), reply(0, OK, 0), tick(GRACE_MS), reply(1, OK, GRACE_MS)]);
+        const last = run([tick(2 * GRACE_MS), reply(2, OK, 2 * GRACE_MS)], spent.state);
+        expect(last.effects).toEqual([START(2)]);
+        const taken = run([seen(false, 2 * GRACE_MS + 10, false), tick(3 * GRACE_MS)], last.state);
+        expect(taken.effects).toEqual([]);
+        expect(entry(taken.state)).toMatchObject({ desired: false, issuer: null, lastError: null });
+
+        // a Scan while the adapter is off is refused: nothing waits for the power
+        const refused = run([seen(false, 0, false), want(true, 5), seen(false, 10)]);
+        expect(refused.effects).toEqual([]);
+        expect(entry(refused.state)).toMatchObject({ desired: false, powered: true });
+        expect(display(refused.state, OFF, 10)).toEqual({ kind: "idle" });
     });
+});
 
-    test("the bar says starting with a start out or a grace pending, also with the adapter off", () => {
-        const starting = run([seen(false), want(true, 0), seen(false, 8, false)]);
-        expect(display(starting.state, DARK, 9)).toEqual({ kind: "starting" });
-        const held = run([reply(0, NOT_READY, 10)], starting.state);
-        expect(entry(held.state)?.graceUntil).toBe(10 + GRACE_MS);
-        expect(display(held.state, DARK, 11)).toEqual({ kind: "starting" });
-    });
-
+describe("apply: stale replies", () => {
     test("a reply from an earlier intent only frees the slot", () => {
         const renewed = run([seen(false), want(true, 0), want(true, 30)]);
         expect(renewed.effects).toEqual([START(0)]);
@@ -223,22 +261,17 @@ describe("apply: power and stale replies", () => {
         const answered = apply(pending.state, reply(1, OK, 130));
         expect(answered.effects).toEqual([START(2)]);
         expect(entry(answered.state)?.inFlight).toMatchObject({ kind: "start", id: 2 });
-
-        // with no start able to follow, the fact shows by itself
-        const dark = run([want(false, 100), seen(false, 110, false), want(true, 120), reply(1, OK, 130)], RUNNING);
-        expect(dark.effects).toEqual([STOP(1)]);
-        expect(entry(dark.state)).toMatchObject({ issuer: null, desired: true, inFlight: null });
     });
 });
 
 describe("apply: NotReady", () => {
-    test("NotReady keeps the intent and no start goes out while the adapter is off", () => {
+    test("NotReady then the power going: the grace ends with the intent, and nothing starts when the power returns", () => {
         const refused = run([seen(false), want(true, 0), reply(0, NOT_READY, 10), seen(false, 20, false)]);
         expect(refused.effects).toEqual([START(0)]);
-        expect(entry(refused.state)).toMatchObject({ desired: true, lastError: { call: "start", error: ERROR } });
-        expect(run([tick(10 + GRACE_MS), tick(10 + 2 * GRACE_MS)], refused.state).effects).toEqual([]);
-        expect(display(refused.state, DARK)).toEqual({ kind: "idle" });
-        expect(run([seen(false, 5000)], refused.state).effects).toEqual([START(1)]);
+        expect(entry(refused.state)).toMatchObject({ desired: false, issuer: null, graceUntil: null, lastError: null });
+        expect(display(refused.state, DARK, 21)).toEqual({ kind: "idle" });
+        const later = [tick(10 + GRACE_MS), seen(false, 5000), tick(5000 + GRACE_MS)];
+        expect(run(later, refused.state).effects).toEqual([]);
     });
 
     test("NotReady while Powered reads true is an attempt each time, with a grace before each, then the notice", () => {
@@ -265,7 +298,7 @@ describe("apply: NotReady", () => {
         expect(entry(held.state)).toMatchObject({ desired: true, issuer: null, graceUntil: GRACE_MS });
         const retried = run([tick(GRACE_MS)], held.state);
         expect(retried.effects).toEqual([START(1, 1)]);
-        expect(entry(retried.state)?.issuer).toBe(1);
+        expect(entry(retried.state)?.issuer?.sender).toBe(1);
     });
 });
 
@@ -286,7 +319,7 @@ describe("apply: refusals and stops", () => {
         // access gained: the next Scan goes through the new client, not the refused one
         const regained = run([SWAP(10), want(true, 20)], denied.state);
         expect(regained.effects).toEqual([START(1, 1)]);
-        expect(entry(regained.state)).toMatchObject({ desired: true, issuer: 1, lastError: null });
+        expect(entry(regained.state)).toMatchObject({ desired: true, issuer: { sender: 1 }, lastError: null });
         // a stale refusal is the same fact
         const stale = run([seen(false), want(true, 0), want(false, 5), reply(0, DENIED, 10)]);
         expect(stale.effects).toEqual([START(0)]);
@@ -297,19 +330,26 @@ describe("apply: refusals and stops", () => {
         const flap = [seen(false, 20000), seen(true, 20100)];
         const refused = run([want(false, 100), reply(1, DENIED, 100), tick(100 + GRACE_MS), ...flap], RUNNING);
         expect(refused.effects).toEqual([STOP(1)]);
-        expect(display(refused.state, ON)).toEqual({ kind: "scanning", ours: false });
+        // our client may still be registered: the scan stays ours on the bar, with no countdown to show
+        expect(display(refused.state, ON)).toEqual({ kind: "scanning", ours: true, secondsLeft: null });
         expect(entry(refused.state)?.lastError).toMatchObject({ call: "stop", error: ERROR, final: true });
         expect(run([want(false, 30000)], refused.state).effects).toEqual([STOP(2)]);
 
         for (const outcome of [FAILED, NOT_READY]) {
             let step = run([want(false, 100), reply(1, outcome, 100)], RUNNING);
             expect(step.effects).toEqual([STOP(1)]);
-            expect(entry(step.state)).toMatchObject({ issuer: 0, lastError: { call: "stop", final: false } });
+            expect(entry(step.state)).toMatchObject({
+                issuer: { sender: 0 },
+                lastError: { call: "stop", final: false },
+            });
+            // between the failure and the retry the scan is still ours on the bar, with no countdown
+            expect(display(step.state, ON, 100)).toEqual({ kind: "scanning", ours: true, secondsLeft: null });
             for (let n = 1; n < MAX_STOPS; n += 1) {
                 const at = 100 + n * GRACE_MS;
                 expect(apply(step.state, tick(at - 1)).effects).toEqual([]);
                 step = run([tick(at), reply(1 + n, outcome, at)], step.state);
                 expect(step.effects).toEqual([STOP(1 + n)]);
+                expect(display(step.state, ON, at)).toEqual({ kind: "scanning", ours: true, secondsLeft: null });
             }
             // the last failure of the budget paces nothing: no grace, so the clock has nothing to wait for
             expect(entry(step.state)).toMatchObject({ stops: MAX_STOPS, graceUntil: null, inFlight: null });
@@ -318,8 +358,8 @@ describe("apply: refusals and stops", () => {
             // the last failure put away once the budget is spent: nothing stands in for it, Scan and Stop stay the user's
             const quietEnd = run([DISMISS, tick(100 + MAX_STOPS * GRACE_MS)], step.state);
             expect(quietEnd.effects).toEqual([]);
-            expect(entry(quietEnd.state)).toMatchObject({ desired: false, issuer: 0, lastError: null });
-            expect(display(quietEnd.state, ON)).toEqual({ kind: "scanning", ours: false });
+            expect(entry(quietEnd.state)).toMatchObject({ desired: false, issuer: { sender: 0 }, lastError: null });
+            expect(display(quietEnd.state, ON)).toEqual({ kind: "scanning", ours: true, secondsLeft: null });
             expect(run([want(false, 20000)], quietEnd.state).effects).toEqual([STOP(1 + MAX_STOPS)]);
         }
     });
@@ -328,10 +368,200 @@ describe("apply: refusals and stops", () => {
         const at = SCAN_DURATION_MS;
         const byDeadline = run([tick(at), reply(1, FAILED, at + 10)], RUNNING);
         expect(byDeadline.effects).toEqual([STOP(1)]);
-        expect(entry(byDeadline.state)).toMatchObject({ issuer: 0, lastError: null });
+        expect(entry(byDeadline.state)).toMatchObject({ issuer: { sender: 0 }, lastError: null });
+        expect(display(byDeadline.state, ON, at + 10)).toEqual({ kind: "scanning", ours: true, secondsLeft: null });
         const retried = run([tick(at + 10 + GRACE_MS), reply(2, OK, at + 20 + GRACE_MS)], byDeadline.state);
         expect(retried.effects).toEqual([STOP(2)]);
         expect(entry(retried.state)).toMatchObject({ issuer: null, stops: 0 });
+    });
+});
+
+describe("apply: the ok stop settles", () => {
+    test("Stopping until Discovering is seen or a tick passes, then idle or another program's; a stale ok stop the same", () => {
+        // bluetoothd answers the stop before it announces Discovering false: the bar keeps Stopping meanwhile
+        const stopped = run([want(false, 100), reply(1, OK, 110)], RUNNING);
+        expect(stopped.effects).toEqual([STOP(1)]);
+        expect(entry(stopped.state)).toMatchObject({ issuer: null, settling: true });
+        expect(display(stopped.state, ON, 110)).toEqual({ kind: "stopping" });
+        // a device or battery update replays the adapter's record unchanged: still settling
+        const replayed = run([seen(true, 115)], stopped.state);
+        expect(entry(replayed.state)?.settling).toBe(true);
+        expect(display(replayed.state, ON, 115)).toEqual({ kind: "stopping" });
+        // the observation first: Discovering fell, idle
+        const fell = run([seen(false, 120)], replayed.state);
+        expect(entry(fell.state)?.settling).toBe(false);
+        expect(display(fell.state, OFF, 120)).toEqual({ kind: "idle" });
+        // the tick first with Discovering still true: another program's scan; then Discovering false: idle
+        const ticked = run([tick(1110)], stopped.state);
+        expect(entry(ticked.state)?.settling).toBe(false);
+        expect(display(ticked.state, ON, 1110)).toEqual({ kind: "scanning", ours: false });
+        expect(display(run([seen(false, 1200)], ticked.state).state, OFF, 1200)).toEqual({ kind: "idle" });
+        // the intent withdrawn again before the reply: no start follows the stale ok stop, and it settles the same
+        const stale = run([want(false, 100), want(true, 120), want(false, 125), reply(1, OK, 130)], RUNNING);
+        expect(stale.effects).toEqual([STOP(1)]);
+        expect(entry(stale.state)).toMatchObject({ issuer: null, desired: false, inFlight: null, settling: true });
+        expect(display(stale.state, ON, 130)).toEqual({ kind: "stopping" });
+        expect(display(run([tick(1130)], stale.state).state, ON, 1130)).toEqual({ kind: "scanning", ours: false });
+    });
+});
+
+describe("apply: the BlueZ store gone or lost", () => {
+    test("gone (no owner): every intent ends, every issuer is released, nothing is sent; a call out is a fact only", () => {
+        // the running scan, and a held one whose stop was refused: nothing goes to a name nobody owns
+        expect(run([GONE(100)], RUNNING).effects).toEqual([]);
+        expect(run([GONE(100)], RUNNING).state.entries.size).toBe(0);
+        const held = run([want(false, 100), reply(1, DENIED, 110), GONE(120)], RUNNING);
+        expect(held.effects).toEqual([STOP(1)]);
+        expect(held.state.entries.size).toBe(0);
+        // a start out: orphaned, its reply ends the entry, no stop follows
+        const starting = run([seen(false), want(true, 0), GONE(5)]);
+        expect(entry(starting.state)?.inFlight).toMatchObject({ kind: "start", status: "orphan" });
+        expect(run([reply(0, OK, 10)], starting.state).state.entries.size).toBe(0);
+        // a stop out: orphaned, a second loss changes nothing; a replacement seen before its reply shows another
+        // program's scan before and after, and nothing settles on it
+        const gone = run([want(false, 100), GONE(105)], RUNNING);
+        expect(entry(gone.state)).toMatchObject({ removed: true, issuer: null, inFlight: { id: 1, status: "orphan" } });
+        expect(apply(gone.state, GONE(106)).state).toBe(gone.state);
+        const stopping = run([seen(true, 150, true, ":1.9")], gone.state);
+        expect(display(stopping.state, ON, 150)).toEqual({ kind: "scanning", ours: false });
+        const late = run([reply(1, OK, 200)], stopping.state);
+        expect(late.effects).toEqual([]);
+        expect(entry(late.state)).toMatchObject({ removed: false, issuer: null, settling: false, inFlight: null });
+        expect(display(late.state, ON, 200)).toEqual({ kind: "scanning", ours: false });
+    });
+
+    test("lost (its channel): every intent ends and nothing is sent; the next ready snapshot decides the retained issuer", () => {
+        // no call, no notice, the issuer retained; ticks and presses send nothing while not ready
+        expect(run([LOST(100)], RUNNING).effects).toEqual([]);
+        expect(LOST_RUNNING.owner).toBeNull();
+        expect(entry(LOST_RUNNING)).toMatchObject({ desired: false, deadline: null, lastError: null });
+        expect(entry(LOST_RUNNING)?.issuer).toEqual({ sender: 0, owner: OWNER });
+        expect(apply(LOST_RUNNING, LOST(101)).state.entries.get(HCI0)).toBe(entry(LOST_RUNNING));
+        expect(run([tick(1100), tick(4100), want(true, 4200), want(false, 4300)], LOST_RUNNING).effects).toEqual([]);
+        // the same owner with the adapter present: the cleanup stop goes now, Stopping meanwhile, then settling
+        const back = run([seen(true, 200)], LOST_RUNNING);
+        expect(back.effects).toEqual([STOP(1)]);
+        expect(display(back.state, ON, 200)).toEqual({ kind: "stopping" });
+        expect(entry(run([reply(1, OK, 210)], back.state).state)).toMatchObject({ issuer: null, settling: true });
+        // another owner: the old daemon's sessions died with it; released, no call, the scan is another program's
+        const replaced = run([seen(true, 200, true, ":1.6")], LOST_RUNNING);
+        expect(replaced.effects).toEqual([]);
+        expect(entry(replaced.state)).toMatchObject({ issuer: null, inFlight: null });
+        expect(display(replaced.state, ON, 200)).toEqual({ kind: "scanning", ours: false });
+        // the same owner with the adapter absent: released, no call; a scan on a replacement there is theirs
+        const absent = run([REMOVED], LOST_RUNNING);
+        expect(absent.effects).toEqual([]);
+        expect(absent.state.entries.size).toBe(0);
+        expect(display(run([seen(true, 300)], absent.state).state, ON, 300)).toEqual({ kind: "scanning", ours: false });
+        // the user's stop refused before the loss, the channel reopening, ready with the adapter gone: released
+        const refused = run([want(false, 100), reply(1, DENIED, 110), LOST(120), LOST(130), REMOVED], RUNNING);
+        expect(refused.effects).toEqual([STOP(1)]);
+        expect(refused.state.entries.size).toBe(0);
+        // the user's stop failed before the loss, ready under another owner: the failure died with the old daemon
+        const inherited = run(
+            [want(false, 100), reply(1, FAILED, 110), LOST(120), seen(true, 200, true, ":1.9")],
+            RUNNING,
+        );
+        expect(inherited.effects).toEqual([STOP(1)]);
+        expect(entry(inherited.state)).toMatchObject({ issuer: null, lastError: null, stopRefused: false, stops: 0 });
+        expect(display(inherited.state, ON, 200)).toEqual({ kind: "scanning", ours: false });
+        // the stale ok of a retried stop, or the issuer's close, during the loss leaves no issuer: the replacement
+        // still starts the entry over, the old daemon's error with it; after the replacement, the same events change
+        // nothing
+        const retry = 110 + GRACE_MS;
+        const retried = run([want(false, 100), reply(1, FAILED, 110), tick(retry), LOST(retry + 100)], RUNNING);
+        expect(retried.effects).toEqual([STOP(1), STOP(2)]);
+        for (const during of [(at: number) => reply(2, OK, at), (at: number) => CLOSE(0, at)]) {
+            const replaced = run([during(retry + 200), seen(true, retry + 300, true, ":1.9")], retried.state);
+            expect(replaced.effects).toEqual([]);
+            expect(entry(replaced.state)).toMatchObject({ issuer: null, lastError: null, settling: false, stops: 0 });
+            expect(display(replaced.state, ON, retry + 300)).toEqual({ kind: "scanning", ours: false });
+            const after = run([seen(true, retry + 300, true, ":1.9"), during(retry + 400)], retried.state);
+            expect(after.effects).toEqual([]);
+            expect(entry(after.state)).toMatchObject({ issuer: null, lastError: null, settling: false });
+        }
+    });
+});
+
+describe("apply: the cleanup stop after a loss", () => {
+    test("a cleanup that fails is retried under ready alone; one that is refused leaves the scan ours", () => {
+        // the grace paces the retry; a loss inside the grace holds it until ready under the same owner
+        const failing = run([seen(true, 200), reply(1, FAILED, 210)], LOST_RUNNING);
+        expect(failing.effects).toEqual([STOP(1)]);
+        expect(entry(failing.state)).toMatchObject({ issuer: { sender: 0 }, graceUntil: 210 + GRACE_MS });
+        expect(display(failing.state, ON, 210)).toEqual({ kind: "scanning", ours: true, secondsLeft: null });
+        expect(run([tick(210 + GRACE_MS)], failing.state).effects).toEqual([STOP(2)]);
+        const paused = run([LOST(220), tick(210 + GRACE_MS), tick(220 + 2 * GRACE_MS)], failing.state);
+        expect(paused.effects).toEqual([]);
+        expect(run([seen(true, 10000)], paused.state).effects).toEqual([STOP(2)]);
+        // refused: held on the bar, and the stop goes through that issuer on the user's press
+        const held = run([seen(true, 200), reply(1, DENIED, 210)], LOST_RUNNING);
+        expect(entry(held.state)).toMatchObject({ issuer: { sender: 0 }, stopRefused: true, lastError: null });
+        expect(display(held.state, ON, 210)).toEqual({ kind: "scanning", ours: true, secondsLeft: null });
+        expect(run([want(true, 300), want(false, 310)], held.state).effects).toEqual([STOP(2)]);
+        // the issuer's close under the loss: released, the entry stays as an idle one for the next observation
+        const closedIssuer = run([CLOSE(0, 150)], LOST_RUNNING);
+        expect(closedIssuer.effects).toEqual([]);
+        expect(entry(closedIssuer.state)).toMatchObject({ issuer: null, inFlight: null });
+        expect(run([seen(false, 200)], closedIssuer.state).effects).toEqual([]);
+        // nothing of ours registered: nothing to decide
+        expect(run([seen(true, 0), LOST(5), seen(true, 10)]).effects).toEqual([]);
+    });
+});
+
+describe("apply: the two rules over every short sequence", () => {
+    /** The events selected for the two ownership rules, the replies aimed at whatever call is out; null when none fits. */
+    const ALPHABET: readonly ((state: ScanState, now: number) => ScanEvent | null)[] = [
+        (_, now) => seen(false, now),
+        (_, now) => seen(true, now),
+        (_, now) => seen(false, now, false),
+        (_, now) => seen(true, now, true, ":1.9"),
+        (_, now) => want(true, now),
+        (_, now) => want(false, now),
+        (s, now) => (entry(s)?.inFlight ? reply(entry(s)?.inFlight?.id ?? 0, OK, now) : null),
+        (s, now) => (entry(s)?.inFlight ? reply(entry(s)?.inFlight?.id ?? 0, FAILED, now) : null),
+        (s, now) => (entry(s)?.inFlight ? reply(entry(s)?.inFlight?.id ?? 0, DENIED, now) : null),
+        (_, now) => tick(now + GRACE_MS),
+        (_, now) => LOST(now),
+        (_, now) => GONE(now),
+        () => REMOVED,
+        (_, now) => CLOSE(0, now),
+    ];
+
+    /**
+     * One effect against the issuer recorded before the step, the reference a retargeted issuer cannot satisfy: a stop
+     * needs a prior issuer, and a start keeps the prior one or makes one under the owner of the step.
+     */
+    function issued(before: ScanState, step: Step, effect: ScanEffect): void {
+        const owner = step.state.owner;
+        if (owner === null) throw new Error(`${effect.effect} ${effect.id} left a transition while not ready`);
+        const prior = before.entries.get(effect.adapter)?.issuer ?? null;
+        if (effect.effect === "stop" && prior === null) throw new Error(`stop ${effect.id} with no issuer before it`);
+        if (prior !== null) expect(prior).toEqual({ sender: effect.sender, owner });
+        expect(step.state.entries.get(effect.adapter)?.issuer).toEqual({ sender: effect.sender, owner });
+    }
+
+    /** The two rules on one step: nothing leaves a non-ready transition, and every call goes to the daemon that issued. */
+    function ruled(before: ScanState, event: ScanEvent, step: Step): void {
+        if (event.type === "bluez-lost" || event.type === "bluez-gone") expect(step.effects).toEqual([]);
+        for (const effect of step.effects) issued(before, step, effect);
+    }
+
+    /** Every sequence of `depth` events from `state`; the number of steps taken. */
+    function walk(state: ScanState, depth: number, now: number): number {
+        let steps = 0;
+        for (const next of ALPHABET) {
+            const event = next(state, now);
+            if (event === null) continue;
+            const step = apply(state, event);
+            ruled(state, event, step);
+            steps += 1 + (depth > 1 ? walk(step.state, depth - 1, now + 10) : 0);
+        }
+        return steps;
+    }
+
+    test("no effect leaves a non-ready transition, and no call targets a daemon other than the issuer's", () => {
+        expect(walk(INITIAL, 5, 0)).toBeGreaterThan(100000);
     });
 });
 
@@ -347,13 +577,13 @@ describe("apply: a privilege change swaps the client for the next intent", () =>
         expect(entry(released.state)?.issuer).toBeNull();
         const next = run([want(true, 31000)], released.state);
         expect(next.effects).toEqual([START(2, 1)]);
-        expect(entry(next.state)?.issuer).toBe(1);
+        expect(entry(next.state)?.issuer?.sender).toBe(1);
     });
 
     test("an open intent keeps its issuer: the retries after a swap and the give-up's stop go through it", () => {
         const spent = run([seen(false), want(true, 0), reply(0, OK, 0), SWAP(1000), tick(GRACE_MS)]);
         expect(spent.effects).toEqual([START(0, 0), START(1, 0)]);
-        expect(entry(spent.state)).toMatchObject({ issuer: 0, starts: 1 });
+        expect(entry(spent.state)).toMatchObject({ issuer: { sender: 0 }, starts: 1 });
         const more = [reply(1, OK, GRACE_MS), tick(2 * GRACE_MS), reply(2, OK, 2 * GRACE_MS), tick(3 * GRACE_MS)];
         const given = run(more, spent.state);
         expect(given.effects).toEqual([START(2, 0), STOP(3, 0)]);
@@ -384,20 +614,20 @@ describe("apply: Cockpit closed a client", () => {
         expect(entry(closed.state)).toMatchObject({ desired: true, issuer: null, deadline: 30000, starts: 0 });
         const fallen = run([seen(false, 200)], closed.state);
         expect(fallen.effects).toEqual([START(1, 1)]);
-        expect(entry(fallen.state)?.issuer).toBe(1);
+        expect(entry(fallen.state)?.issuer?.sender).toBe(1);
     });
 
     test("a start the close took with it is an attempt: judged no further, counted, and the next waits for the grace", () => {
         const pending = run([seen(false), want(true, 0), CLOSE(0, 5)]);
         expect(pending.effects).toEqual([START(0, 0)]);
         expect(entry(pending.state)).toMatchObject({ issuer: null, starts: 1, graceUntil: 5 + GRACE_MS });
-        expect(entry(pending.state)?.inFlight).toMatchObject({ kind: "start", sender: 0, stale: true });
+        expect(entry(pending.state)?.inFlight).toMatchObject({ kind: "start", sender: 0, status: "stale" });
         const answered = run([reply(0, FAILED, 10)], pending.state);
         expect(answered.effects).toEqual([]);
         expect(entry(answered.state)).toMatchObject({ lastError: null, issuer: null, inFlight: null });
         const next = run([tick(5 + GRACE_MS)], answered.state);
         expect(next.effects).toEqual([START(1, 1)]);
-        expect(entry(next.state)).toMatchObject({ issuer: 1, starts: 1 });
+        expect(entry(next.state)).toMatchObject({ issuer: { sender: 1 }, starts: 1 });
     });
 
     test("a channel that closes before each start resolves is given up on after three, in either order", () => {
@@ -446,15 +676,73 @@ describe("apply: Cockpit closed a client", () => {
         // a close of a client that issued nothing changes nothing
         expect(apply(RUNNING, CLOSE(5, 100)).state).toBe(RUNNING);
     });
+});
 
-    test("a removed adapter's entry goes with the close of its last issuer, taking its error with it", () => {
-        const kept = run([want(false, 100), reply(1, DENIED, 110), REMOVED], RUNNING);
+describe("apply: adapter removal", () => {
+    test("removal drops a clean entry, keeps one with a call out until its reply, sends no stop for it, and numbers on", () => {
+        expect(run([seen(false), REMOVED]).state.entries.size).toBe(0);
+
+        const once = run([seen(false), want(true, 0), REMOVED]);
+        expect(once.effects).toEqual([START(0)]);
+        expect(entry(once.state)).toMatchObject({ desired: false, issuer: null, removed: true });
+        expect(entry(once.state)?.inFlight).toMatchObject({ kind: "start", status: "orphan" });
+        expect(apply(once.state, REMOVED).state).toBe(once.state);
+        // the reply reports facts and nothing else: refused or ok, nothing of ours is stopped through a gone path
+        for (const outcome of [DENIED, OK]) {
+            const answered = run([reply(0, outcome, 10)], once.state);
+            expect(answered.effects).toEqual([]);
+            expect(answered.state.entries.size).toBe(0);
+        }
+
+        // removal during the release: the outstanding stop's ok reply is read in full
+        const midStop = run([want(false, 100), REMOVED, reply(1, OK, 110)], RUNNING);
+        expect(midStop.effects).toEqual([STOP(1)]);
+        expect(midStop.state.entries.size).toBe(0);
+        // a replacement seen before that reply: the stop was the old adapter's, so the replacement's scan is another
+        // program's before the reply and after, and nothing settles on it
+        const replaced = run([want(false, 100), REMOVED, seen(true, 105)], RUNNING);
+        expect(display(replaced.state, ON, 105)).toEqual({ kind: "scanning", ours: false });
+        const answered = run([reply(1, OK, 110)], replaced.state);
+        expect(entry(answered.state)).toMatchObject({ settling: false, inFlight: null, issuer: null });
+        expect(display(answered.state, ON, 110)).toEqual({ kind: "scanning", ours: false });
+
+        const released = run([reply(0, OK, 10)], once.state);
+        const fresh = run([seen(false, 40), want(true, 50)], released.state);
+        expect(fresh.effects).toEqual([START(1)]);
+        expect(apply(fresh.state, reply(0, OK, 60)).state).toBe(fresh.state);
+    });
+
+    test("a removed adapter takes the page's client and its error with it: the replacement starts fresh, and the old client's close changes nothing", () => {
+        const kept = run([want(false, 100), reply(1, DENIED, 110)], RUNNING);
         expect(kept.effects).toEqual([STOP(1)]);
-        expect(entry(kept.state)).toMatchObject({ removed: true, issuer: 0, lastError: { final: true } });
-        const closed = run([CLOSE(0, 200)], kept.state);
-        expect(closed.effects).toEqual([]);
-        expect(closed.state.entries.size).toBe(0);
-        expect(entry(run([seen(false, 300)], closed.state).state)?.lastError).toBeNull();
+        expect(entry(kept.state)).toMatchObject({
+            issuer: { sender: 0 },
+            stopRefused: true,
+            lastError: { final: true },
+        });
+        const gone = run([REMOVED], kept.state);
+        expect(gone.effects).toEqual([]);
+        expect(gone.state.entries.size).toBe(0);
+        // another program scans on the replacement: theirs, and a Stop has nothing of ours to send
+        const replaced = run([seen(true, 200)], gone.state);
+        expect(display(replaced.state, ON, 200)).toEqual({ kind: "scanning", ours: false });
+        expect(run([want(false, 300)], replaced.state).effects).toEqual([]);
+        expect(apply(replaced.state, CLOSE(0, 400)).state.entries.get(HCI0)).toBe(entry(replaced.state));
+
+        // removal while a failed start's retry is out: the replacement shows neither the failure nor the retry's answer
+        const retrying = run([seen(false), want(true, 0), reply(0, FAILED, 0), tick(GRACE_MS), REMOVED]);
+        expect(retrying.effects).toEqual([START(0), START(1)]);
+        expect(entry(retrying.state)).toMatchObject({
+            removed: true,
+            lastError: null,
+            inFlight: { id: 1, status: "orphan" },
+        });
+        for (const outcome of [FAILED, OK]) {
+            const late = run([seen(true, 4000), reply(1, outcome, 4010)], retrying.state);
+            expect(late.effects).toEqual([]);
+            expect(entry(late.state)).toMatchObject({ removed: false, issuer: null, inFlight: null, lastError: null });
+            expect(display(late.state, ON, 4010)).toEqual({ kind: "scanning", ours: false });
+        }
     });
 });
 
@@ -473,31 +761,32 @@ describe("apply: nothing waits for nothing", () => {
         for (let round = 0; round < 60; round += 1) {
             for (const id of pending) took(apply(state, reply(id, outcome, now)));
             if (pending.length > 0) continue;
-            const timers = [...state.entries.values()].flatMap((e) =>
-                [e.deadline, e.graceUntil].filter((t) => t !== null),
-            );
-            if (timers.length === 0) return { state, sent };
-            now = Math.max(now, Math.min(...timers));
+            const entries = [...state.entries.values()];
+            const timers = entries.flatMap((e) => [e.deadline, e.graceUntil].filter((t) => t !== null));
+            const settling = entries.some((e) => e.settling);
+            if (timers.length === 0 && !settling) return { state, sent };
+            // an ok stop settles until the next tick, a second on the store's clock
+            now = timers.length === 0 ? now + 1000 : Math.max(now, Math.min(...timers));
             took(apply(state, tick(now)));
         }
         throw new Error("the reducer never settled");
     }
 
     /**
-     * No call out and no timer. A powered intent with Discovering false holds a call, a grace, a deadline or a final
-     * error (which ends it), and a met one holds its deadline: so what remains wants nothing, or waits for power alone.
+     * No call out, no timer, nothing settling. A live intent holds a call, a grace, a deadline or a final error (which
+     * ends it), and the power going ends one: so what remains wants nothing.
      */
     const quiet = ({ state }: { state: ScanState }) => {
         for (const e of state.entries.values()) {
             expect(e.inFlight).toBeNull();
             expect(e.graceUntil).toBeNull();
             expect(e.deadline).toBeNull();
-            expect(e.desired && e.powered && !e.discovering && e.lastError?.final !== true).toBe(false);
-            expect(!e.desired || !e.powered).toBe(true);
+            expect(e.settling).toBe(false);
+            expect(e.desired).toBe(false);
         }
     };
 
-    test("once the calls are answered and the clock has run out, an entry is met, over, waiting for power, or final", () => {
+    test("once the calls are answered and the clock has run out, nothing is wanted: every entry is over or final", () => {
         // the plain path: the scan ran and ended at the deadline
         quiet(drained(RUNNING, OK, 100));
         // the issuing client closed while scanning, Discovering fell, the start through the next client never acted
@@ -536,7 +825,7 @@ describe("apply: nothing waits for nothing", () => {
     });
 });
 
-describe("apply: other scans, leaving, removal, identity", () => {
+describe("apply: other scans, leaving, identity", () => {
     test("another application's scan: Scan joins without a call, Stop leaves it alone", () => {
         const theirs = run([seen(true, 0)]);
         expect(display(theirs.state, ON)).toEqual({ kind: "scanning", ours: false });
@@ -558,36 +847,12 @@ describe("apply: other scans, leaving, removal, identity", () => {
         expect(run([seen(true, 0), want(true, 2), UNMOUNT(5)]).effects).toEqual([]);
     });
 
-    test("removal drops a clean entry, keeps one with a call out until its client is released, and numbers on", () => {
-        expect(run([seen(false), REMOVED]).state.entries.size).toBe(0);
-
-        const once = run([seen(false), want(true, 0), REMOVED]);
-        expect(once.effects).toEqual([START(0)]);
-        expect(entry(once.state)).toMatchObject({ desired: false, issuer: 0, removed: true });
-        expect(entry(once.state)?.inFlight).toMatchObject({ kind: "start", stale: true });
-        expect(apply(once.state, REMOVED).state).toBe(once.state);
-        // the stale start's refusal is a fact: nothing of ours went through, so the entry goes with the adapter
-        const refusedLate = run([reply(0, DENIED, 10)], once.state);
-        expect(refusedLate.effects).toEqual([]);
-        expect(refusedLate.state.entries.size).toBe(0);
-        const releasing = run([reply(0, OK, 10)], once.state);
-        expect(releasing.effects).toEqual([STOP(1)]);
-        const released = run([reply(1, OK, 20)], releasing.state);
-        expect(released.effects).toEqual([]);
-        expect(released.state.entries.size).toBe(0);
-
-        // removal during the release: the outstanding stop's ok reply is read in full
-        const midStop = run([want(false, 100), REMOVED, reply(1, OK, 110)], RUNNING);
-        expect(midStop.effects).toEqual([STOP(1)]);
-        expect(midStop.state.entries.size).toBe(0);
-
-        const fresh = run([seen(false, 40), want(true, 50)], released.state);
-        expect(fresh.effects).toEqual([START(2)]);
-        expect(apply(fresh.state, reply(0, OK, 60)).state).toBe(fresh.state);
-    });
-
     test("a reply for a call not in flight and an unchanged observation keep the state object", () => {
-        expect(apply(INITIAL, seen(false, 0, false)).state).toBe(INITIAL);
+        // the first observation records the daemon's owner; the same observation again keeps the state object
+        const owned = apply(INITIAL, seen(false, 0, false)).state;
+        expect(owned).toMatchObject({ owner: OWNER });
+        expect(owned.entries.size).toBe(0);
+        expect(apply(owned, seen(false, 0, false)).state).toBe(owned);
         expect(apply(RUNNING, reply(7, OK, 1)).state).toBe(RUNNING);
         expect(apply(RUNNING, seen(true, 1)).state).toBe(RUNNING);
     });

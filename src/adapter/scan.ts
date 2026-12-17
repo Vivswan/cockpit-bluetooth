@@ -2,9 +2,18 @@
 // and our intent, never a reply: a reply only tells the reconciler to look again. Per adapter, `apply` keeps what we
 // want and what BlueZ shows, and on every event it issues at most one D-Bus call to close the gap; scan-store.ts runs
 // the call and feeds the reply back as an event. Every call is its own effect with its own id and the client it goes
-// through, so nothing runs outside the reducer's view, and every call of an intent goes through its issuer, the one
-// client that may hold a discovery client of ours, until it is released. A scan is BlueZ's default discovery: there is
-// nothing to configure.
+// through, so nothing runs outside the reducer's view. A scan is BlueZ's default discovery: there is nothing to
+// configure.
+//
+// Two rules hold over every event, pinned by the walk in scan.test.ts: nothing is sent while the BlueZ store is not
+// ready, and no call targets a bluetoothd other than the one the issuer registered with. They close two regressions:
+// a StartDiscovery to a replacement daemon without a press, and a StopDiscovery to an unowned name, which would start
+// the daemon. A retained issuer ends one of four ways: its cleanup stop under the same daemon, a replacement daemon,
+// the adapter's removal, or its client's close. Between a channel loss and the next ready snapshot the daemon may keep
+// our session: the accepted cost, since the user's Stop still works once ready, and closing the page closes the
+// bridge connection, which ends the session.
+
+import { dequal } from "dequal/lite";
 
 import type { ErrorDescription } from "../bluez/errors";
 import type { ObjectPath } from "../bluez/types";
@@ -23,6 +32,12 @@ export type CallKind = "start" | "stop";
 /** A client of the scan store, by the order it was opened in; the one a start went through is the one its stop uses. */
 export type Generation = number;
 
+/** The client a start went through, and the bluetoothd it registered with: a stop goes to that daemon alone. */
+interface Issuer {
+    readonly sender: Generation;
+    readonly owner: string;
+}
+
 /**
  * What the last failed call said; `error` is null when every start was answered ok and Discovering never moved.
  * A `final` error ended the intent and stays until the user acts; any other is retired once the intent is met.
@@ -33,26 +48,31 @@ interface ScanError {
     readonly final: boolean;
 }
 
-/** The call out right now: which, its id, the client it went through, and whether its intent has since moved on. */
+/**
+ * The call out right now: which, its id, the client it went through, and whose it still is. `current` speaks for the
+ * intent; `stale`, its intent has moved on, so its reply records BlueZ's fact and is judged no further; `orphan`, the
+ * entry it was made for is gone (the adapter or the daemon went), so its reply settles nothing either.
+ */
 interface InFlight {
     readonly kind: CallKind;
     readonly id: number;
     readonly sender: Generation;
-    readonly stale: boolean;
+    readonly status: "current" | "stale" | "orphan";
 }
 
 /**
  * One adapter: what we want, what BlueZ shows, and the one call that may be out.
- *   desired      the user's intent; the user, the deadline, a give-up, unmount and adapter removal change it
+ *   desired      the user's intent; the user, the deadline, a give-up, the power going, unmount and adapter removal
+ *                change it
  *   stopByUser   the current "not desired" is the user's: a stop's failure is theirs to see
  *   discovering  BlueZ's Discovering, as last observed
- *   powered      the adapter's Powered, as last observed; no start goes out while it is false
- *   issuer       the client that may hold a discovery client of ours, the one the last StartDiscovery went through;
- *                every call goes through it until it is released, the stop included; null when nothing of ours can be
- *                registered. Released by an ok stop, by a start reply that proves nothing is registered (AccessDenied,
- *                NotReady), by the close of that client, and with the entry when the adapter goes
- *   inFlight     the call out right now; a reply for any other call is dropped. A reply for a call whose intent moved
- *                on (`stale`) still records BlueZ's fact (our client gone after an ok stop) and is judged no further
+ *   powered      the adapter's Powered, as last observed; an intent needs it true and ends when it goes
+ *   issuer       the client that may hold a discovery client of ours, the one the last StartDiscovery went through,
+ *                and the daemon it registered with; every call goes through it until it is released, the stop
+ *                included; null when nothing of ours can be registered. Released by an ok stop, by a start reply that
+ *                proves nothing is registered (AccessDenied, NotReady), by the close of that client, by the power
+ *                going, by the adapter going, and by another daemon owning org.bluez
+ *   inFlight     the call out right now; a reply for any other call is dropped
  *   starts       attempts since the intent changed or Discovering met it: start replies, and starts a closing client
  *                took with it; capped at MAX_STARTS
  *   stops        stop calls since the intent changed, the observation did or the issuer was released; capped at
@@ -60,14 +80,18 @@ interface InFlight {
  *   stopRefused  AccessDenied answered a stop: no stop until the user acts
  *   graceUntil   no call before this performance.now() instant; cleared early when the observation changes
  *   deadline     when our scan ends by itself; set once Discovering is true while desired
- *   removed      the adapter object is gone; the entry stays only while a call is out or a client of ours may remain
+ *   removed      the adapter object is gone, or the daemon with it; the entry stays only while a call is out
+ *   settling     an ok stop was answered and Discovering has not changed since: bluetoothd can reply before
+ *                announcing Discovering false (5.50 adapter.c:1863 before 1869; 5.87 discovery_complete 1823 before
+ *                2173), so the bar keeps "Stopping scan..." until a changed Discovering or Powered observation, or
+ *                the tick
  */
 export interface AdapterScan {
     readonly desired: boolean;
     readonly stopByUser: boolean;
     readonly discovering: boolean;
     readonly powered: boolean;
-    readonly issuer: Generation | null;
+    readonly issuer: Issuer | null;
     readonly inFlight: InFlight | null;
     readonly starts: number;
     readonly stops: number;
@@ -76,20 +100,24 @@ export interface AdapterScan {
     readonly deadline: number | null;
     readonly lastError: ScanError | null;
     readonly removed: boolean;
+    readonly settling: boolean;
 }
 
 /**
- * Every adapter with an intent or a call; the next call id, which never repeats, so a reply matches one call; and the
+ * Every adapter with an intent or a call; the next call id, which never repeats, so a reply matches one call; the
  * client a start goes through when the intent has no issuer, counted up at every swap and at the close of the current
- * one.
+ * one; the owner name of the bluetoothd the BlueZ store reads, null while it is not ready, when nothing is sent; and
+ * the owner name last observed, kept across a loss, so a ready snapshot under another name is known as a replacement.
  */
 export interface ScanState {
     readonly entries: ReadonlyMap<ObjectPath, AdapterScan>;
     readonly calls: number;
     readonly sender: Generation;
+    readonly owner: string | null;
+    readonly daemon: string | null;
 }
 
-export const INITIAL: ScanState = { entries: new Map(), calls: 0, sender: 0 };
+export const INITIAL: ScanState = { entries: new Map(), calls: 0, sender: 0, owner: null, daemon: null };
 
 /** What a reply means for the reconciler: look again, or wait for something else to change. */
 export type Outcome =
@@ -108,6 +136,7 @@ export type ScanEvent =
           readonly adapter: ObjectPath;
           readonly discovering: boolean;
           readonly powered: boolean;
+          readonly owner: string;
           readonly now: number;
       }
     | { readonly type: "adapter-removed"; readonly adapter: ObjectPath }
@@ -122,6 +151,8 @@ export type ScanEvent =
     | { readonly type: "unmount"; readonly now: number }
     | { readonly type: "client-swap"; readonly now: number }
     | { readonly type: "client-close"; readonly sender: Generation; readonly now: number }
+    | { readonly type: "bluez-gone"; readonly now: number }
+    | { readonly type: "bluez-lost"; readonly now: number }
     | { readonly type: "dismiss"; readonly adapter: ObjectPath };
 
 type ReplyEvent = Extract<ScanEvent, { type: "reply" }>;
@@ -148,11 +179,14 @@ export interface Seen {
     readonly powered: boolean;
 }
 
-/** What the bar shows: BlueZ's Discovering and our intent; `ours` is `desired`. */
+/**
+ * What the bar shows: BlueZ's Discovering and our part in it. `ours` is the page's intent, or a client of ours BlueZ
+ * may still hold (a stop refused, failed or paced by its grace); `secondsLeft` is null once no deadline runs.
+ */
 export type ScanDisplay =
     | { readonly kind: "idle" }
     | { readonly kind: "starting" }
-    | { readonly kind: "scanning"; readonly ours: true; readonly secondsLeft: number }
+    | { readonly kind: "scanning"; readonly ours: true; readonly secondsLeft: number | null }
     | { readonly kind: "scanning"; readonly ours: false }
     | { readonly kind: "stopping" };
 
@@ -174,17 +208,30 @@ const IDLE: AdapterScan = {
     deadline: null,
     lastError: null,
     removed: false,
+    settling: false,
 };
-const FIELDS = Object.keys(IDLE) as readonly (keyof AdapterScan)[];
 
-function same(a: AdapterScan, b: AdapterScan): boolean {
-    return FIELDS.every((field) => a[field] === b[field]);
+/** The call out, if any, as one whose intent has moved on; one already stale or orphaned is kept as is. */
+function staled(inFlight: InFlight | null): InFlight | null {
+    if (inFlight === null || inFlight.status !== "current") return inFlight;
+    return { ...inFlight, status: "stale" };
+}
+
+/** The call out, if any, as one that outlived the entry it was made for; an already orphaned one is kept as is. */
+function orphaned(inFlight: InFlight | null): InFlight | null {
+    if (inFlight === null || inFlight.status === "orphan") return inFlight;
+    return { ...inFlight, status: "orphan" };
+}
+
+/** What survives an entry's adapter or daemon going: nothing but a call still out, an orphan until its reply. */
+function cleared(s: AdapterScan): AdapterScan {
+    return { ...IDLE, removed: true, inFlight: orphaned(s.inFlight) };
 }
 
 /** A change of intent: the budgets and the last error start over, and a call still out no longer speaks for it. */
 function want(s: AdapterScan, desired: boolean, now: number, byUser: boolean): AdapterScan {
     const deadline = desired && s.discovering ? now + SCAN_DURATION_MS : null;
-    const inFlight = s.inFlight === null ? null : { ...s.inFlight, stale: true };
+    const inFlight = staled(s.inFlight);
     return {
         ...s,
         desired,
@@ -197,6 +244,12 @@ function want(s: AdapterScan, desired: boolean, now: number, byUser: boolean): A
         lastError: byUser ? null : s.lastError,
         deadline,
     };
+}
+
+/** The user's Scan or Stop; a Scan while the adapter is off is refused, since it could wait only for the power. */
+function pressed(s: AdapterScan, desired: boolean, now: number): AdapterScan {
+    if (desired && !s.powered) return s;
+    return want(s, desired, now, true);
 }
 
 /** The last start's grace ran out with Discovering still false: the intent ends and the last word stays shown. */
@@ -217,16 +270,29 @@ function settle(s: AdapterScan): AdapterScan {
     return stale ? { ...s, lastError: null } : s;
 }
 
+/**
+ * The adapter is off. bluetoothd frees every discovery client as it powers an adapter down (adapter_stop, 5.50:6246
+ * and 5.87:7651), so nothing of ours is registered, a call still out gets no answer worth judging, and the scan the
+ * user asked for is over, as at its deadline: the next one waits for their press, never for the power.
+ */
+function unpowered(s: AdapterScan, now: number): AdapterScan {
+    const ended = s.desired ? want(s, false, now, false) : s;
+    return { ...ended, issuer: null, inFlight: staled(ended.inFlight), stops: 0, stopRefused: false, graceUntil: null };
+}
+
 function observe(s: AdapterScan, event: AdapterChanged): AdapterScan {
     const { discovering, powered, now } = event;
-    let next: AdapterScan = { ...s, discovering, powered, removed: false };
-    if (discovering !== s.discovering || powered !== s.powered) {
+    // a device or battery update replays the adapter's record unchanged: a settling entry keeps settling until the tick
+    const changed = discovering !== s.discovering || powered !== s.powered;
+    let next: AdapterScan = { ...s, discovering, powered, removed: false, settling: changed ? false : s.settling };
+    if (!powered) next = unpowered(next, now);
+    if (changed) {
         next = { ...next, stops: 0 };
         if (next.graceUntil !== null) next = endGrace(next);
     }
     if (!discovering) next = { ...next, deadline: null };
     // the intent is met: a scan ran, so the next gap gets a fresh budget
-    if (discovering && !s.discovering && s.desired) {
+    if (discovering && !s.discovering && next.desired) {
         next = { ...next, deadline: now + SCAN_DURATION_MS, starts: 0, graceUntil: null };
     }
     return settle(next);
@@ -279,26 +345,30 @@ function answerFailedStop(s: AdapterScan, outcome: Exclude<Outcome, { result: "o
 }
 
 /** The stop's reply: an ok stop is a fact whatever the intent did meanwhile; a failure is judged only if not stale. */
-function answerStop(freed: AdapterScan, stale: boolean, event: ReplyEvent): AdapterScan {
-    if (event.outcome.result !== "ok") return stale ? freed : settle(answerFailedStop(freed, event.outcome, event.now));
-    // the stop budget was the issuer's: whoever is next has their own
-    const released: AdapterScan = { ...freed, issuer: null, stops: 0 };
+function answerStop(freed: AdapterScan, call: InFlight, event: ReplyEvent): AdapterScan {
+    const stale = call.status !== "current";
+    if (event.outcome.result !== "ok") {
+        return stale ? freed : settle(answerFailedStop(freed, event.outcome, event.now));
+    }
+    // the stop budget was the issuer's: whoever is next has their own; Discovering false is still to be seen, unless
+    // the stop was a gone entry's: a replacement at the path has nothing of its own to settle
+    const released: AdapterScan = { ...freed, issuer: null, stops: 0, settling: call.status !== "orphan" };
     if (stale) return released;
     return settle({ ...released, lastError: released.lastError?.final ? released.lastError : null });
 }
 
 function answer(s: AdapterScan, event: ReplyEvent): AdapterScan {
     if (s.inFlight === null || s.inFlight.id !== event.id) return s;
-    const { kind, stale } = s.inFlight;
+    const call = s.inFlight;
     const freed: AdapterScan = { ...s, inFlight: null };
-    if (kind === "stop") return answerStop(freed, stale, event);
-    if (!stale) return settle(answerStart(freed, event.outcome, event.now));
+    if (call.kind === "stop") return answerStop(freed, call, event);
+    if (call.status === "current") return settle(answerStart(freed, event.outcome, event.now));
     // a stale start's reply is judged no further, but the fact that nothing of ours is registered still stands
     return unregistered(event.outcome) ? { ...freed, issuer: null } : freed;
 }
 
 function tickOne(s: AdapterScan, now: number): AdapterScan {
-    let next = s;
+    let next = s.settling ? { ...s, settling: false } : s;
     if (next.deadline !== null && now >= next.deadline) next = want(next, false, now, false);
     if (next.graceUntil !== null && now >= next.graceUntil) next = endGrace(next);
     return next;
@@ -311,46 +381,51 @@ function tickOne(s: AdapterScan, now: number): AdapterScan {
  * an attempt that failed, counted and paced like a refused one, so a channel that keeps closing is given up on.
  */
 function closed(s: AdapterScan, now: number): AdapterScan {
-    const out = s.inFlight !== null && !s.inFlight.stale ? s.inFlight : null;
+    const lostStart = s.inFlight !== null && s.inFlight.status === "current" && s.inFlight.kind === "start";
     // the grace paces the next call of a live intent; with none wanted there is nothing left to pace
     const graceUntil = s.desired ? s.graceUntil : null;
-    const freed: AdapterScan = { ...s, issuer: null, stops: 0, stopRefused: false, graceUntil };
-    const lost = out?.kind === "start" ? attempted(freed, now) : freed;
-    return settle(out === null ? lost : { ...lost, inFlight: { ...out, stale: true } });
+    const freed: AdapterScan = {
+        ...s,
+        issuer: null,
+        inFlight: staled(s.inFlight),
+        stops: 0,
+        stopRefused: false,
+        graceUntil,
+    };
+    return settle(lostStart ? attempted(freed, now) : freed);
 }
 
 /**
- * The one call that closes the gap between `desired` and `discovering`, if any may go out now. A start goes through
- * the existing issuer, else the current client, and a stop through the issuer: BlueZ sees one client of ours at a time.
+ * The one call that closes the gap between `desired` and `discovering`, if any may go out now: none while the BlueZ
+ * store is not ready (`owner` null), and none to a daemon other than the issuer's. A start goes through the existing
+ * issuer, else the current client, and a stop through the issuer: BlueZ sees one client of ours at a time.
  */
 function reconcile(
     adapter: ObjectPath,
     s: AdapterScan,
     id: number,
     sender: Generation,
+    owner: string | null,
 ): [AdapterScan, ScanEffect | null] {
-    if (s.inFlight !== null || s.graceUntil !== null) return [s, null];
+    if (s.inFlight !== null || s.graceUntil !== null || owner === null) return [s, null];
+    if (s.issuer !== null && s.issuer.owner !== owner) return [s, null];
     const out = (kind: CallKind, via: Generation, next: Partial<AdapterScan>): [AdapterScan, ScanEffect] => [
-        { ...s, ...next, inFlight: { kind, id, sender: via, stale: false } },
+        { ...s, ...next, inFlight: { kind, id, sender: via, status: "current" } },
         { effect: kind, id, adapter, sender: via },
     ];
     if (s.desired && s.powered && !s.discovering && s.starts < MAX_STARTS) {
-        const issuer = s.issuer ?? sender;
-        return out("start", issuer, { issuer });
+        const issuer = s.issuer ?? { sender, owner };
+        return out("start", issuer.sender, { issuer });
     }
     if (!s.desired && s.issuer !== null && !s.stopRefused && s.stops < MAX_STOPS) {
-        return out("stop", s.issuer, { stops: s.stops + 1 });
+        return out("stop", s.issuer.sender, { stops: s.stops + 1 });
     }
     return [s, null];
 }
 
-function pending(s: AdapterScan): boolean {
-    return s.inFlight !== null || s.issuer !== null;
-}
-
 /**
  * One adapter's step: its transition, then the reconcile. The entry is replaced, dropped once its adapter is gone
- * with nothing pending, or left as the same object when nothing changed.
+ * with no call out, or left as the same object when nothing changed.
  */
 function place(
     state: ScanState,
@@ -358,13 +433,13 @@ function place(
     before: AdapterScan,
     transition: Transition,
 ): { readonly state: ScanState; readonly effect: ScanEffect | null } {
-    const [after, effect] = reconcile(adapter, transition(before), state.calls, state.sender);
+    const [after, effect] = reconcile(adapter, transition(before), state.calls, state.sender, state.owner);
     const entries = new Map(state.entries);
-    if (after.removed && !pending(after)) {
+    if (after.removed && after.inFlight === null) {
         entries.delete(adapter);
         return { state: { ...state, entries }, effect: null };
     }
-    if (same(before, after)) return { state, effect: null };
+    if (dequal(before, after)) return { state, effect: null };
     entries.set(adapter, after);
     return { state: { ...state, entries, calls: effect === null ? state.calls : state.calls + 1 }, effect };
 }
@@ -385,13 +460,48 @@ function applyAll(state: ScanState, transition: Transition): Step {
     return { state: next, effects };
 }
 
+/** The store is not ready: nothing is sent until the next ready snapshot names an owner again. */
+function unowned(state: ScanState): ScanState {
+    return state.owner === null ? state : { ...state, owner: null };
+}
+
+/** Every entry rebuilt from IDLE, a call still out kept as an orphan until its reply; nothing is sent meanwhile. */
+function forgotten(state: ScanState): Step {
+    return applyAll(unowned(state), cleared);
+}
+
+/**
+ * A ready observation. Under another bluetoothd than the one last observed it is a replacement: the old daemon's
+ * sessions, errors and counts died with it, so every entry starts over before the observation.
+ */
+function observed(state: ScanState, event: AdapterChanged): Step {
+    const kept = state.daemon !== null && state.daemon !== event.owner ? forgotten(state).state : state;
+    const owned: ScanState =
+        kept.owner === event.owner && kept.daemon === event.owner
+            ? kept
+            : { ...kept, owner: event.owner, daemon: event.owner };
+    return applyOne(owned, event.adapter, (s) => observe(s, event));
+}
+
+/**
+ * Nobody owns org.bluez: the daemon is gone and its sessions with it. Every intent ends and every issuer is released;
+ * nothing is sent, since a call to the well-known name would start the daemon an administrator stopped. A call still
+ * out is kept until its reply, which reports facts and nothing else.
+ */
+function gone(state: ScanState): Step {
+    const { state: cleared, effects } = forgotten(state);
+    return { state: cleared.daemon === null ? cleared : { ...cleared, daemon: null }, effects };
+}
+
 /** Advance every adapter the event touches, then reconcile it. An event that changes nothing returns `state` itself. */
 export function apply(state: ScanState, event: ScanEvent): Step {
     switch (event.type) {
         case "desired-changed":
-            return applyOne(state, event.adapter, (s) => want(s, event.desired, event.now, true));
+            // a Scan while the BlueZ store is not ready has nowhere to go
+            if (event.desired && state.owner === null) return { state, effects: [] };
+            return applyOne(state, event.adapter, (s) => pressed(s, event.desired, event.now));
         case "adapter-changed":
-            return applyOne(state, event.adapter, (s) => observe(s, event));
+            return observed(state, event);
         case "reply":
             return applyOne(state, event.adapter, (s) => answer(s, event));
         case "tick":
@@ -403,7 +513,7 @@ export function apply(state: ScanState, event: ScanEvent): Step {
             return { state: { ...state, sender: state.sender + 1 }, effects: [] };
         case "client-close": {
             const next: ScanState = event.sender === state.sender ? { ...state, sender: state.sender + 1 } : state;
-            return applyAll(next, (s) => (s.issuer === event.sender ? closed(s, event.now) : s));
+            return applyAll(next, (s) => (s.issuer?.sender === event.sender ? closed(s, event.now) : s));
         }
         case "dismiss": {
             // the user put the alert away; nothing else changes, so nothing is reconciled
@@ -414,27 +524,21 @@ export function apply(state: ScanState, event: ScanEvent): Step {
             return { state: { ...state, entries }, effects: [] };
         }
         case "adapter-removed": {
-            // the intent goes with the adapter; a call on the wire or a client of ours keeps the entry until its reply
-            // and the stop rule settle it. The call's intent is gone, so its reply reports facts and nothing else.
+            // the adapter takes everything of the path's with it: nothing of ours can be stopped through a gone path,
+            // and a replacement at the same path owes nothing to the old one, its client, its error or its deadline.
+            // A call on the wire keeps the entry until its reply, which reports facts and nothing else.
             const entry = state.entries.get(event.adapter);
             if (entry === undefined) return { state, effects: [] };
-            const gone: AdapterScan = {
-                ...entry,
-                desired: false,
-                stopByUser: false,
-                discovering: false,
-                powered: false,
-                starts: 0,
-                graceUntil: null,
-                deadline: null,
-                removed: true,
-                inFlight:
-                    entry.inFlight === null || entry.inFlight.stale
-                        ? entry.inFlight
-                        : { ...entry.inFlight, stale: true },
-            };
-            return applyOne(state, event.adapter, () => gone);
+            return applyOne(state, event.adapter, () => cleared(entry));
         }
+        case "bluez-gone":
+            return gone(state);
+        case "bluez-lost":
+            // the read channel failed or reopened; the daemon may live and keep our session. Every intent ends in the
+            // deadline's shape (no notice, no error written) and nothing is sent; the issuer stays, and the next ready
+            // snapshot decides it: the same owner with the adapter present gets the cleanup stop then, any other
+            // owner, or the adapter absent, releases it
+            return applyAll(unowned(state), (s) => want(s, false, event.now, false));
     }
 }
 
@@ -451,18 +555,25 @@ export function secondsLeft(deadline: number, now: number): number {
  * @param now - the clock reading of this render
  */
 export function scanDisplay(s: AdapterScan | undefined, seen: Seen, now: number): ScanDisplay {
+    // an outside power-off shows Powered false a snapshot before Discovering follows: the scan is over, nobody's
+    if (!seen.powered) return { kind: "idle" };
     if (seen.discovering) {
-        if (s?.desired)
+        if (s?.desired) {
             return {
                 kind: "scanning",
                 ours: true,
                 secondsLeft: secondsLeft(s.deadline ?? now + SCAN_DURATION_MS, now),
             };
-        return s?.inFlight?.kind === "stop" ? { kind: "stopping" } : { kind: "scanning", ours: false };
+        }
+        const call = s?.inFlight ?? null;
+        // a stop of this entry's on the wire, or one answered before BlueZ announced Discovering false: still stopping
+        if ((call?.kind === "stop" && call.status !== "orphan") || s?.settling) return { kind: "stopping" };
+        // a client of ours BlueZ may still hold, its stop refused, failed or paced by its grace: the scan stays ours
+        if (s !== undefined && s.issuer !== null) return { kind: "scanning", ours: true, secondsLeft: null };
+        return { kind: "scanning", ours: false };
     }
     if (s === undefined || !s.desired) return { kind: "idle" };
-    // starting means a call is out, a grace holds the next one, or our scan runs by the last observation and this
-    // render has not seen it yet; an intent that waits for nothing (the adapter is off) is idle, and the bar shows why
-    const waits = s.inFlight !== null || s.graceUntil !== null || s.deadline !== null;
-    return waits ? { kind: "starting" } : { kind: "idle" };
+    // a live intent always holds a call, a grace or its deadline (it needs power, and a spent budget gives up), so
+    // the scan this render has not seen yet is starting
+    return { kind: "starting" };
 }

@@ -233,7 +233,9 @@ export async function expectNoHorizontalScroll(page: Page): Promise<void> {
             const found: string[] = [];
             for (const element of document.querySelectorAll("*")) {
                 if (!(element instanceof HTMLElement)) continue;
-                const name = [element.tagName.toLowerCase(), ...[...element.classList].map((cls) => `.${cls}`)].join("");
+                const name = [element.tagName.toLowerCase(), ...[...element.classList].map((cls) => `.${cls}`)].join(
+                    "",
+                );
                 if (element.scrollLeft !== 0) found.push(`${name} scrollLeft=${element.scrollLeft}`);
                 const overflows = element.scrollWidth > element.clientWidth;
                 if (overflows && scrollers.has(getComputedStyle(element).overflowX)) {
@@ -255,6 +257,11 @@ export function addDevice(mock: BluezMock, adapter: string, address: string, ali
 /** Moves the fake unit: dbusmock's UpdateProperties on the unit object emits the PropertiesChanged Cockpit's service proxy follows. */
 export function setUnit(systemd: BusService, property: "ActiveState" | "LoadState", value: string): void {
     systemd.call(UNIT_PATH, DBUSMOCK_IFACE, "UpdateProperties", "sa{sv}", UNIT_IFACE, "1", property, "s", value);
+}
+
+/** How many times the fake saw a method on an object: the length of its recorded call list. */
+export function methodCallCount(mock: BluezMock, path: string, method: string): number {
+    return mock.methodCalls(path, method).length;
 }
 
 function serviceOf(destination: string): BusService {

@@ -1,9 +1,19 @@
 // The adapter card, the scan bar and the host state against BlueZ: the fake (00_adapter.py's hci0, "Test box",
 // 00:01:02:03:04:05) or the VM's real one, whose alias and address the first test reads back. The tests share one
 // page and run in order; what arms the fake skips on the VM lane with its reason.
-import type { Locator } from "@playwright/test";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { FrameLocator, Locator } from "@playwright/test";
 import * as v from "valibot";
-import { expect, expectAccessible, pageFrame, skipOnReal, test, toggleOf } from "./fixtures";
+import {
+    type BluezMock,
+    expect,
+    expectAccessible,
+    methodCallCount,
+    pageFrame,
+    skipOnReal,
+    test,
+    toggleOf,
+} from "./fixtures";
 
 const ADAPTER = "hci0";
 const ADAPTER_PATH = "/org/bluez/hci0";
@@ -12,6 +22,10 @@ const TEMPLATE_PATH = "/";
 const TEMPLATE_IFACE = "org.bluez.Mock";
 const SYSTEM_NAME = "Test box";
 const COUNTDOWN = /^(\d+) s left$/;
+const EXTERNAL_LABEL = "Scanning, started by another program";
+// A start the page sent on its own would show well within this: its call and BlueZ's answer take under a second
+const SETTLE_MS = 2000;
+const SAMPLE_MS = 250;
 // The settings with a timeout of their own, and a timeout value the page offers for each
 const TIMED_SETTINGS = [
     { setting: "Discoverable", timeout: "300" },
@@ -33,6 +47,38 @@ async function openSettings(card: Locator): Promise<void> {
 
 function secondsLeft(text: string | null): number {
     return Number(COUNTDOWN.exec(text ?? "")?.[1] ?? Number.NaN);
+}
+
+/** Runs `check`, which asserts without waiting, every SAMPLE_MS for `ms`: what must not happen had the window. */
+async function holdsFor(ms: number, check: () => Promise<void>): Promise<void> {
+    const until = Date.now() + ms;
+    do {
+        await check();
+        await sleep(SAMPLE_MS);
+    } while (Date.now() < until);
+    await check();
+}
+
+/**
+ * The page's own scan with its Stop refused by the bus: BlueZ keeps the page's discovery client, so the scan stays
+ * the page's, and the refusal's alert is up.
+ */
+async function holdRefusedScan(frame: FrameLocator, mock: BluezMock): Promise<void> {
+    const bar = frame.getByTestId("scan-bar");
+    await bar.locator('[data-action="scan"]').click();
+    await expect(bar).toHaveAttribute("data-ours", "true");
+    await expect.poll(() => mock.property(ADAPTER_PATH, ADAPTER_IFACE, "Discovering")).toBe("b true");
+
+    mock.harness(
+        "FailNext",
+        "ssss",
+        ADAPTER_PATH,
+        "StopDiscovery",
+        "org.freedesktop.DBus.Error.AccessDenied",
+        "Rejected",
+    );
+    await bar.locator('[data-action="stop-scan"]').click();
+    await expect(frame.getByTestId("action-alert")).toContainText("Scan:");
 }
 
 test("the card shows the adapter as bluetoothd reports it, powered, on a ready page", async ({ page, bluez }) => {
@@ -174,21 +220,77 @@ test("Scan starts discovery and counts down; Stop scan ends it", async ({ page, 
     await expect.poll(() => bluez.property(ADAPTER_PATH, ADAPTER_IFACE, "Discovering")).toBe("b false");
 });
 
-test("a scan BlueZ runs without the page shows as not ours, with Scan still offered", async ({ page, mock }) => {
+test("a scan another program started is named as such; Scan joins it with the countdown, Stop leaves it running", async ({
+    page,
+    mock,
+}) => {
     skipOnReal("Discovering set from outside is the fake's; a real discovery ends with its D-Bus client");
     const bar = pageFrame(page).getByTestId("scan-bar");
+    const named = bar.getByText(EXTERNAL_LABEL, { exact: true });
+    const scan = bar.locator('[data-action="scan"]');
+    const stop = bar.locator('[data-action="stop-scan"]');
 
     mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "true");
     await expect(bar).toHaveAttribute("data-status", "scanning");
     await expect(bar).toHaveAttribute("data-ours", "false");
-    await expect(bar.locator('[data-action="scan"]')).toBeEnabled();
+    await expect(named).toBeVisible();
     await expect(bar.getByTestId("scan-countdown")).toHaveCount(0);
+    await expect(stop).toHaveCount(0);
+    await expect(scan).toBeEnabled();
+    await expectAccessible(page);
 
+    await scan.click();
+    await expect(bar).toHaveAttribute("data-ours", "true");
+    await expect(bar.getByTestId("scan-countdown")).toHaveText(COUNTDOWN);
+    await expect(stop).toBeVisible();
+    await expect(named).toHaveCount(0);
+
+    // the page joined a running scan without a call of its own, so its Stop sends none: the fake, which has no
+    // per-client sessions and ends discovery on any StopDiscovery, still reads Discovering true
+    await stop.click();
+    await expect(bar).toHaveAttribute("data-ours", "false");
+    await expect(named).toBeVisible();
+    expect(mock.property(ADAPTER_PATH, ADAPTER_IFACE, "Discovering")).toBe("b true");
+
+    // the other program stops and starts again: the name goes and comes back
+    mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "false");
+    await expect(bar).toHaveAttribute("data-status", "idle");
+    mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "true");
+    await expect(named).toBeVisible();
     mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "false");
     await expect(bar).toHaveAttribute("data-status", "idle");
 });
 
-test("powering off while scanning returns the bar to idle without an alert", async ({ page, bluez }) => {
+test("a Stop BlueZ refuses leaves the scan the page's own: the bar says Scanning, not another program", async ({
+    page,
+    mock,
+}) => {
+    skipOnReal("FailNext is the fake's");
+    const frame = pageFrame(page);
+    const bar = frame.getByTestId("scan-bar");
+    const scan = bar.locator('[data-action="scan"]');
+    const stop = bar.locator('[data-action="stop-scan"]');
+
+    await holdRefusedScan(frame, mock);
+    await expect(bar).toHaveAttribute("data-ours", "true");
+    await expect(bar.getByText("Scanning", { exact: true })).toBeVisible();
+    await expect(bar.getByText(EXTERNAL_LABEL, { exact: true })).toHaveCount(0);
+    await expect(bar.getByTestId("scan-countdown")).toHaveCount(0);
+    await expect(scan).toBeEnabled();
+    expect(mock.property(ADAPTER_PATH, ADAPTER_IFACE, "Discovering")).toBe("b true");
+
+    // the refusal was armed once: Scan, then Stop, ends the scan and takes the alert with the intent
+    await scan.click();
+    await stop.click();
+    await expect(bar).toHaveAttribute("data-status", "idle");
+    await expect(frame.getByTestId("action-alert")).toHaveCount(0);
+    await expect.poll(() => mock.property(ADAPTER_PATH, ADAPTER_IFACE, "Discovering")).toBe("b false");
+});
+
+test("powering off while scanning returns the bar to idle without an alert, from the switch and from outside", async ({
+    page,
+    bluez,
+}) => {
     const frame = pageFrame(page);
     const bar = frame.getByTestId("scan-bar");
     const card = frame.getByTestId("adapter-card");
@@ -206,6 +308,23 @@ test("powering off while scanning returns the bar to idle without an alert", asy
 
     await toggleOf(power).click();
     await expect(card).toHaveAttribute("data-powered", "true");
+
+    // from outside the page, which cannot withdraw the intent first: the power going ends it, and its return starts
+    // nothing
+    await bar.locator('[data-action="scan"]').click();
+    await expect(bar).toHaveAttribute("data-ours", "true");
+    bluez.setAdapterProperty(ADAPTER, "Powered", false);
+    await expect(card).toHaveAttribute("data-powered", "false");
+    await expect(bar).toHaveAttribute("data-status", "idle");
+    bluez.setAdapterProperty(ADAPTER, "Powered", true);
+    await expect(card).toHaveAttribute("data-powered", "true");
+    await expect(bar).toHaveAttribute("data-status", "idle");
+    await holdsFor(SETTLE_MS, async () => {
+        expect(await bar.getAttribute("data-status")).toBe("idle");
+        expect(bluez.property(ADAPTER_PATH, ADAPTER_IFACE, "Discovering")).toBe("b false");
+    });
+    await expect(bar.locator('[data-action="scan"]')).toBeEnabled();
+    await expect(frame.getByTestId("action-alert")).toHaveCount(0);
 });
 
 test("a refused power write shows the alert of its tier, with its button", async ({ page, mock }) => {
@@ -227,10 +346,17 @@ test("a refused power write shows the alert of its tier, with its button", async
     await expect(frame.getByTestId("action-alert")).toHaveCount(0);
 });
 
-test("the page says so when the adapter goes, and is ready again when one returns", async ({ page, mock }) => {
+test("the page says so when the adapter goes, and is ready again when one returns, owing nothing to the old one's scan", async ({
+    page,
+    mock,
+}) => {
     skipOnReal("RemoveAdapterWithDevices and AddAdapter are the fake's");
     const frame = pageFrame(page);
     const state = frame.getByTestId("host-state");
+    const bar = frame.getByTestId("scan-bar");
+
+    // the page still holds the old adapter's discovery client when it goes
+    await holdRefusedScan(frame, mock);
 
     mock.call(TEMPLATE_PATH, TEMPLATE_IFACE, "RemoveAdapterWithDevices", "s", ADAPTER);
     await expect(state).toHaveAttribute("data-state", "no-adapter");
@@ -242,6 +368,50 @@ test("the page says so when the adapter goes, and is ready again when one return
     const card = frame.getByTestId("adapter-card");
     await expect(card).toHaveAttribute("data-powered", "true");
     await expect(card.getByTestId("adapter-name")).toHaveText(SYSTEM_NAME);
+    await expect(frame.getByTestId("action-alert")).toHaveCount(0);
+
+    // a scan on the replacement is another program's, not the old scan the page could not stop
+    mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "true");
+    await expect(bar.getByText(EXTERNAL_LABEL, { exact: true })).toBeVisible();
+    await expect(bar).toHaveAttribute("data-ours", "false");
+    mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "false");
+    await expect(bar).toHaveAttribute("data-status", "idle");
+});
+
+test("org.bluez released and reclaimed under the page's scan: the page recovers to ready, the fake receives no further call, and the scan reads as another program's", async ({
+    page,
+    mock,
+}) => {
+    skipOnReal("the fake gives up and reclaims its bus name; a real bluetoothd restart takes its adapters with it");
+    const frame = pageFrame(page);
+    const bar = frame.getByTestId("scan-bar");
+    const state = frame.getByTestId("host-state");
+    const named = bar.getByText(EXTERNAL_LABEL, { exact: true });
+    const starts = methodCallCount(mock, ADAPTER_PATH, "StartDiscovery");
+    const stops = methodCallCount(mock, ADAPTER_PATH, "StopDiscovery");
+
+    // the press is one StartDiscovery: the count's positive control
+    await bar.locator('[data-action="scan"]').click();
+    await expect(bar).toHaveAttribute("data-ours", "true");
+    await expect.poll(() => methodCallCount(mock, ADAPTER_PATH, "StartDiscovery")).toBe(starts + 1);
+
+    mock.releaseName();
+    await expect(state).toHaveAttribute("data-state", "no-service");
+    mock.claimName();
+    await expect(state).toHaveAttribute("data-state", "ready");
+
+    // the fake received nothing across the owner change (the store test proves nothing was issued), so it kept
+    // Discovering true: a scan the page no longer holds reads as another program's, and stays so
+    await expect(named).toBeVisible();
+    await holdsFor(SETTLE_MS, async () => {
+        expect(await named.isVisible()).toBe(true);
+        expect(await bar.getByTestId("scan-countdown").count()).toBe(0);
+        expect(methodCallCount(mock, ADAPTER_PATH, "StartDiscovery")).toBe(starts + 1);
+        expect(methodCallCount(mock, ADAPTER_PATH, "StopDiscovery")).toBe(stops);
+    });
+
+    mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "false");
+    await expect(bar).toHaveAttribute("data-status", "idle");
 });
 
 test("the ready page, settings open, has no serious or critical axe violations", async ({ page }) => {

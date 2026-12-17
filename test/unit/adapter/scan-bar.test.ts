@@ -1,0 +1,136 @@
+// What drifts silently: whose scan the bar says it is. BlueZ's Discovering is one flag for every client, so a scan
+// another program keeps running read as the page's own; the bar names it, offers no countdown and no Stop for it, and
+// keeps Scan; the page's own scan has the countdown and Stop; once the page's own scan ends under the other program's,
+// the name comes back; and a scan of the page's own whose Stop BlueZ refused stays the page's, without the countdown.
+import { expect, mock, test } from "bun:test";
+
+import type { ObjectPath } from "../../../src/bluez/types";
+import { cockpitModule, superuserModule } from "../cockpit-modules";
+
+// the bar's module reaches the page's scan store and the BlueZ client at load time
+mock.module("cockpit", cockpitModule);
+mock.module("superuser", superuserModule);
+
+const { act, createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { ScanBar } = await import("../../../src/adapter/scan-bar");
+const { INITIAL, SCAN_DURATION_MS, apply, scanDisplay } = await import("../../../src/adapter/scan");
+type CallKind = import("../../../src/adapter/scan").CallKind;
+type ScanEvent = import("../../../src/adapter/scan").ScanEvent;
+type ScanState = import("../../../src/adapter/scan").ScanState;
+
+const HCI0 = "/org/bluez/hci0" as ObjectPath;
+const ERROR = { sentence: "x", tier: "try-again", detail: "x" } as const;
+/** BlueZ's Discovering as rendered, true at every stage: another program's scan, the page's own, or a held one of the page's. */
+const DISCOVERING = { discovering: true, powered: true };
+const noop = (): void => undefined;
+
+/** What a reader of the bar sees: each item's text in order, and each button by its action, ":disabled" when it is. */
+interface BarShape {
+    readonly ours: string | null;
+    readonly items: readonly string[];
+    readonly buttons: readonly string[];
+}
+
+/** One stage: the events since the last, the clock reading of the render, the calls those events sent, and the bar. */
+interface Stage {
+    readonly name: string;
+    readonly events: readonly ScanEvent[];
+    readonly now: number;
+    readonly calls: readonly CallKind[];
+    readonly bar: BarShape;
+}
+
+const EXTERNAL: BarShape = {
+    ours: "false",
+    items: ["Scanning, started by another program", "Scan for devices"],
+    buttons: ["scan"],
+};
+const OWN: BarShape = { ours: "true", items: ["Scanning", "30 s left", "Stop scan"], buttons: ["stop-scan"] };
+const HELD: BarShape = { ours: "true", items: ["Scanning", "Scan for devices"], buttons: ["scan"] };
+
+const seen = (discovering: boolean, now: number): ScanEvent => ({
+    type: "adapter-changed",
+    adapter: HCI0,
+    discovering,
+    powered: true,
+    owner: ":1.5",
+    now,
+});
+const want = (desired: boolean, now: number): ScanEvent => ({ type: "desired-changed", adapter: HCI0, desired, now });
+
+const STAGES: readonly Stage[] = [
+    {
+        name: "another program's scan: named, no countdown, no Stop, Scan offered",
+        events: [seen(true, 0)],
+        now: 0,
+        calls: [],
+        bar: EXTERNAL,
+    },
+    {
+        name: "Scan pressed: the page's own countdown and Stop, no call since BlueZ already scans",
+        events: [want(true, 1000)],
+        now: 1000,
+        calls: [],
+        bar: OWN,
+    },
+    {
+        name: "the page's own scan ended under the other program's: named again, nothing of ours to stop",
+        events: [{ type: "tick", now: 1000 + SCAN_DURATION_MS }],
+        now: 1000 + SCAN_DURATION_MS,
+        calls: [],
+        bar: EXTERNAL,
+    },
+    {
+        name: "the page's own scan, its Stop refused by BlueZ: still ours, without the countdown",
+        events: [
+            seen(false, 40000),
+            want(true, 40000),
+            { type: "reply", adapter: HCI0, id: 0, outcome: { result: "ok" }, now: 40010 },
+            seen(true, 40020),
+            want(false, 41000),
+            { type: "reply", adapter: HCI0, id: 1, outcome: { result: "denied", error: ERROR }, now: 41010 },
+        ],
+        now: 41010,
+        calls: ["start", "stop"],
+        bar: HELD,
+    },
+];
+
+function shape(host: HTMLElement): BarShape {
+    const bar = host.querySelector<HTMLElement>('[data-testid="scan-bar"]');
+    if (bar === null) throw new Error("no scan bar rendered");
+
+    return {
+        ours: bar.getAttribute("data-ours"),
+        items: [...bar.children].map((item) => item.textContent ?? ""),
+        buttons: [...bar.querySelectorAll<HTMLButtonElement>("button[data-action]")].map(
+            (button) => `${button.dataset.action}${button.disabled ? ":disabled" : ""}`,
+        ),
+    };
+}
+
+test("the bar names a scan another program started; a scan of the page's own stays its own, countdown or not", () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    let state: ScanState = INITIAL;
+    const observed: Record<string, Pick<Stage, "calls" | "bar">> = {};
+
+    for (const stage of STAGES) {
+        const calls: CallKind[] = [];
+        for (const event of stage.events) {
+            const step = apply(state, event);
+            state = step.state;
+            calls.push(...step.effects.map((effect) => effect.effect));
+        }
+        const display = scanDisplay(state.entries.get(HCI0), DISCOVERING, stage.now);
+        const scan = { display, error: null, start: noop, stop: noop };
+        act(() => root.render(createElement(ScanBar, { scan, powered: true })));
+        observed[stage.name] = { calls, bar: shape(host) };
+    }
+    act(() => root.unmount());
+
+    expect(observed).toEqual(
+        Object.fromEntries(STAGES.map((stage) => [stage.name, { calls: stage.calls, bar: stage.bar }])),
+    );
+});

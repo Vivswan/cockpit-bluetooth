@@ -1,9 +1,12 @@
 // What drifts silently: the store is what keeps a scan alive while React is away. A dispatch runs the reducer's
 // effects through the client of their generation and answers them back; the clock ticks only while something waits,
 // one interval at a time, and stops when nothing does; every change and every tick notifies with a new snapshot;
-// observations come from `ready` snapshots alone, the empty one included; a swap moves the next intent to a new
-// client while the running scan's stop goes through the old one, closed once nothing refers to it; a client Cockpit
-// closes is dropped at once, nothing goes through it again, and a surviving intent starts through a fresh client.
+// a ready snapshot is an observation, the empty one included; nobody owning org.bluez ends every intent and
+// releases every issuer with no call, so bluetoothd replaced under a scan starts nothing on its return and nothing
+// of the page's wakes a stopped daemon; a read channel that fails under a scan ends the intent with a cleanup stop
+// through the old client, retried after a grace when it fails; a swap moves the next intent to a new client while the
+// running scan's stop goes through the old one, closed once nothing refers to it; a client Cockpit closes is dropped
+// at once, nothing goes through it again, and a surviving intent starts through a fresh client.
 import { expect, mock, test } from "bun:test";
 
 // The store reaches the BlueZ client module through the effect runner; that module's import of Cockpit's superuser
@@ -104,17 +107,19 @@ function harness() {
         registrations: () => registrations,
         notified: () => notified,
         seen: (discovering: boolean, powered = true) =>
-            store.dispatch({ type: "adapter-changed", adapter: HCI0, discovering, powered, now }),
+            store.dispatch({ type: "adapter-changed", adapter: HCI0, discovering, powered, owner: ":1.5", now }),
         want: (desired: boolean) => store.dispatch({ type: "desired-changed", adapter: HCI0, desired, now }),
     };
 }
 
-/** A stand-in for the BlueZ store: one notifier, one snapshot. */
+/** A stand-in for the BlueZ store: one notifier, one snapshot; `ready` publishes hci0 powered under an owner name. */
 function source() {
     const listeners = new Set<() => void>();
     let snapshot: ReturnType<ScanSource["getSnapshot"]> = { connection: { state: "opening" }, adapters: new Map() };
-    const adapter = (powered: boolean, discovering: boolean) =>
-        ({ Powered: powered, Discovering: discovering }) as unknown as Adapter1;
+    const publish = (next: typeof snapshot): void => {
+        snapshot = next;
+        for (const listener of listeners) listener();
+    };
     return {
         source: {
             subscribe: (listener: () => void) => {
@@ -123,11 +128,11 @@ function source() {
             },
             getSnapshot: () => snapshot,
         } satisfies ScanSource,
-        publish(next: typeof snapshot) {
-            snapshot = next;
-            for (const listener of listeners) listener();
+        publish,
+        ready: (owner: string, discovering: boolean) => {
+            const hci0 = { Powered: true, Discovering: discovering } as unknown as Adapter1;
+            publish({ connection: { state: "ready", owner }, adapters: new Map([[HCI0, hci0]]) });
         },
-        adapter,
     };
 }
 
@@ -151,7 +156,11 @@ test("effects go through the client of their generation and are answered; the cl
     h.advance(30000);
     expect(h.clients[0]?.calls).toEqual(["StartDiscovery", "StartDiscovery", "StopDiscovery"]);
     await h.settle();
-    expect(h.store.getSnapshot().state.entries.get(HCI0)?.issuer).toBeNull();
+    // the ok stop came before BlueZ's Discovering false: the entry settles for one more tick, then the clock stops
+    expect(h.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({ issuer: null, settling: true });
+    expect(h.registrations()).toBe(1);
+    h.advance(1000);
+    expect(h.store.getSnapshot().state.entries.get(HCI0)?.settling).toBe(false);
     expect(h.registrations()).toBe(0);
 });
 
@@ -175,45 +184,160 @@ test("the clock stops with the last failed stop of the budget", async () => {
     expect(h.registrations()).toBe(0);
     expect(h.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({
         desired: false,
-        issuer: 0,
+        issuer: { sender: 0 },
         graceUntil: null,
     });
 });
 
-test("every change and every tick notifies with a fresh snapshot; an event that changes nothing does not", () => {
+test("every change and every tick notifies with a fresh snapshot; an event that changes nothing does not", async () => {
     const h = harness();
-    h.seen(false, false);
-    expect(h.notified()).toBe(0);
-    const initial = h.store.getSnapshot();
-    h.want(true);
+    // another program's scan, which the intent joins without a call
+    h.seen(true);
     expect(h.notified()).toBe(1);
+    const initial = h.store.getSnapshot();
+    h.seen(true);
+    expect(h.notified()).toBe(1);
+    expect(h.store.getSnapshot()).toBe(initial);
+    h.want(true);
+    expect(h.notified()).toBe(2);
     const before = h.store.getSnapshot();
     expect(before).not.toBe(initial);
     expect(before.state).not.toBe(initial.state);
     h.store.dispatch({ type: "tick", now: 2 });
-    expect(h.notified()).toBe(2);
+    expect(h.notified()).toBe(3);
     expect(h.store.getSnapshot()).not.toBe(before);
     expect(h.store.getSnapshot().state).toBe(before.state);
+    expect(h.clients).toEqual([]);
+
+    // the adapter off under a start of ours: the start goes stale once, and a second observation changes nothing
+    const g = harness();
+    g.seen(false);
+    g.want(true);
+    g.seen(false, false);
+    const dark = g.store.getSnapshot();
+    expect(dark.state.entries.get(HCI0)).toMatchObject({
+        desired: false,
+        inFlight: { kind: "start", status: "stale" },
+    });
+    const heard = g.notified();
+    g.seen(false, false);
+    expect(g.store.getSnapshot()).toBe(dark);
+    expect(g.notified()).toBe(heard);
+    await g.settle();
 });
 
-test("observations come from ready snapshots alone: opening says nothing, an empty ready map removes the adapter", async () => {
+test("nobody owning org.bluez ends every intent with no call: bluetoothd replaced under a scan starts nothing on its return", async () => {
     const h = harness();
     const s = source();
     h.store.attach(s.source);
-    s.publish({ connection: { state: "ready", owner: ":1.5" }, adapters: new Map([[HCI0, s.adapter(true, false)]]) });
+    s.ready(":1.5", false);
     h.want(true);
     await h.settle();
-    expect(h.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({ desired: true, issuer: 0 });
+    s.ready(":1.5", true);
+    expect(h.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({ desired: true, issuer: { sender: 0 } });
 
-    s.publish({ connection: { state: "opening" }, adapters: new Map() });
-    expect(h.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({ desired: true, removed: false });
-    expect(h.clients[0]?.calls).toEqual(["StartDiscovery"]);
-
-    s.publish({ connection: { state: "ready", owner: ":1.5" }, adapters: new Map() });
-    expect(h.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({ desired: false, removed: true });
-    expect(h.clients[0]?.calls).toEqual(["StartDiscovery", "StopDiscovery"]);
-    await h.settle();
+    // no owner: the entry goes at once and nothing is sent; the channel opening; the old client's close
+    s.publish({ connection: { state: "no-owner" }, adapters: new Map() });
     expect(h.store.getSnapshot().state.entries.size).toBe(0);
+    expect(h.clients.map((c) => c.calls)).toEqual([["StartDiscovery"]]);
+    s.publish({ connection: { state: "opening" }, adapters: new Map() });
+    h.clients[0]?.lose();
+    expect(h.store.getSnapshot().state.entries.size).toBe(0);
+    // ready under the new daemon with hci0 powered and not discovering: no start, no notice, the clock idle
+    s.ready(":1.9", false);
+    expect(h.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({
+        desired: false,
+        issuer: null,
+        lastError: null,
+    });
+    expect(h.registrations()).toBe(0);
+    await h.settle();
+    expect(h.clients.map((c) => c.calls)).toEqual([["StartDiscovery"]]);
+
+    // an empty ready map removes the adapter: the entry goes at once, and no stop goes after it
+    h.want(true);
+    await h.settle();
+    s.publish({ connection: { state: "ready", owner: ":1.9" }, adapters: new Map() });
+    expect(h.store.getSnapshot().state.entries.size).toBe(0);
+    expect(h.clients.map((c) => c.calls)).toEqual([["StartDiscovery"], ["StartDiscovery"]]);
+    await h.settle();
+    expect(h.registrations()).toBe(0);
+});
+
+test("a read channel that fails under a scan: nothing is sent until ready under the same owner, then the cleanup stop", async () => {
+    const h = harness();
+    const s = source();
+    h.store.attach(s.source);
+    s.ready(":1.5", false);
+    h.want(true);
+    await h.settle();
+    s.ready(":1.5", true);
+
+    // the channel closes: the intent ends, the issuer is retained, nothing is sent, the clock is idle
+    s.publish({ connection: { state: "closed", error: { problem: "disconnected" } }, adapters: new Map() });
+    expect(h.clients.map((c) => c.calls)).toEqual([["StartDiscovery"]]);
+    expect(h.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({
+        desired: false,
+        issuer: { sender: 0, owner: ":1.5" },
+    });
+    expect(h.registrations()).toBe(0);
+    // Check again reopens it: opening sends nothing; ready under the same owner, Discovering still true, sends the stop
+    s.publish({ connection: { state: "opening" }, adapters: new Map() });
+    expect(h.clients.map((c) => c.calls)).toEqual([["StartDiscovery"]]);
+    s.ready(":1.5", true);
+    expect(h.clients.map((c) => c.calls)).toEqual([["StartDiscovery", "StopDiscovery"]]);
+    await h.settle();
+    expect(h.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({
+        desired: false,
+        issuer: null,
+        settling: true,
+    });
+    h.advance(1000);
+    expect(h.registrations()).toBe(0);
+
+    // the same loss, then ready under another owner: released, nothing sent, the scan is another program's
+    const g = harness();
+    const t = source();
+    g.store.attach(t.source);
+    t.ready(":1.5", false);
+    g.want(true);
+    await g.settle();
+    t.publish({ connection: { state: "opening" }, adapters: new Map() });
+    t.ready(":1.6", true);
+    expect(g.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({ desired: false, issuer: null });
+    await g.settle();
+    expect(g.clients.map((c) => c.calls)).toEqual([["StartDiscovery"]]);
+    expect(g.registrations()).toBe(0);
+});
+
+test("a cleanup stop that fails is retried after the grace while ready, and held by a loss until ready again", async () => {
+    const h = harness();
+    const s = source();
+    h.store.attach(s.source);
+    s.ready(":1.5", false);
+    h.want(true);
+    await h.settle();
+    s.ready(":1.5", true);
+    const client = h.clients[0];
+    if (client === undefined) throw new Error("no client");
+
+    s.publish({ connection: { state: "closed", error: { problem: "disconnected" } }, adapters: new Map() });
+    client.failing = true;
+    s.ready(":1.5", true);
+    await h.settle();
+    expect(client.calls).toEqual(["StartDiscovery", "StopDiscovery"]);
+    expect(h.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({ issuer: { sender: 0 }, graceUntil: 3000 });
+    expect(h.registrations()).toBe(1);
+    // the channel fails again inside the grace: the retry waits for ready, the clock stops
+    s.publish({ connection: { state: "closed", error: { problem: "disconnected" } }, adapters: new Map() });
+    expect(h.registrations()).toBe(0);
+    h.advance(3000);
+    expect(client.calls).toEqual(["StartDiscovery", "StopDiscovery"]);
+    client.failing = false;
+    s.ready(":1.5", true);
+    expect(client.calls).toEqual(["StartDiscovery", "StopDiscovery", "StopDiscovery"]);
+    await h.settle();
+    expect(h.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({ issuer: null, settling: true });
 });
 
 test("a swap moves the next intent to a new client; the running scan stops through the old one, then closed", async () => {
@@ -254,7 +378,11 @@ test("a client Cockpit closes gets no further call; the intent it carried starts
     expect(h.clients[1]?.calls).toEqual(["StartDiscovery"]);
     await h.settle();
     expect(dead.calls).toEqual(["StartDiscovery"]);
-    expect(h.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({ desired: true, issuer: 1, inFlight: null });
+    expect(h.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({
+        desired: true,
+        issuer: { sender: 1 },
+        inFlight: null,
+    });
 
     // a close while a start is out through the client: the start's rejection is judged no further, the close counts
     // as the attempt, and the next start waits for the grace
@@ -271,5 +399,9 @@ test("a client Cockpit closes gets no further call; the intent it carried starts
     g.advance(3000);
     expect(g.clients.map((c) => c.calls)).toEqual([["StartDiscovery"], ["StartDiscovery"]]);
     await g.settle();
-    expect(g.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({ desired: true, issuer: 1, lastError: null });
+    expect(g.store.getSnapshot().state.entries.get(HCI0)).toMatchObject({
+        desired: true,
+        issuer: { sender: 1 },
+        lastError: null,
+    });
 });

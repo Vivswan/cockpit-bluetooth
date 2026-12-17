@@ -44,7 +44,9 @@ function scanError(
     dispatch: (event: ScanEvent) => void,
 ): ScanError | null {
     if (adapter === null || entry === undefined || entry.lastError === null) return null;
-    if (display.kind === "starting" || display.kind === "stopping") return null;
+    if (display.kind === "starting") return null;
+    // a stop on the wire hides the last word; the settling second after an ok stop hides only one that is not final
+    if (display.kind === "stopping" && (entry.inFlight !== null || !entry.lastError.final)) return null;
     const { call, error } = entry.lastError;
     return {
         error: error ?? NO_EFFECT,
@@ -56,7 +58,8 @@ function scanError(
 /**
  * The page's discovery intent for the selected adapter, read from the page's scan store: the hook dispatches the
  * user's intent and renders what the store and the rendered BlueZ snapshot show. The store feeds itself from the
- * BlueZ store and lives on when this view unmounts, so a scan started before a store reconnect is still ours.
+ * BlueZ store and lives on when this view unmounts, so a scan started before this view remounts is still ours; a
+ * generation swap moves only the next start to a new client, and a BlueZ store that is no longer ready ends the scan.
  *
  * @param adapters - the rendered snapshot's adapters, for the selected adapter's Discovering and Powered
  * @param adapter - the selected adapter
@@ -85,7 +88,7 @@ function ScanControls({ scan, powered }: { readonly scan: Scan; readonly powered
     switch (display.kind) {
         case "idle":
         case "scanning":
-            if (display.kind === "scanning" && display.ours) {
+            if (display.kind === "scanning" && display.ours && display.secondsLeft !== null) {
                 return (
                     <>
                         <FlexItem>{_("Scanning")}</FlexItem>
@@ -102,7 +105,9 @@ function ScanControls({ scan, powered }: { readonly scan: Scan; readonly powered
             }
             return (
                 <>
-                    {display.kind === "scanning" && <FlexItem>{_("Scanning")}</FlexItem>}
+                    {display.kind === "scanning" && (
+                        <FlexItem>{display.ours ? _("Scanning") : _("Scanning, started by another program")}</FlexItem>
+                    )}
                     <FlexItem>
                         <Button variant="secondary" onClick={scan.start} isDisabled={!powered} data-action="scan">
                             {_("Scan for devices")}

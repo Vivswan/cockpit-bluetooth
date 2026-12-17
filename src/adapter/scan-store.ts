@@ -1,7 +1,9 @@
 // The scan's home for the page's life: the reconciler's state, the clients its calls go through, the observations it
 // reads from the BlueZ store, and its clock. React subscribes and dispatches the user's intent but owns none of it,
-// because the page shell unmounts the adapter view on every store reconnect while BlueZ keeps our discovery client
-// bound to the sender that started it.
+// because the page shell unmounts the adapter view while a scan runs on, and BlueZ keeps our discovery client bound
+// to the sender that started it. A generation swap (administrative access changing) moves only the next start to a
+// new client; a BlueZ store that is no longer ready ends every intent and sends nothing, and the next ready snapshot
+// decides what a retained client of ours still holds, by the daemon's owner name.
 
 import cockpit from "cockpit";
 import { superuser } from "superuser";
@@ -35,22 +37,68 @@ export interface ScanStore {
     getSnapshot(): ScanSnapshot;
     subscribe(listener: () => void): () => void;
     dispatch(event: ScanEvent): void;
-    /** Feed every `ready` snapshot of `source` as observations; an `opening` snapshot says nothing about adapters. */
+    /**
+     * Feed every `ready` snapshot of `source` as observations, each carrying the owner name it was read under. A
+     * snapshot that is not ready ends every intent and sends nothing: with nobody owning org.bluez the daemon is gone
+     * and its sessions with it, so every issuer is released too; a read channel that failed or reopened (closed,
+     * denied, opening after ready) retains the issuers, and the next ready snapshot decides each by its owner. The
+     * BlueZ store publishes `opening` before a new connection's ready snapshot, so a replacement daemon is met after a
+     * loss; a bare owner change on ready is decided the same way.
+     */
     attach(source: ScanSource): () => void;
     now(): number;
 }
 
 function waits(state: ScanState): boolean {
-    return [...state.entries.values()].some((entry) => entry.deadline !== null || entry.graceUntil !== null);
+    return [...state.entries.values()].some(
+        (entry) => entry.deadline !== null || entry.graceUntil !== null || entry.settling,
+    );
 }
 
 function uses(state: ScanState, sender: Generation): boolean {
-    return [...state.entries.values()].some((entry) => entry.issuer === sender || entry.inFlight?.sender === sender);
+    return [...state.entries.values()].some(
+        (entry) => entry.issuer?.sender === sender || entry.inFlight?.sender === sender,
+    );
+}
+
+/** The live clients by generation: opened on first call, dropped the moment Cockpit closes one, closed once unused. */
+interface ClientPool {
+    client(sender: Generation): ScanClient;
+    /** A client nothing in `state` refers to any more is closed; the current generation stays for the next start. */
+    release(state: ScanState): void;
+}
+
+/** The pool over `open`; `lost` hears the generation of a client Cockpit closed, after the pool dropped it. */
+function clientPool(open: () => ScanClient, lost: (sender: Generation) => void): ClientPool {
+    const clients = new Map<Generation, ScanClient>();
+    return {
+        client(sender) {
+            let opened = clients.get(sender);
+            if (opened === undefined) {
+                const fresh = open();
+                clients.set(sender, fresh);
+                fresh.onClose(() => {
+                    if (clients.get(sender) !== fresh) return;
+                    clients.delete(sender);
+                    lost(sender);
+                });
+                opened = fresh;
+            }
+            return opened;
+        },
+        release(state) {
+            for (const [sender, opened] of clients) {
+                if (sender === state.sender || uses(state, sender)) continue;
+                clients.delete(sender);
+                opened.close();
+            }
+        },
+    };
 }
 
 /**
  * The reconciler as a store: every event runs `apply`, the effects run through the client their `sender` names, and
- * the clock ticks once a second for as long as any adapter has a deadline or a grace pending. The clients are the
+ * the clock ticks once a second for as long as any adapter has a deadline, a grace pending or an ok stop settling. The
  * live ones: opened when a generation first calls, closed once no entry refers to one (an older generation stays as
  * long as an intent it started does), and dropped the moment Cockpit closes one, before the reconciler hears of it, so
  * no call ever goes to a closed client.
@@ -60,34 +108,10 @@ export function createScanStore(open: () => ScanClient, clock: ScanClock): ScanS
     let snapshot: ScanSnapshot = { state };
     let stopTicking: (() => void) | null = null;
     const listeners = new Set<() => void>();
-    const clients = new Map<Generation, ScanClient>();
+    const pool = clientPool(open, (sender) => dispatch({ type: "client-close", sender, now: clock.now() }));
 
     const answer = (reply: Reply): void => dispatch({ ...reply, now: clock.now() });
     const tick = (): void => dispatch({ type: "tick", now: clock.now() });
-
-    function client(sender: Generation): ScanClient {
-        let opened = clients.get(sender);
-        if (opened === undefined) {
-            const fresh = open();
-            clients.set(sender, fresh);
-            fresh.onClose(() => {
-                if (clients.get(sender) !== fresh) return;
-                clients.delete(sender);
-                dispatch({ type: "client-close", sender, now: clock.now() });
-            });
-            opened = fresh;
-        }
-        return opened;
-    }
-
-    /** A client nothing refers to any more is closed; the current generation stays for the next start. */
-    function releaseClients(): void {
-        for (const [sender, opened] of clients) {
-            if (sender === state.sender || uses(state, sender)) continue;
-            clients.delete(sender);
-            opened.close();
-        }
-    }
 
     function keepTime(): void {
         if (waits(state)) stopTicking ??= clock.every(TICK_MS, tick);
@@ -101,8 +125,8 @@ export function createScanStore(open: () => ScanClient, clock: ScanClock): ScanS
         const step = apply(state, event);
         const changed = step.state !== state;
         state = step.state;
-        for (const effect of step.effects) performEffect(client(effect.sender).call, answer, effect);
-        releaseClients();
+        for (const effect of step.effects) performEffect(pool.client(effect.sender).call, answer, effect);
+        pool.release(state);
         keepTime();
         if (!changed && event.type !== "tick") return;
         snapshot = { state };
@@ -111,11 +135,19 @@ export function createScanStore(open: () => ScanClient, clock: ScanClock): ScanS
 
     function observe(source: ScanSource): void {
         const seen = source.getSnapshot();
-        if (seen.connection.state !== "ready") return;
+        if (seen.connection.state === "no-owner") {
+            dispatch({ type: "bluez-gone", now: clock.now() });
+            return;
+        }
+        if (seen.connection.state !== "ready") {
+            dispatch({ type: "bluez-lost", now: clock.now() });
+            return;
+        }
+        const { owner } = seen.connection;
         const now = clock.now();
         for (const [path, record] of seen.adapters) {
             const { Discovering: discovering, Powered: powered } = record;
-            dispatch({ type: "adapter-changed", adapter: path, discovering, powered, now });
+            dispatch({ type: "adapter-changed", adapter: path, discovering, powered, owner, now });
         }
         for (const [path, entry] of state.entries) {
             if (!seen.adapters.has(path) && !entry.removed) dispatch({ type: "adapter-removed", adapter: path });

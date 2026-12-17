@@ -4,28 +4,14 @@
 import { describe, expect, mock, test } from "bun:test";
 
 import type { Battery1, Device1, ObjectPath } from "../../../src/bluez/types";
-import { format } from "../cockpit-format";
+import { cockpitModule, superuserModule } from "../cockpit-modules";
 import { device, HCI0, KEYBOARD, PHONE, SPEAKER } from "./fixtures";
 
 // the rows reach the page's BlueZ store at run time; that module's imports of Cockpit's client and superuser would
 // open channels at load time, and the alert's imports of Cockpit's hooks ask for the user then. The store's one
 // read is refused, so it reports a failed connection and lists nothing, which the markup under test never shows.
-mock.module("cockpit", () => ({
-    default: {
-        gettext: (text: string) => text,
-        format,
-        message: (problem: string) => problem,
-        dbus: () => ({
-            call: () => Promise.reject(new Error("no bus")),
-            subscribe: () => undefined,
-            addEventListener: () => undefined,
-            close: () => undefined,
-        }),
-        user: () => Promise.resolve(null),
-        addEventListener: () => undefined,
-    },
-}));
-mock.module("superuser", () => ({ superuser: { addEventListener: () => undefined } }));
+mock.module("cockpit", cockpitModule);
+mock.module("superuser", superuserModule);
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
