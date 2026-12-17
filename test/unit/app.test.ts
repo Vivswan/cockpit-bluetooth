@@ -51,6 +51,23 @@ function componentClassesOverridden(): string[] {
     return [...new Set([...scss.matchAll(/\bpf-v6-c-[a-z0-9_-]+/g)].map((match) => match[0]))].sort();
 }
 
+/** The names app.scss's `@container` rules query. */
+function containersQueried(): string[] {
+    const scss = readFileSync(join(ROOT, "src", "app.scss"), "utf8");
+    return [...new Set([...scss.matchAll(/@container\s+([a-z0-9-]+)/g)].map((match) => match[1]))].sort();
+}
+
+/** The container names PatternFly's base stylesheets declare, space-separated in each `container-name`. */
+function containersDeclared(): Set<string> {
+    const names = new Set<string>();
+    for (const file of new Bun.Glob("*.css").scanSync({ cwd: join(PATTERNFLY, "base"), absolute: true })) {
+        for (const match of readFileSync(file, "utf8").matchAll(/container-name:\s*([^;]+);/g)) {
+            for (const name of match[1].trim().split(/\s+/)) names.add(name);
+        }
+    }
+    return names;
+}
+
 /** One `<Modal>` element: the file it sits in and its `position` attribute's string value, null when absent or not a string. */
 interface ModalTag {
     readonly file: string;
@@ -170,6 +187,17 @@ test("every PatternFly component class named in app.scss is one PatternFly's com
 
     const undefinedClasses = overridden.filter((name) => !defines(sheet, name));
     expect(undefinedClasses).toEqual([]);
+});
+
+// A container query names its container by a name PatternFly declares in its base stylesheet; a rule on a renamed or
+// dropped container matches nothing, silently, as an overridden class would.
+test("every container name app.scss queries is one PatternFly's base stylesheets declare", () => {
+    const queried = containersQueried();
+    expect(queried.length).toBeGreaterThan(0);
+    const declared = containersDeclared();
+
+    const undeclared = queried.filter((name) => !declared.has(name));
+    expect(undeclared).toEqual([]);
 });
 
 // Cockpit's own dialogs (pkg/lib) open at the top of the frame; the pairing prompts once opened centred, unlike

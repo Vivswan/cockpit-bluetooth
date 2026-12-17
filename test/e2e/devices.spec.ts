@@ -50,6 +50,8 @@ const UNNAMED = Array.from({ length: 20 }, (_, i) => `AA:BB:CC:DD:F0:${(i + 1).t
 const NARROW = { width: 900, height: 800 };
 // A wide frame: the panel takes a third of the drawer beside the table, which keeps its columns
 const WIDE = { width: 2000, height: 1000 };
+// A phone's width: the shell's navigation folds to a bottom bar and the stacked rows have the frame's whole width
+const PHONE_WIDTH = { width: 375, height: 800 };
 
 test.describe.configure({ mode: "serial" });
 skipOnReal("the fixture set is the fake's");
@@ -645,6 +647,43 @@ test("beside the long name, Battery and Signal keep one line each; stacked, a ce
     await expect(frame.getByTestId("device-signal")).toHaveCount(0);
     mock.harness("RemoveBattery", "s", devicePath(KEYBOARD));
     await expect(frame.getByTestId("device-battery")).toHaveCount(0);
+});
+
+/** Whether some element in `box` cuts its text short: content wider than the element that holds it. */
+function clipsText(box: Locator): Promise<boolean> {
+    return box.evaluate((node) =>
+        [node, ...node.querySelectorAll("*")].some((element) => element.scrollWidth > element.clientWidth),
+    );
+}
+
+// Stacked, PatternFly sets the actions cell in a column beside the labelled cells, sized for a kebab; with the main
+// button beside it a 375 px frame left the name, the badge, the address and the status some 40 px, and the address
+// broke one character per line. The cell takes a row of its own under them, its buttons still at the end.
+test("at 375 the actions take a row of their own under the labelled cells, whose text keeps its lines", async ({
+    page,
+}) => {
+    const keyboard = deviceRow(page, KEYBOARD);
+    const cells = keyboard.locator("td");
+    // the lowest edge of the labelled cells shown: the actions row starts under all of them
+    const cellsBottom = (): Promise<number> =>
+        keyboard.locator("td[data-label]").evaluateAll((labelled) =>
+            Math.max(
+                ...labelled
+                    .filter((cell) => getComputedStyle(cell).display !== "none")
+                    .map((cell) => cell.getBoundingClientRect().bottom),
+            ),
+        );
+
+    await atViewport(page, PHONE_WIDTH, async () => {
+        expect(await leftOf(cells.last())).toBe(await leftOf(cells.first()));
+        expect(await rightOf(cells.last())).toBe(await rightOf(cells.first()));
+        expect(await cells.last().evaluate((cell) => cell.getBoundingClientRect().top)).toBeGreaterThanOrEqual(
+            await cellsBottom(),
+        );
+        expect(await keyboard.getByTestId("device-address").evaluate(contentLines)).toBe(1);
+        expect(await keyboard.getByTestId("device-status").locator("div").first().evaluate(contentLines)).toBe(1);
+        expect(await clipsText(keyboard.getByTestId("kind-badge"))).toBe(false);
+    });
 });
 
 // The toolbar aligned its items at the top, so the checkbox sat 8 px above the field's centre, and the field grew

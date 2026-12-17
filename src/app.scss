@@ -4,11 +4,23 @@
 @use "@patternfly/patternfly/utilities/Flex/flex";
 @use "@patternfly/patternfly/utilities/Spacing/spacing";
 @use "@patternfly/patternfly/utilities/Text/text";
+// PatternFly's own breakpoints, not Cockpit's page.scss redefinitions: the table's stacking width is PatternFly's.
+@use "@patternfly/patternfly/sass-utilities" as pf;
 
 /* The kind badge sits one small spacer from its device's name. Cockpit's PatternFly overrides give a Flex without a
    space-items modifier the medium gap. With one, the effective column gap is zero. The gap is set here instead. */
 .bluetooth-page .device-title {
     gap: var(--pf-t--global--spacer--sm);
+}
+
+/* Stacked, PatternFly puts a table's actions cell in a column beside the labelled cells, sized for a kebab; with a
+   row's main button in it, the cells keep some 40 px at 375 px. The cell takes a row of its own under them instead.
+   The query is the table's own stacking condition. */
+@container pf-v6-contain-table (max-width: #{pf.pf-v6-max-width-bp(pf.$pf-v6-global--breakpoint--md)}) {
+    .bluetooth-page .pf-m-grid-md.pf-v6-c-table .pf-v6-c-table__action {
+        grid-row-start: auto;
+        grid-column: 1;
+    }
 }
 
 /* An address is selectable as one token. */
