@@ -22,9 +22,11 @@ const SYSTEMD = "org.freedesktop.systemd1";
 const MOCK = "org.freedesktop.DBus.Mock";
 const BLUEZ_MOCK = "org.bluez.Mock";
 const ADAPTER = "/org/bluez/hci0";
+/** The start-up adapter's name, the one adapter with a switch in the harness sysfs tree (test/harness/container/sysfs.ts). */
+export const HCI0 = "hci0";
+/** The second adapter the Adapter group adds, with no switch; with hci0 re-added, the world the advertised calls are written for. */
+const HCI1 = "hci1";
 const UNIT = "/org/freedesktop/systemd1/unit/bluetooth_service";
-// the unit's state at start-up, as test/fake-systemd/00_bluetooth_unit.py loads it; a reset puts it back
-const UNIT_AT_START = "inactive";
 // the message a fault row's error carries; the page shows it behind "Show details", and for Failed maps it (to its unknown-reason sentence)
 const FAULT_MESSAGE = "Simulated by the dev panel";
 // The names the page maps (src/bluez/types.ts is the one list, errors.ts the mapping): what a fault row makes the
@@ -47,7 +49,7 @@ export interface BusctlCall {
     readonly args: readonly string[];
 }
 
-/** A host action actions.ts implements; each names the busctl calls it makes (`callsOf`), so it is gated like a call row. */
+/** A host action actions.ts implements; each names the busctl calls it makes (`callsOf`), so it is gated like a call row; the ones that move the world are steps (`stepsOf`). */
 type Action =
     | { readonly action: "remove-devices" }
     | { readonly action: "reset-world" }
@@ -55,7 +57,33 @@ type Action =
     | { readonly action: "power-on" }
     | { readonly action: "remove-adapters" }
     | { readonly action: "stop-container" }
-    | { readonly action: "restart-session"; readonly user: SessionUser };
+    | { readonly action: "restart-session"; readonly user: SessionUser }
+    | { readonly action: "page-state"; readonly state: PageState };
+
+/** The page states a row puts the world into, each named by the title the page then shows; ready is the baseline alone. */
+type PageState = "service-stopped" | "not-installed" | "radio-off" | "ready";
+
+/** The actions that move the world through steps (`stepsOf`); the removals and the session's have code of their own in actions.ts. */
+type StepAction = Extract<Action, { readonly action: "reset-world" | "page-state" | "rfkill" | "power-on" }>;
+
+/** Two of BlueZ's PowerState values (src/bluez/types.ts): the ones a switch leaves an adapter in. */
+export type Power = "on" | "off-blocked";
+
+/** One step of a world-moving action, as `stepsOf` composes it and actions.ts runs it: a busctl call, or a move of the host's own that no single call makes. */
+export type Step =
+    | { readonly step: "call"; readonly call: BusctlCall }
+    // org.bluez's activation file in place and the bus reloaded, or the file aside: the name activatable or not, read back from the bus
+    | { readonly step: "activation"; readonly installed: boolean }
+    // org.bluez back on the bus when a row released it
+    | { readonly step: "claim-name" }
+    // the switch's two bits, written before the power change that follows, as rfkill precedes bluetoothd's
+    | { readonly step: "switch"; readonly soft: boolean; readonly hard: boolean }
+    // the start-up adapter added back when the world lost it
+    | { readonly step: "adapter-present" }
+    // every adapter's power, hci0's and any added since
+    | { readonly step: "power-all"; readonly power: Power }
+    // the world's scripts again, after a Reset
+    | { readonly step: "rebuild-world" };
 
 /** A row's own input: a slider, which sends the row when released (such a row has no button), or a pick the row's button sends. */
 export type Input =
@@ -98,9 +126,104 @@ function adapterProperty(name: string, type: string, value: string): BusctlCall 
     return bluezMock("/org/bluez", "SetAdapterProperty", "ssv", "hci0", name, type, value);
 }
 
-/** The fake unit's ActiveState, through dbusmock's UpdateProperties on the unit object, as its script documents. */
-function unitState(state: string): BusctlCall {
-    return { bus: SYSTEMD, path: UNIT, iface: MOCK, method: "UpdateProperties", signature: "sa{sv}", args: ["org.freedesktop.systemd1.Unit", "1", "ActiveState", "s", state] };
+/** The fake unit's properties, through dbusmock's UpdateProperties on the unit object, as its script documents. */
+function unitProperties(properties: Readonly<Record<string, string>>): BusctlCall {
+    const entries = Object.entries(properties);
+    const args = ["org.freedesktop.systemd1.Unit", String(entries.length), ...entries.flatMap(([name, value]) => [name, "s", value])];
+
+    return { bus: SYSTEMD, path: UNIT, iface: MOCK, method: "UpdateProperties", signature: "sa{sv}", args };
+}
+
+/**
+ * The operations the page states, the switch rows and the reset compose, each defined once (`stepsOf` composes them,
+ * actions.ts runs them). The unit's readings are systemd's: running and stopped for a unit with a file (loaded),
+ * missing for one without (not-found, inactive, as LoadUnit answers); stopped is also how 00_bluetooth_unit.py loads it.
+ */
+export const WORLD = {
+    /** the start-up adapter, as test/fake-bluez/00_adapter.py adds it, for a world that lost every adapter */
+    addHci0: bluezMock("/", "AddAdapter", "ss", HCI0, "Test box"),
+    unitRunning: unitProperties({ LoadState: "loaded", ActiveState: "active" }),
+    unitStopped: unitProperties({ LoadState: "loaded", ActiveState: "inactive" }),
+    unitMissing: unitProperties({ LoadState: "not-found", ActiveState: "inactive" }),
+    /** the fake's ReleaseName: org.bluez leaves the bus, as a stopped bluetoothd's does */
+    releaseName: { bus: BLUEZ, path: "/", iface: BLUEZ_MOCK, method: "ReleaseName", signature: "", args: [] } as BusctlCall,
+    resetMock: mock("/", "Reset", ""),
+    /** An adapter's power as bluetoothd reports it. The page's Unblock clears hci0's soft bit alone, so hci0's block is its switch's to tell, and the other adapters carry PowerState beside Powered. */
+    power: (adapter: string, power: Power): readonly BusctlCall[] => {
+        const powered = bluezMock("/org/bluez", "SetAdapterProperty", "ssv", adapter, "Powered", "b", String(power === "on"));
+        if (adapter === HCI0) {
+            return [powered];
+        }
+
+        return [powered, bluezMock("/org/bluez", "SetAdapterProperty", "ssv", adapter, "PowerState", "s", power)];
+    },
+} as const;
+
+const callStep = (call: BusctlCall): Step => ({ step: "call", call });
+
+/**
+ * The world every page state and the reset start from, so a row leaves the same activation, ownership, unit, adapter
+ * power and switch bits whatever row came before (devices and discovery are outside it): org.bluez activatable and
+ * owned, the switch unblocked first (so no adapter is announced powered behind a blocked switch), hci0 present, the
+ * unit loaded and active, every adapter powered.
+ */
+const BASELINE: readonly Step[] = [
+    { step: "activation", installed: true },
+    { step: "claim-name" },
+    { step: "switch", soft: false, hard: false },
+    { step: "adapter-present" },
+    callStep(WORLD.unitRunning),
+    { step: "power-all", power: "on" },
+];
+
+/** A page state's own steps after the baseline; ready adds none. Radio switched off is type-wide, as `rfkill block bluetooth` is: the switch soft-blocked, every adapter off-blocked. */
+function stepsOfState(state: PageState): readonly Step[] {
+    switch (state) {
+        case "service-stopped":
+            return [callStep(WORLD.unitStopped), callStep(WORLD.releaseName)];
+        case "not-installed":
+            return [callStep(WORLD.unitMissing), callStep(WORLD.releaseName), { step: "activation", installed: false }];
+        case "radio-off":
+            return [{ step: "switch", soft: true, hard: false }, { step: "power-all", power: "off-blocked" }];
+        case "ready":
+            return [];
+    }
+}
+
+/** The steps of a world-moving action, in the order actions.ts runs them. */
+export function stepsOf(action: StepAction): readonly Step[] {
+    switch (action.action) {
+        case "reset-world":
+            // the start-up world again: the BlueZ mock reset, the unit as its script loads it, the scripts re-run. Not a
+            // dbusmock Reset of the systemd mock: it drops the stock template's GetUnit while the unit object comes back,
+            // so world.sh's unit script (which adds LoadUnit, Subscribe and Unsubscribe) cannot load again
+            return [...BASELINE, callStep(WORLD.resetMock), callStep(WORLD.unitStopped), { step: "rebuild-world" }];
+        case "page-state":
+            return [...BASELINE, ...stepsOfState(action.state)];
+        case "rfkill":
+            // the real order: rfkill writes the switch, the kernel takes the adapter down, then bluetoothd flips Powered
+            return [{ step: "switch", soft: action.soft, hard: action.hard }, ...WORLD.power(HCI0, action.soft || action.hard ? "off-blocked" : "on").map(callStep)];
+        case "power-on":
+            return WORLD.power(HCI0, "on").map(callStep);
+    }
+}
+
+/**
+ * The calls a step makes in the world with hci1 present and hci0 to be re-added, for the gate and the signature check
+ * (both power encodings reach it); a run on that world makes exactly these, in this order, the adapters as the
+ * inventory lists them (actions.test.ts).
+ */
+function callsOfStep(step: Step): readonly BusctlCall[] {
+    switch (step.step) {
+        case "call":
+            return [step.call];
+        case "adapter-present":
+            return [WORLD.addHci0];
+        case "power-all":
+            return [...WORLD.power(HCI0, step.power), ...WORLD.power(HCI1, step.power)];
+        default:
+            return [];
+    }
 }
 
 /** dbusmock's UpdateProperties: the property changes and PropertiesChanged goes out, as bluetoothd would send it. */
@@ -124,22 +247,18 @@ const ERROR_PICK: Input = { kind: "select", options: BLUEZ_ERRORS };
 /** RemoveDevice on the device's own adapter (a device of hci1 is hci1's to remove), for the Remove row and the Empty list action alike. */
 const REMOVE_DEVICE: BusctlCall = { bus: BLUEZ, path: "$adapter", iface: "org.bluez.Adapter1", method: "RemoveDevice", signature: "o", args: ["$device"] };
 
-/** The busctl calls an action makes: a reset resets the BlueZ mock and puts the unit back to its start-up state (actions.ts says why not a Reset); a switch flip powers the adapter as bluetoothd would report it. */
+/** The busctl calls an action makes: its steps' (`stepsOf`), or the removal it repeats over the inventory; the session's make none. */
 function callsOfAction(action: Action): readonly BusctlCall[] {
     switch (action.action) {
         case "remove-devices":
             return [REMOVE_DEVICE];
-        case "reset-world":
-            return [mock("/", "Reset", ""), unitState(UNIT_AT_START)];
-        case "rfkill":
-            return [adapterProperty("Powered", "b", action.soft || action.hard ? "false" : "true")];
-        case "power-on":
-            return [adapterProperty("Powered", "b", "true")];
         case "remove-adapters":
             return [bluezMock("/", "RemoveAdapterWithDevices", "s", "$value")];
         case "stop-container":
         case "restart-session":
             return [];
+        default:
+            return stepsOf(action).flatMap(callsOfStep);
     }
 }
 
@@ -157,6 +276,10 @@ export const CONTROLS: readonly Row[] = [
         label: "Devices present: reset the world to the start-up set",
         run: { action: "reset-world" },
     },
+    { id: "service-stopped", group: "Page states", label: "Service stopped: org.bluez leaves the bus, the unit stays installed", run: { action: "page-state", state: "service-stopped" } },
+    { id: "not-installed", group: "Page states", label: "Not installed: no unit, org.bluez neither owned nor activatable", run: { action: "page-state", state: "not-installed" } },
+    { id: "radio-off", group: "Page states", label: "Radio switched off: rfkill soft block, every adapter powered off", run: { action: "page-state", state: "radio-off" } },
+    { id: "ready-again", group: "Page states", label: "Ready again: installed, org.bluez back, the unit running, radio on", run: { action: "page-state", state: "ready" } },
     {
         id: "add-mouse",
         group: "Devices",
@@ -265,11 +388,11 @@ export const CONTROLS: readonly Row[] = [
     { id: "power-on", group: "Adapter", label: "hci0: power on", run: { action: "power-on" } },
     { id: "discoverable-on", group: "Adapter", label: "hci0: discoverable", run: adapterProperty("Discoverable", "b", "true") },
     { id: "discoverable-off", group: "Adapter", label: "hci0: not discoverable", run: adapterProperty("Discoverable", "b", "false") },
-    { id: "add-hci1", group: "Adapter", label: "Add a second adapter, hci1", run: bluezMock("/", "AddAdapter", "ss", "hci1", "Second box") },
+    { id: "add-hci1", group: "Adapter", label: "Add a second adapter, hci1", run: bluezMock("/", "AddAdapter", "ss", HCI1, "Second box") },
     { id: "remove-hci1", group: "Adapter", label: "Remove hci1 and its devices", run: bluezMock("/", "RemoveAdapterWithDevices", "s", "hci1") },
-    { id: "unit-stop", group: "Host", label: "bluetooth.service stopped", run: unitState("inactive") },
-    { id: "unit-start", group: "Host", label: "bluetooth.service running", run: unitState("active") },
-    { id: "release-name", group: "Host", label: "bluetoothd gone: org.bluez leaves the bus", run: bluezMock("/", "ReleaseName", "") },
+    { id: "unit-stop", group: "Host", label: "bluetooth.service stopped", run: unitProperties({ ActiveState: "inactive" }) },
+    { id: "unit-start", group: "Host", label: "bluetooth.service running", run: unitProperties({ ActiveState: "active" }) },
+    { id: "release-name", group: "Host", label: "bluetoothd gone: org.bluez leaves the bus", run: WORLD.releaseName },
     { id: "rfkill-soft-block", group: "Host", label: "rfkill: soft block hci0 (powered off)", run: { action: "rfkill", soft: true, hard: false } },
     { id: "rfkill-hard-block", group: "Host", label: "rfkill: hard block hci0 (powered off)", run: { action: "rfkill", soft: false, hard: true } },
     { id: "rfkill-unblock", group: "Host", label: "rfkill: unblock hci0 (powered on)", run: { action: "rfkill", soft: false, hard: false } },

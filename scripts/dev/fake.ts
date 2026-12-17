@@ -64,13 +64,13 @@ export function commandName(argv: readonly string[]): string {
 }
 
 /**
- * The bus names owned right now; a name the fake released or never claimed is absent, which the callers treat as
- * "nothing offered". Any failure of the listing itself propagates.
+ * The names on the system bus: the ones owned now (`acquired`), or the ones the bus would start a service for
+ * (`activatable`, from its service directories as last read); one `busctl list` table either way.
  *
- * @throws {Error} busctl's error
+ * @throws {Error} busctl failed
  */
-export async function namesOnBus(exec: Exec): Promise<Set<string>> {
-    const result = await exec(["busctl", "--system", "--json=short", "list", "--acquired", "--no-legend"]);
+export async function namesOnBus(exec: Exec, names: "acquired" | "activatable"): Promise<Set<string>> {
+    const result = await exec(["busctl", "--system", "--json=short", "list", `--${names}`, "--no-legend"]);
     if (result.status !== 0) {
         throw new Error(`busctl list failed: ${result.stderr}`);
     }
@@ -107,7 +107,7 @@ export function membersOf(table: string): Set<string> {
  * @throws {Error} busctl's error on an object whose bus name is owned
  */
 export async function offeredMethods(exec: Exec, rows: readonly Row[]): Promise<Map<string, Set<string>>> {
-    const names = await namesOnBus(exec);
+    const names = await namesOnBus(exec, "acquired");
     const offers = new Map<string, Set<string>>();
     const objects = new Set(rows.flatMap(needsOf).map((need) => `${need.bus} ${need.path}`));
 
@@ -157,7 +157,7 @@ export function busctlArgv(call: BusctlCall, fill: Fill): string[] {
 
 /** The fake's object inventory; none (undefined) while org.bluez is off the bus, which is not the same as an empty one. */
 export async function inventory(exec: Exec): Promise<Inventory | undefined> {
-    const names = await namesOnBus(exec);
+    const names = await namesOnBus(exec, "acquired");
     if (!names.has(BLUEZ)) {
         return undefined;
     }

@@ -1,20 +1,27 @@
 // The host actions the panel's rows run: a busctl call against the fake, logged with its reply, and what one call
-// cannot do: the world rebuilt after a reset, the lifecycle driver's stop and start, and the session's rfkill switch
-// on the host side of the bind mount.
+// cannot do: the steps controls.ts composes for the page states, the switch rows and the reset (run at the switch, one
+// action at a time), the removals that read the inventory first, and the lifecycle driver's stop and start.
 import { type SwitchDirectory, rfkillBits, setRfkill } from "../../test/harness/container/sysfs";
 import type { HarnessContainer } from "./container";
-import { type ActionRow, type BusctlCall, type Fill, callsOf } from "./controls";
+import { type ActionRow, type BusctlCall, type Fill, HCI0, type Step, WORLD, callsOf, stepsOf } from "./controls";
 import type { Inventory } from "../../test/harness/busctl";
 import { type Exec, adaptersIn, busctlArgv, devicesIn, inventory, namesOnBus } from "./fake";
 import type { PanelEvent } from "./panel";
 
 const BLUEZ = "org.bluez";
 // the harness scripts, as entrypoint.sh runs them at start; run again after a Reset so the world is the start-up one
-const WORLD = ["sh", "/world.sh"];
+const WORLD_SCRIPTS = ["sh", "/world.sh"];
 // the signal the fake listens for once it released org.bluez (test/fake-bluez/00_adapter.py): the bus denies calls to a
 // mock that owns no allowed name, so the way back is a broadcast
 const CLAIM_NAME = ["busctl", "--system", "--", "emit", "/", "org.bluez.Mock", "ClaimName"];
 const CLAIM_WAIT_MS = [50, 100, 200, 400, 800];
+// org.bluez's activation file in the harness images (the bluez package's). Moved aside and the bus reloaded, the name is
+// no longer activatable, as on a host without the package; moved back, it is again. ReloadConfig re-reads the service
+// directories; the container's root may call it. The bus is then asked, so the reading is the bus's, never the move's.
+const ACTIVATION_FILE = "/usr/share/dbus-1/system-services/org.bluez.service";
+const ACTIVATION_ASIDE = "/run/org.bluez.service.not-installed";
+const RELOAD_BUS = "busctl --system call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig";
+const UNBLOCKED = { soft: false, hard: false } as const;
 /** The removal rows' answer while org.bluez is off the bus: nothing can be removed, and an empty picker is not an empty world. */
 const NAME_GONE = "org.bluez is not on the bus (released?): nothing can be removed; Reset world brings it back";
 
@@ -75,9 +82,9 @@ export async function call(actor: Actor, busctl: BusctlCall, fill: Fill): Promis
  * @throws {Error} the first script that failed, as world.sh's `set -e` reports it
  */
 async function rebuildWorld(actor: Actor): Promise<void> {
-    actor.publish({ kind: "call", line: `> ${WORLD.join(" ")}`, error: false });
+    actor.publish({ kind: "call", line: `> ${WORLD_SCRIPTS.join(" ")}`, error: false });
 
-    const scripts = await actor.exec(WORLD);
+    const scripts = await actor.exec(WORLD_SCRIPTS);
     if (scripts.status !== 0) {
         actor.publish({ kind: "call", line: `! exit ${scripts.status}: ${scripts.stderr}`, error: true });
         throw new Error(`world.sh exited with ${scripts.status}: ${scripts.stderr}`);
@@ -87,12 +94,12 @@ async function rebuildWorld(actor: Actor): Promise<void> {
 }
 
 /**
- * org.bluez back on the bus when a row released it: the Reset that follows must reach the mock.
+ * org.bluez back on the bus when a row released it: the calls that follow must reach the mock.
  *
  * @throws {Error} the signal could not be sent, or the name did not come back
  */
 async function claimName(actor: Actor): Promise<void> {
-    if ((await namesOnBus(actor.exec)).has(BLUEZ)) {
+    if ((await namesOnBus(actor.exec, "acquired")).has(BLUEZ)) {
         return;
     }
 
@@ -107,7 +114,7 @@ async function claimName(actor: Actor): Promise<void> {
     // the dev script's own; Playwright's polling belongs to the test runner)
     for (const delay of CLAIM_WAIT_MS) {
         await Bun.sleep(delay);
-        if ((await namesOnBus(actor.exec)).has(BLUEZ)) {
+        if ((await namesOnBus(actor.exec, "acquired")).has(BLUEZ)) {
             actor.publish({ kind: "call", line: `< ${BLUEZ} is back on the bus`, error: false });
             return;
         }
@@ -116,9 +123,41 @@ async function claimName(actor: Actor): Promise<void> {
     throw new Error(`${BLUEZ} did not come back after ClaimName`);
 }
 
+/** The command that moves org.bluez's activation file aside or back and reloads the bus; a file already where it should be is left. */
+function activationCommand(installed: boolean): string[] {
+    const [from, to] = installed ? [ACTIVATION_ASIDE, ACTIVATION_FILE] : [ACTIVATION_FILE, ACTIVATION_ASIDE];
+
+    return ["sh", "-ec", `if [ -e ${from} ]; then mv ${from} ${to}; fi; ${RELOAD_BUS}`];
+}
+
 /**
- * The fake's inventory for a removal row; an unowned org.bluez refuses the row (nothing can be removed from a world
- * that is not there), while an empty inventory under an owned name is a world with nothing to remove.
+ * org.bluez activatable, as on a host with the bluez package, or not, as on one without it; the bus is asked after
+ * the reload, and the step fails when it does not say so.
+ *
+ * @throws {Error} the move or the reload failed, the bus could not be asked, or it still lists the name the other way
+ */
+async function setActivation(actor: Actor, installed: boolean): Promise<void> {
+    const command = activationCommand(installed);
+    actor.publish({ kind: "call", line: `> ${command.join(" ")}`, error: false });
+    const moved = await actor.exec(command);
+    if (moved.status !== 0) {
+        actor.publish({ kind: "call", line: `! exit ${moved.status}: ${moved.stderr}`, error: true });
+        throw new Error(`the activation file could not be ${installed ? "restored" : "moved aside"}: ${moved.stderr}`);
+    }
+
+    const activatable = (await namesOnBus(actor.exec, "activatable")).has(BLUEZ);
+    if (activatable !== installed) {
+        const reading = `${BLUEZ} is ${activatable ? "still" : "not"} activatable after ReloadConfig`;
+        actor.publish({ kind: "call", line: `! ${reading}`, error: true });
+        throw new Error(reading);
+    }
+
+    actor.publish({ kind: "call", line: `< ${BLUEZ} is ${activatable ? "" : "not "}activatable`, error: false });
+}
+
+/**
+ * The fake's inventory for a step that reads it; an unowned org.bluez refuses the press (nothing can be removed from
+ * a world that is not there), while an empty inventory under an owned name is a world with nothing to remove.
  *
  * @throws {Error} org.bluez is off the bus
  */
@@ -129,6 +168,67 @@ async function present(actor: Actor): Promise<Inventory> {
     }
 
     return objects;
+}
+
+/**
+ * Work that writes the switch runs at it: one action at a time, and a failed one puts the bits back to what it found,
+ * so the switch never says what the fake did not do, and the bits put back are the ones before any press.
+ *
+ * @throws {Error} the work's own failure, after the bits went back
+ */
+async function atTheSwitch(actor: Actor, work: () => Promise<void>): Promise<void> {
+    await actor.switchTurns.take(async () => {
+        const before = rfkillBits(actor.rfkillSwitch);
+        try {
+            await work();
+        } catch (error) {
+            setRfkill(actor.rfkillSwitch, before);
+            throw error;
+        }
+    });
+}
+
+/**
+ * One step of a world-moving action (controls.ts composes them).
+ *
+ * @throws {Error} the step failed, as the press's answer
+ */
+async function runStep(actor: Actor, step: Step): Promise<void> {
+    switch (step.step) {
+        case "call":
+            await call(actor, step.call, {});
+            return;
+        case "activation":
+            await setActivation(actor, step.installed);
+            return;
+        case "claim-name":
+            await claimName(actor);
+            return;
+        case "switch":
+            setRfkill(actor.rfkillSwitch, step);
+            return;
+        case "adapter-present":
+            if (!adaptersIn(await present(actor)).includes(HCI0)) {
+                await call(actor, WORLD.addHci0, {});
+            }
+            return;
+        case "power-all":
+            for (const adapter of adaptersIn(await present(actor))) {
+                for (const power of WORLD.power(adapter, step.power)) {
+                    await call(actor, power, {});
+                }
+            }
+            return;
+        case "rebuild-world":
+            await rebuildWorld(actor);
+            return;
+    }
+}
+
+async function runSteps(actor: Actor, steps: readonly Step[]): Promise<void> {
+    for (const step of steps) {
+        await runStep(actor, step);
+    }
 }
 
 /**
@@ -145,38 +245,6 @@ export async function runAction(actor: Actor, row: ActionRow): Promise<void> {
             for (const device of devicesIn(await present(actor))) {
                 await call(actor, remove, { device: device.path });
             }
-            return;
-        }
-        case "reset-world": {
-            // the start-up world again: the BlueZ mock reset, the unit back to its start-up state, the scripts re-run,
-            // the switch on; the page re-reads a world that changed under it without ObjectManager signals.
-            // Not a dbusmock Reset of the systemd mock: it drops the stock template's GetUnit while the unit object
-            // comes back, so world.sh's unit script (which adds LoadUnit, Subscribe and Unsubscribe) cannot load again.
-            const [bluez, unit] = callsOf(row);
-            await claimName(actor);
-            await call(actor, bluez, {});
-            await call(actor, unit, {});
-            await rebuildWorld(actor);
-            await actor.switchTurns.take(async () => setRfkill(actor.rfkillSwitch, { soft: false, hard: false }));
-            actor.publish({ kind: "built" });
-            return;
-        }
-        case "rfkill": {
-            // the real order: rfkill writes the switch, the kernel takes the adapter down, then bluetoothd flips
-            // Powered, on which the page re-reads the switch. A call the fake refuses (no adapter) puts the bits back
-            // before the press hears of it, so the switch never says what the fake did not do; one press at the
-            // switch at a time, so the bits put back are the ones before any press
-            const [powered] = callsOf(row);
-            await actor.switchTurns.take(async () => {
-                const before = rfkillBits(actor.rfkillSwitch);
-                setRfkill(actor.rfkillSwitch, action);
-                try {
-                    await call(actor, powered, {});
-                } catch (error) {
-                    setRfkill(actor.rfkillSwitch, before);
-                    throw error;
-                }
-            });
             return;
         }
         case "remove-adapters": {
@@ -196,10 +264,18 @@ export async function runAction(actor: Actor, row: ActionRow): Promise<void> {
                 throw new Refusal(BLOCKED);
             }
 
-            const [powered] = callsOf(row);
-            await call(actor, powered, {});
+            await runSteps(actor, stepsOf(action));
             return;
         }
+        case "rfkill":
+        case "page-state":
+            await atTheSwitch(actor, () => runSteps(actor, stepsOf(action)));
+            return;
+        case "reset-world":
+            // the page re-reads a world that changed under it without ObjectManager signals
+            await atTheSwitch(actor, () => runSteps(actor, stepsOf(action)));
+            actor.publish({ kind: "built" });
+            return;
         case "stop-container":
             await actor.harness.stop();
             return;
@@ -208,7 +284,7 @@ export async function runAction(actor: Actor, row: ActionRow): Promise<void> {
             // with the switch in its start state (unblocked), as a session's first start and Reset world do; the
             // write waits its turn behind a press still in flight, whose rollback would otherwise land after it
             await actor.harness.stop();
-            await actor.switchTurns.take(async () => setRfkill(actor.rfkillSwitch, { soft: false, hard: false }));
+            await actor.switchTurns.take(async () => setRfkill(actor.rfkillSwitch, UNBLOCKED));
             await actor.harness.start(action.user);
             return;
     }
