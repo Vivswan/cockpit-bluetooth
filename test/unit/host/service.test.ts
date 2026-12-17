@@ -3,6 +3,7 @@
 // bus. service.js reports exists=false both for a rejected LoadUnit and for a not-found unit, and calls a masked,
 // error or bad-setting unit merely stopped; the unit proxy's LoadState tells them apart.
 import { describe, expect, mock, test } from "bun:test";
+import { gettext } from "../gettext";
 
 interface StubUnit {
     readonly LoadState: string;
@@ -32,7 +33,7 @@ function stubProxy(iface: string, path: string): Record<string, unknown> {
 // src/host/service imports Cockpit's hooks module for real, and that module asks cockpit for the user at load
 mock.module("cockpit", () => ({
     default: {
-        gettext: (text: string) => text,
+        gettext,
         message: (problem: string) => problem,
         dbus: () => ({ proxy: stubProxy, call: () => Promise.resolve([]) }),
         event_target: (target: Record<string, unknown>) =>

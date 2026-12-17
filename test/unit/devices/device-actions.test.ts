@@ -5,12 +5,13 @@
 import { describe, expect, mock, test } from "bun:test";
 
 import type { ObjectPath } from "../../../src/bluez/types";
+import { gettext } from "../gettext";
 
 // device-actions reads the page's BlueZ store at run time; that module's imports of Cockpit's client and superuser
 // would open channels at load time
 mock.module("cockpit", () => ({
     default: {
-        gettext: (text: string) => text,
+        gettext,
         message: (problem: string) => problem,
         dbus: () => ({ call: () => Promise.resolve([]), addEventListener: () => undefined, close: () => undefined }),
         addEventListener: () => undefined,

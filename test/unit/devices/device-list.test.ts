@@ -5,6 +5,7 @@ import { describe, expect, mock, test } from "bun:test";
 
 import type { Battery1, Device1, ObjectPath } from "../../../src/bluez/types";
 import { cockpitModule, superuserModule } from "../cockpit-modules";
+import { gettext } from "../gettext";
 import { device, HCI0, KEYBOARD, NAMELESS, NAMELESS_ADDRESS, NAMELESS_ALIAS, PHONE, SPEAKER } from "./fixtures";
 
 // the rows reach the page's BlueZ store at run time; that module's imports of Cockpit's client and superuser would
@@ -266,6 +267,21 @@ async function rendered<T>(props: Partial<DeviceListProps>, read: (host: HTMLEle
     }
 }
 
+/** The labels the first row's main button holds, in the stack's order, the shown one marked with a star. */
+function stackLabels(host: HTMLElement): readonly string[] {
+    const button = 'td:last-child button[data-action]:not([data-action="menu"])';
+    const stack = host.querySelector(`[data-testid="device-row"] ${button} .main-action`);
+
+    return [...(stack?.children ?? [])].map(
+        (span) => `${span.getAttribute("aria-hidden") === "true" ? "" : "*"}${span.textContent ?? ""}`,
+    );
+}
+
+/** Each row's kind badge word. */
+function badgeWords(host: HTMLElement): readonly (string | null)[] {
+    return [...host.querySelectorAll('[data-testid="kind-badge"]')].map((badge) => badge.textContent);
+}
+
 describe("DeviceList", () => {
     test.each(SCENES)("%s", async (_name, scene) => {
         const { devices, batteries, scanning } = scene;
@@ -348,4 +364,26 @@ describe("DeviceList", () => {
             ]);
         },
     );
+});
+
+// Every label the button holds (the five of a row at rest, Cancel pairing while a row offers it), the badge's word
+// and the empty sentence translate when they render: a module-scope translation would capture English before the
+// catalog loads.
+test("the button's labels, the kind badge and the empty sentence go through gettext when they render", async () => {
+    await gettext.withImplementation((text) => `[${text}]`, async () => {
+        expect(await rendered({}, stackLabels)).toEqual(["[Details]", "[Unblock]", "*[Disconnect]", "[Connect]", "[Pair]"]);
+        expect(await rendered({ pairingBusy: new Set([SPEAKER]) }, stackLabels)).toEqual([
+            "[Details]",
+            "*[Cancel pairing]",
+            "[Unblock]",
+            "[Disconnect]",
+            "[Connect]",
+            "[Pair]",
+        ]);
+        expect(await rendered({}, badgeWords)).toEqual(["[Other]", "[Other]", "[Other]"]);
+        expect(await rendered({ devices: new Map() }, (host) => cards(host).map(({ empty }) => empty))).toEqual([
+            ["[No paired devices]", ""],
+            ["[No other devices]", "[Put a device in pairing mode near this computer.]"],
+        ]);
+    });
 });

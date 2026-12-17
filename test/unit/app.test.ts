@@ -232,3 +232,109 @@ test("every empty-state title of the page is a short phrase, and every spinner's
     const titles = [...panels, ...unavailable.map((text) => ({ text, caption: false }))];
     expect(titles.filter(misshapen).map(({ text }) => text)).toEqual([]);
 });
+
+// A gettext call in a module-scope initializer runs when index.js loads, before po.js brings the catalog
+// (src/index.html loads them in that order: cockpit.js is bundled into index.js), so it captures English for the
+// page's life. N_ marks such a string for the catalog, and the code translates it where it uses it.
+const LOAD_TIME_GETTEXT = new Set(["_", "C_", "ngettext", "cockpit.gettext", "cockpit.ngettext"]);
+
+/** The function an immediately invoked expression calls, whose body runs at import; null for any other callee. */
+function calledInline(call: ts.CallExpression): ts.ArrowFunction | ts.FunctionExpression | null {
+    let callee: ts.Expression = call.expression;
+    while (ts.isParenthesizedExpression(callee)) callee = callee.expression;
+
+    return ts.isArrowFunction(callee) || ts.isFunctionExpression(callee) ? callee : null;
+}
+
+/** A class member whose initializer runs when the class is defined: a static field or a static block. */
+function runsWithTheClass(member: ts.ClassElement): boolean {
+    if (ts.isClassStaticBlockDeclaration(member)) return true;
+    const modifiers = ts.canHaveModifiers(member) ? (ts.getModifiers(member) ?? []) : [];
+
+    return modifiers.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword);
+}
+
+/**
+ * The parts of `node` that run when the module loads, or null when every child does: nothing of a function that is
+ * only defined there, the body and arguments of one invoked on the spot, the static members of a class.
+ */
+function loadTimeParts(node: ts.Node): readonly ts.Node[] | null {
+    if (ts.isCallExpression(node)) {
+        const inline = calledInline(node);
+        if (inline !== null) return [inline.body, ...node.arguments];
+    }
+    if (ts.isFunctionLike(node)) return [];
+    if (ts.isClassLike(node)) return node.members.filter(runsWithTheClass);
+
+    return null;
+}
+
+/**
+ * Every gettext call that runs when `source` (a module at `path`) loads: inside a module-scope variable initializer,
+ * nested literals and immediately invoked functions included, as path:line. A function that is only defined there,
+ * and a class's instance members, run later and are skipped.
+ */
+function loadTimeGettextCalls(path: string, source: string): string[] {
+    const kind = path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const parsed = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, kind);
+    const hits: string[] = [];
+    const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node) && LOAD_TIME_GETTEXT.has(node.expression.getText(parsed))) {
+            const { line } = parsed.getLineAndCharacterOfPosition(node.getStart(parsed));
+            hits.push(`${path}:${line + 1}`);
+        }
+        const parts = loadTimeParts(node);
+        if (parts === null) ts.forEachChild(node, visit);
+        else for (const part of parts) visit(part);
+    };
+    for (const statement of parsed.statements) {
+        if (!ts.isVariableStatement(statement)) continue;
+        for (const declaration of statement.declarationList.declarations) {
+            if (declaration.initializer !== undefined) visit(declaration.initializer);
+        }
+    }
+
+    return hits;
+}
+
+// The walker seen red and green on what it must tell apart, through the same path the source census runs.
+test("the load-time walker names a call in an initializer: plain, nested in a literal, in an immediately invoked arrow or function, or in such a call's argument", () => {
+    const sample = [
+        'const a = _("one");',
+        'const b = { k: [_("two")] };',
+        'const c = (() => _("three"))();',
+        'const h = (function () { return _("four"); })();',
+        'const i = ((x: string) => x)(_("five"));',
+    ].join("\n");
+
+    expect(loadTimeGettextCalls("sample.ts", sample)).toEqual([
+        "sample.ts:1",
+        "sample.ts:2",
+        "sample.ts:3",
+        "sample.ts:4",
+        "sample.ts:5",
+    ]);
+});
+
+test("the load-time walker skips a function only defined, an instance field, a static method and a marker, and keeps a static field and a static block", () => {
+    const sample = [
+        'const d = () => _("four");',
+        "const E = class {",
+        '    field = _("five");',
+        '    static shown = _("six");',
+        '    static { _("seven"); }',
+        '    static m(): string { return _("eight"); }',
+        "};",
+        'const f = N_("nine");',
+        'function g(): string { return _("ten"); }',
+    ].join("\n");
+
+    expect(loadTimeGettextCalls("sample.ts", sample)).toEqual(["sample.ts:4", "sample.ts:5"]);
+});
+
+test("no gettext call sits in a module-scope initializer, where it would run before the catalog loads", () => {
+    const files = [...new Bun.Glob("**/*.{ts,tsx}").scanSync({ cwd: join(ROOT, "src"), absolute: true })].sort();
+    expect(files.length).toBeGreaterThan(0);
+
+    expect(files.flatMap((file) => loadTimeGettextCalls(relative(ROOT, file), readFileSync(file, "utf8")))).toEqual([]);
+});

@@ -1,16 +1,18 @@
 // What drifts silently: each tier picks a different alert button, and the names are spelled by BlueZ, D-Bus and
 // Cockpit, not by this repository ("AuthenticationCanceled" with one l, "Not Powered" as a Failed message).
-// The sentences themselves are this repository's wording and are not pinned.
+// The sentences themselves are this repository's wording and are not pinned, but for the three the gettext row
+// reads bracketed.
 import { describe, expect, mock, test } from "bun:test";
 import fc from "fast-check";
 
 import type { ErrorDescription } from "../../../src/bluez/errors";
 import type { BluezErrorSuffix } from "../../../src/bluez/types";
 import { fuzz } from "../fuzz";
+import { gettext } from "../gettext";
 
 mock.module("cockpit", () => ({
     default: {
-        gettext: (text: string) => text,
+        gettext,
         message: (problem: string) => `message for ${problem}`,
     },
 }));
@@ -279,3 +281,15 @@ property(
         expect(describeError({ problem, message })).toMatchObject({ sentence, tier });
     },
 );
+
+// The sentence translates when the failure is described, not when the module loads: the catalog arrives after the
+// page's code, so a module-scope translation would keep English for the page's life.
+test("a sentence goes through gettext when the failure is described: a BlueZ name, a Failed message, a Cockpit problem", async () => {
+    await gettext.withImplementation((text) => `[${text}]`, async () => {
+        expect(describeError({ name: "org.bluez.Error.Busy", message: "" }).sentence).toBe("[Bluetooth is busy.]");
+        expect(describeError({ name: "org.bluez.Error.Failed", message: "Not paired" }).sentence).toBe(
+            "[This device is not paired.]",
+        );
+        expect(describeError("timeout").sentence).toBe("[The computer did not reply in time.]");
+    });
+});

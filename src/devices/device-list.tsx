@@ -16,6 +16,7 @@ import { useDialogs } from "dialogs";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import type { Bluez } from "../bluez/client";
+import { N_ } from "../bluez/decode/util";
 import type { Battery1, Device1, ObjectPath } from "../bluez/types";
 import { type DeviceActions, useDeviceActions } from "./device-actions";
 import { type DeviceEntry, type DeviceGroups, groupDevices } from "./device-filter";
@@ -28,9 +29,9 @@ const ignore = (): void => undefined;
 const SEARCH_WIDTH = "17rem";
 // Under "No other devices", what finds one, by the adapter's radio: a scan needs it on.
 const NO_OTHER_DEVICES: Readonly<Record<RadioMode, string>> = {
-    on: _("Put a device in pairing mode near this computer."),
-    "powered-off": _("Turn Bluetooth on to find devices."),
-    "switched-off": _("Switch the radio on to find devices."),
+    on: N_("Put a device in pairing mode near this computer."),
+    "powered-off": N_("Turn Bluetooth on to find devices."),
+    "switched-off": N_("Switch the radio on to find devices."),
 };
 
 /** The adapter's radio as the list sees it: on, powered off by its Power switch, or switched off by rfkill. */
@@ -243,7 +244,7 @@ function emptyState(group: "paired" | "unpaired", groups: DeviceGroups, radio: R
         return <EmptyStatePanel title={_("No other devices match your filters")} headingLevel="h3" />;
     }
 
-    return <EmptyStatePanel title={_("No other devices")} paragraph={NO_OTHER_DEVICES[radio]} headingLevel="h3" />;
+    return <EmptyStatePanel title={_("No other devices")} paragraph={_(NO_OTHER_DEVICES[radio])} headingLevel="h3" />;
 }
 
 /** The search, the Hide unnamed devices checkbox and, while a filter is active, Clear filters. */

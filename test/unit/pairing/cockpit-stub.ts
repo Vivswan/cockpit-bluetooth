@@ -5,6 +5,7 @@
 import { mock } from "bun:test";
 
 import { format } from "../cockpit-format";
+import { gettext } from "../gettext";
 
 /** One spawned process as the test sees it: what the page wrote (data and the stream flag), and the callbacks to feed. */
 export interface FakeProcess {
@@ -49,7 +50,7 @@ function spawn(): unknown {
 
 export function installCockpitStub(): void {
     mock.module("cockpit", () => ({
-        default: { gettext: (text: string) => text, format, spawn },
+        default: { gettext, format, spawn },
         BasicError: class BasicError extends Error {},
     }));
 }

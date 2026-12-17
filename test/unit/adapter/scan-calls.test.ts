@@ -3,6 +3,7 @@
 // channel of the page's own. InProgress on a start and "No discovery started" on a stop mean look again; NotReady
 // means look again once the adapter is on; AccessDenied means wait for the user.
 import { describe, expect, mock, test } from "bun:test";
+import { gettext } from "../gettext";
 
 const buses: unknown[][] = [];
 const busCalls: unknown[][] = [];
@@ -10,7 +11,7 @@ const handlers: Record<string, (() => void)[]> = {};
 let closed = 0;
 mock.module("cockpit", () => ({
     default: {
-        gettext: (text: string) => text,
+        gettext,
         message: (problem: string) => problem,
         dbus: (...args: unknown[]) => {
             buses.push(args);

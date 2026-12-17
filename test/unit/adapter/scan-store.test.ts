@@ -10,12 +10,13 @@
 import { expect, mock, test } from "bun:test";
 
 import { SCAN_DURATION_MS } from "../../../src/adapter/scan";
+import { gettext } from "../gettext";
 
 // The store reaches the BlueZ client module through the effect runner; that module's import of Cockpit's superuser
 // would open an internal bus proxy at load time, and the page store would read the page's clock and events.
 mock.module("cockpit", () => ({
     default: {
-        gettext: (text: string) => text,
+        gettext,
         message: (problem: string) => problem,
         dbus: () => ({ call: () => Promise.resolve([]), addEventListener: () => undefined, close: () => undefined }),
         addEventListener: () => undefined,

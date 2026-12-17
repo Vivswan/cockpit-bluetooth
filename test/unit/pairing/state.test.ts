@@ -14,6 +14,7 @@ import type { ObjectPath } from "../../../src/bluez/types";
 import type { HelperMessage, PairingRequest } from "../../../src/pairing/protocol";
 import type { Action, Decision, Intent, Sent, State } from "../../../src/pairing/state";
 import { fuzz } from "../fuzz";
+import { gettext } from "../gettext";
 import { installCockpitStub } from "./cockpit-stub";
 
 installCockpitStub();
@@ -141,6 +142,17 @@ describe("the helper's standing", () => {
 
         expect(run([{ type: "hello-sent", id: "m9" }], failed).helper).toEqual({ kind: "starting" });
         expect(run([owner(null), owner(":1.6")], failed).helper).toEqual(failed.helper);
+    });
+
+    // The registration sentence translates when the failure is reduced, not when the module loads.
+    test("a registration failure's sentence goes through gettext when it is reduced", async () => {
+        await gettext.withImplementation((text) => `[${text}]`, async () => {
+            const refused = run([{ type: "hello-sent", id: "m1" }, error("m1", "org.bluez.Error.AlreadyExists")]);
+            expect(refused.helper).toEqual({
+                kind: "failed",
+                message: "[A pairing agent is already registered for this session.]",
+            });
+        });
     });
 
     test("an error for a hello that ready already answered is stale and changes nothing", () => {

@@ -15,6 +15,7 @@ import { useDialogs } from "dialogs";
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ADAPTER_IFACE, type Bluez } from "../bluez/client";
+import { N_ } from "../bluez/decode/util";
 import type { Adapter1, ObjectPath } from "../bluez/types";
 import { ActionAlert, useAction } from "../ui/action-alert";
 import { ConfirmDialog } from "../ui/confirm-dialog";
@@ -23,10 +24,10 @@ import { ViewLogsLink } from "../ui/view-logs";
 
 const _ = cockpit.gettext;
 const TIMEOUT_CHOICES: readonly (readonly [seconds: number, label: string])[] = [
-    [60, _("1 minute")],
-    [180, _("3 minutes")],
-    [300, _("5 minutes")],
-    [0, _("Until turned off")],
+    [60, N_("1 minute")],
+    [180, N_("3 minutes")],
+    [300, N_("5 minutes")],
+    [0, N_("Until turned off")],
 ];
 
 type SwitchSetting = "Discoverable" | "Pairable";
@@ -256,9 +257,10 @@ function TimedSwitchSetting({
     const on = adapter[setting];
     const timeout = setting === "Discoverable" ? adapter.DiscoverableTimeout : adapter.PairableTimeout;
     const id = `adapter-${setting.toLowerCase()}`;
+    const named = TIMEOUT_CHOICES.map(([value, label]) => [value, _(label)] as const);
     const choices = TIMEOUT_CHOICES.some(([value]) => value === timeout)
-        ? TIMEOUT_CHOICES
-        : [...TIMEOUT_CHOICES, [timeout, customTimeoutLabel(timeout)] as const];
+        ? named
+        : [...named, [timeout, customTimeoutLabel(timeout)] as const];
 
     const writeTimeout = (seconds: number): Promise<void> =>
         bluez.setProperty(path, ADAPTER_IFACE, `${setting}Timeout`, cockpit.variant("u", seconds));

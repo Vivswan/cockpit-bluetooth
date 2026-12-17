@@ -8,6 +8,7 @@ import { Flex, FlexItem } from "@patternfly/react-core/dist/esm/layouts/Flex/ind
 import cockpit from "cockpit";
 import { useCallback, useSyncExternalStore } from "react";
 
+import { N_ } from "../bluez/decode/util";
 import type { ErrorDescription } from "../bluez/errors";
 import type { Adapter1, ObjectPath } from "../bluez/types";
 import { ErrorAlert } from "../ui/action-alert";
@@ -16,11 +17,11 @@ import { pageScanStore } from "./scan-store";
 
 const _ = cockpit.gettext;
 // BlueZ answered every start ok, yet Discovering never followed: the intent ended without a last word to show
-const NO_EFFECT: ErrorDescription = {
-    sentence: _("The scan did not start."),
+const NO_EFFECT = {
+    sentence: N_("The scan did not start."),
     tier: "try-again",
-    detail: _("Bluetooth never reported scanning."),
-};
+    detail: N_("Bluetooth never reported scanning."),
+} as const;
 
 /** The failure the bar shows, with the way out of it. */
 interface ScanError {
@@ -37,7 +38,13 @@ export interface Scan {
     readonly stop: () => void;
 }
 
-function scanError(
+/** The no-effect failure, its words translated where the bar shows them. */
+function noEffect(): ErrorDescription {
+    return { sentence: _(NO_EFFECT.sentence), tier: NO_EFFECT.tier, detail: _(NO_EFFECT.detail) };
+}
+
+/** The failure the bar shows for `entry`, if any: the last word BlueZ gave, or the no-effect failure for a start it answered ok and never followed. */
+export function scanError(
     adapter: ObjectPath | null,
     entry: AdapterScan | undefined,
     display: ScanDisplay,
@@ -50,7 +57,7 @@ function scanError(
     if (display.kind === "stopping" && (entry.inFlight !== null || !entry.lastError.final)) return null;
     const { call, error } = entry.lastError;
     return {
-        error: error ?? NO_EFFECT,
+        error: error ?? noEffect(),
         retry: call === "start" ? scan.start : scan.stop,
         dismiss: () => dispatch({ type: "dismiss", adapter }),
     };

@@ -258,3 +258,16 @@ describe("DeviceDetails title", () => {
         });
     });
 });
+
+// A service row's words translate when the row renders, not when the drawer's module loads.
+test("a service row's button text and its name go through gettext when they render", async () => {
+    await gettext.withImplementation((text) => `[${text}]`, async () => {
+        await scene(async (view) => {
+            await view.open(PHONE);
+            await view.click(view.toggle());
+            const button = view.region().querySelector(`button[data-action="connect-profile"][data-uuid="${AUDIO_SOURCE}"]`);
+            expect(button?.textContent).toBe("[Connect]");
+            expect(button?.getAttribute("aria-label")).toBe(`[Connect [Audio Source], ${AUDIO_SOURCE}]`);
+        });
+    });
+});

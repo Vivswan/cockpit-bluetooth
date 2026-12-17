@@ -15,6 +15,7 @@ import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import { ADAPTER_IFACE, type Bluez, DEVICE_IFACE } from "../bluez/client";
 import { shownName } from "../bluez/decode/alias";
 import { deviceKind } from "../bluez/decode/kind";
+import { N_ } from "../bluez/decode/util";
 import type { Battery1, Device1, ObjectPath } from "../bluez/types";
 import { ErrorAlert } from "../ui/action-alert";
 import { ConfirmDialog } from "../ui/confirm-dialog";
@@ -30,12 +31,12 @@ const _ = cockpit.gettext;
 const CONNECTION_TIMEOUT_MS = 60000;
 const HIDDEN_WHEN_STACKED: NonNullable<TdProps["visibility"]> = ["hidden", "visibleOnMd"];
 const MAIN_ACTION_LABELS: Readonly<Record<MainAction, string>> = {
-    details: _("Details"),
-    "cancel-pairing": _("Cancel pairing"),
-    unblock: _("Unblock"),
-    disconnect: _("Disconnect"),
-    connect: _("Connect"),
-    pair: _("Pair"),
+    details: N_("Details"),
+    "cancel-pairing": N_("Cancel pairing"),
+    unblock: N_("Unblock"),
+    disconnect: N_("Disconnect"),
+    connect: N_("Connect"),
+    pair: N_("Pair"),
 };
 
 /** Which optional columns the group's table shows; every row of a table renders the same cells. */
@@ -246,7 +247,7 @@ function ActionsCell({
                                 .filter(([action]) => action === main || action !== "cancel-pairing")
                                 .map(([action, label]) => (
                                     <span key={action} {...(action !== main && { "aria-hidden": true })}>
-                                        {label}
+                                        {_(label)}
                                     </span>
                                 ))}
                         </span>

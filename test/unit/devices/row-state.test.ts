@@ -1,8 +1,9 @@
 // What drifts silently: the main action's first-match order is a design decision no property enforces. A blocked
 // device that is still connected must offer Unblock, not Disconnect, and a powered-off adapter's main button is Details.
 import { describe, expect, mock, test } from "bun:test";
+import { gettext } from "../gettext";
 
-mock.module("cockpit", () => ({ default: { gettext: (text: string) => text } }));
+mock.module("cockpit", () => ({ default: { gettext } }));
 
 const { mainAction, statusWords } = await import("../../../src/devices/row-state");
 

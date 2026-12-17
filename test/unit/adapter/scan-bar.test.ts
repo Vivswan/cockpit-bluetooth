@@ -8,6 +8,7 @@ import { expect, mock, test } from "bun:test";
 
 import type { ObjectPath } from "../../../src/bluez/types";
 import { cockpitModule, superuserModule } from "../cockpit-modules";
+import { gettext } from "../gettext";
 import { renderInto } from "../render";
 
 // the bar's module reaches the page's scan store and the BlueZ client at load time
@@ -15,8 +16,8 @@ mock.module("cockpit", cockpitModule);
 mock.module("superuser", superuserModule);
 
 const { createElement } = await import("react");
-const { ScanBar } = await import("../../../src/adapter/scan-bar");
-const { INITIAL, SCAN_DURATION_MS, apply, scanDisplay } = await import("../../../src/adapter/scan");
+const { ScanBar, scanError } = await import("../../../src/adapter/scan-bar");
+const { GRACE_MS, INITIAL, MAX_STARTS, SCAN_DURATION_MS, apply, scanDisplay } = await import("../../../src/adapter/scan");
 type CallKind = import("../../../src/adapter/scan").CallKind;
 type ScanEvent = import("../../../src/adapter/scan").ScanEvent;
 type ScanState = import("../../../src/adapter/scan").ScanState;
@@ -216,4 +217,43 @@ test("a failed start's alert offers Try again only while the adapter is powered;
         off: { sentence: true, tryAgain: false, spinners: [] },
         on: { sentence: true, tryAgain: true, spinners: [] },
     });
+});
+
+// BlueZ answers every start ok and Discovering never follows: the bar's failure is the no-effect one, its words
+// translated when the bar reads them, not when the module loads.
+test("a start BlueZ answered ok with no Discovering, up to the cap, shows the no-effect failure translated when read", async () => {
+    let state: ScanState = INITIAL;
+    const calls: CallKind[] = [];
+    const step = (event: ScanEvent): void => {
+        const next = apply(state, event);
+        state = next.state;
+        calls.push(...next.effects.map((effect) => effect.effect));
+    };
+    step(seen(false, 0));
+    step(want(true, 0));
+    // each ok answer opens a grace; the tick past it sends the next start, and past the last one gives up and
+    // sends the cleanup stop, which is still on the wire when the bar reads the failure
+    let now = 0;
+    for (let id = 0; id < MAX_STARTS; id += 1) {
+        step({ type: "reply", adapter: HCI0, id, outcome: { result: "ok" }, now: now + 10 });
+        now += GRACE_MS + 11;
+        step({ type: "tick", now });
+    }
+    const entry = state.entries.get(HCI0);
+    const display = scanDisplay(entry, { discovering: false, powered: true }, now);
+    expect(calls).toEqual(["start", "start", "start", "stop"]);
+    expect(entry?.lastError).toEqual({ call: "start", error: null, final: true });
+    expect(display).toEqual({ kind: "idle" });
+
+    await gettext.withImplementation(
+        (text) => `[${text}]`,
+        async () => {
+            const shown = scanError(HCI0, entry, display, { start: noop, stop: noop }, noop);
+            expect(shown?.error).toEqual({
+                sentence: "[The scan did not start.]",
+                tier: "try-again",
+                detail: "[Bluetooth never reported scanning.]",
+            });
+        },
+    );
 });

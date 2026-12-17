@@ -6,6 +6,7 @@
 
 import cockpit from "cockpit";
 
+import { N_ } from "../bluez/decode/util";
 import { describeError } from "../bluez/errors";
 import { deviceAddress } from "../bluez/object-path";
 import type { ObjectPath } from "../bluez/types";
@@ -16,13 +17,13 @@ const _ = cockpit.gettext;
 // Why the opt-in, or the helper's own start, can fail: AgentManager1 and helper errors, which share names with
 // device outcomes but never their meaning.
 const REGISTRATION_SENTENCES: ReadonlyMap<string, string> = new Map([
-    ["org.bluez.Error.AlreadyExists", _("A pairing agent is already registered for this session.")],
-    ["org.bluez.Error.DoesNotExist", _("Bluetooth no longer knows this session's pairing agent.")],
-    ["org.bluez.Error.InvalidArguments", _("Bluetooth did not accept this session as a pairing agent.")],
-    ["org.bluez.Error.NotReady", _("This session's pairing agent is not registered.")],
-    ["org.bluez.Error.InProgress", _("A change to who answers pairing requests is already in progress.")],
-    ["org.freedesktop.DBus.Error.NameHasNoOwner", _("The Bluetooth service is not running.")],
-    ["org.freedesktop.DBus.Error.ServiceUnknown", _("The Bluetooth service is not available.")],
+    ["org.bluez.Error.AlreadyExists", N_("A pairing agent is already registered for this session.")],
+    ["org.bluez.Error.DoesNotExist", N_("Bluetooth no longer knows this session's pairing agent.")],
+    ["org.bluez.Error.InvalidArguments", N_("Bluetooth did not accept this session as a pairing agent.")],
+    ["org.bluez.Error.NotReady", N_("This session's pairing agent is not registered.")],
+    ["org.bluez.Error.InProgress", N_("A change to who answers pairing requests is already in progress.")],
+    ["org.freedesktop.DBus.Error.NameHasNoOwner", N_("The Bluetooth service is not running.")],
+    ["org.freedesktop.DBus.Error.ServiceUnknown", N_("The Bluetooth service is not available.")],
 ]);
 
 /**
@@ -244,7 +245,9 @@ function refusalSentence(helper: HelperState): string {
 }
 
 function registrationSentence(failure: Failure): string {
-    return REGISTRATION_SENTENCES.get(failure.name) ?? describeError(failure).sentence;
+    const own = REGISTRATION_SENTENCES.get(failure.name);
+
+    return own === undefined ? describeError(failure).sentence : _(own);
 }
 
 function withNotice(state: State, variant: NoticeVariant, title: string, detail = ""): State {

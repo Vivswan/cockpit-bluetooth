@@ -8,6 +8,7 @@ import { categoryWord, decodeAppearance, hidWord } from "../../bluez/decode/appe
 import { type DeviceClass, decodeClass, deviceWord, majorWord, minorWord, serviceWord } from "../../bluez/decode/class";
 import { companyName } from "../../bluez/decode/companies";
 import { type DeviceKind, deviceKind } from "../../bluez/decode/kind";
+import { N_ } from "../../bluez/decode/util";
 import { normalizeUuid, uuidName } from "../../bluez/decode/uuids";
 import { describeError, type ErrorDescription, errorFields } from "../../bluez/errors";
 import type { Battery1, Device1 } from "../../bluez/types";
@@ -40,16 +41,16 @@ const CONNECTABLE_NUMBERS: ReadonlySet<string> = new Set([
 // and bluetoothd pass it through, so it is no reading.
 const RSSI_UNAVAILABLE = 127;
 const ADDRESS_TYPE_LABELS: Readonly<Record<Device1["AddressType"], string>> = {
-    public: _("Public"),
-    random: _("Random"),
+    public: N_("Public"),
+    random: N_("Random"),
 };
 const KIND_LABELS: Readonly<Record<DeviceKind, string>> = {
-    input: _("Input device"),
-    audio: _("Audio"),
-    phone: _("Phone"),
-    computer: _("Computer"),
-    wearable: _("Wearable"),
-    other: _("Other"),
+    input: N_("Input device"),
+    audio: N_("Audio"),
+    phone: N_("Phone"),
+    computer: N_("Computer"),
+    wearable: N_("Wearable"),
+    other: N_("Other"),
 };
 
 type UnavailableReply = readonly [name: string, message: string | null];
@@ -209,8 +210,8 @@ export function detailRows(device: Device1, battery: Battery1 | undefined): read
     ];
     const rows: DetailRow[] = [
         { term: _("Address"), value: device.Address, monospace: true },
-        { term: _("Address type"), value: ADDRESS_TYPE_LABELS[device.AddressType] },
-        { term: _("Type"), value: KIND_LABELS[deviceKind(device)] },
+        { term: _("Address type"), value: _(ADDRESS_TYPE_LABELS[device.AddressType]) },
+        { term: _("Type"), value: _(KIND_LABELS[deviceKind(device)]) },
     ];
 
     for (const [term, value] of optional) {

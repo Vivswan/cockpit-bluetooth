@@ -31,6 +31,7 @@ import { type JSX, type ReactNode, useEffect, useLayoutEffect, useRef, useState 
 
 import { type Bluez, DEVICE_IFACE, useBluez } from "../../bluez/client";
 import { shownName } from "../../bluez/decode/alias";
+import { N_ } from "../../bluez/decode/util";
 import type { ErrorDescription } from "../../bluez/errors";
 import type { Battery1, Device1, ObjectPath } from "../../bluez/types";
 import { type Action, ActionAlert, ErrorAlert, useAction } from "../../ui/action-alert";
@@ -49,18 +50,18 @@ const WAKE_SWITCH_ID = "device-details-wake";
 // How each profile method shows in a service row; the label and the name are formats over the service as shown.
 const PROFILE_METHODS: Readonly<Record<ProfileMethod, ProfileMethodView>> = {
     ConnectProfile: {
-        text: _("Connect"),
+        text: N_("Connect"),
         action: "connect-profile",
         other: "DisconnectProfile",
-        label: _("Connect $0"),
-        name: _("Connect $0, $1"),
+        label: N_("Connect $0"),
+        name: N_("Connect $0, $1"),
     },
     DisconnectProfile: {
-        text: _("Disconnect"),
+        text: N_("Disconnect"),
         action: "disconnect-profile",
         other: "ConnectProfile",
-        label: _("Disconnect $0"),
-        name: _("Disconnect $0, $1"),
+        label: N_("Disconnect $0"),
+        name: N_("Disconnect $0, $1"),
     },
 };
 
@@ -192,7 +193,7 @@ function ProfileRow({ path, service, connected, actionable, call }: ProfileRowPr
     const shown = service.name ?? service.uuid;
     const lead: ProfileMethod = connected ? "DisconnectProfile" : "ConnectProfile";
     const other = PROFILE_METHODS[lead].other;
-    const alertLabel = (method: ProfileMethod): string => cockpit.format(PROFILE_METHODS[method].label, shown);
+    const alertLabel = (method: ProfileMethod): string => cockpit.format(_(PROFILE_METHODS[method].label), shown);
 
     return (
         <ListItem>
@@ -204,11 +205,11 @@ function ProfileRow({ path, service, connected, actionable, call }: ProfileRowPr
                         size="sm"
                         isDisabled={disabled}
                         onClick={() => run(lead)}
-                        aria-label={cockpit.format(PROFILE_METHODS[lead].name, shown, service.uuid)}
+                        aria-label={cockpit.format(_(PROFILE_METHODS[lead].name), shown, service.uuid)}
                         data-action={PROFILE_METHODS[lead].action}
                         data-uuid={service.uuid}
                     >
-                        {PROFILE_METHODS[lead].text}
+                        {_(PROFILE_METHODS[lead].text)}
                     </Button>
                 </FlexItem>
                 <FlexItem>
@@ -219,7 +220,7 @@ function ProfileRow({ path, service, connected, actionable, call }: ProfileRowPr
                             data-action={PROFILE_METHODS[other].action}
                             data-uuid={service.uuid}
                         >
-                            {PROFILE_METHODS[other].text}
+                            {_(PROFILE_METHODS[other].text)}
                         </DropdownItem>
                     </RowMenu>
                 </FlexItem>

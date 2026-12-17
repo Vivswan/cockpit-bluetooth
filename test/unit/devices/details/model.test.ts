@@ -46,6 +46,18 @@ const LE_KEYBOARD: Device1 = {
 };
 
 describe("detailRows", () => {
+    // The address type and the kind translate when the rows are built, not when the module loads.
+    test("the address type and the kind go through gettext when the rows are built", async () => {
+        await gettext.withImplementation((text) => `[${text}]`, async () => {
+            expect(detailRows(LE_KEYBOARD, undefined)).toEqual(
+                expect.arrayContaining([
+                    { term: "[Address type]", value: "[Random]" },
+                    { term: "[Type]", value: "[Input device]" },
+                ]),
+            );
+        });
+    });
+
     test("a paired phone mid-scan with a battery reading shows every row but appearance 0", () => {
         expect(detailRows(PHONE, { Percentage: 80, Source: "HFP 1.7" })).toEqual([
             { term: "Address", value: "00:11:22:33:44:01", monospace: true },

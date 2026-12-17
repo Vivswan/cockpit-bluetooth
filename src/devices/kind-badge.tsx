@@ -10,22 +10,23 @@ import MobileAltIcon from "@patternfly/react-icons/dist/esm/icons/mobile-alt-ico
 import cockpit from "cockpit";
 
 import type { DeviceKind } from "../bluez/decode/kind";
+import { N_ } from "../bluez/decode/util";
 
 const _ = cockpit.gettext;
 const KINDS: Readonly<Record<DeviceKind, { readonly label: string; readonly icon: JSX.Element }>> = {
-    input: { label: _("Input"), icon: <KeyboardIcon /> },
-    audio: { label: _("Audio"), icon: <HeadphonesIcon /> },
-    phone: { label: _("Phone"), icon: <MobileAltIcon /> },
-    computer: { label: _("Computer"), icon: <LaptopIcon /> },
-    wearable: { label: _("Wearable"), icon: <ClockIcon /> },
-    other: { label: _("Other"), icon: <BluetoothIcon /> },
+    input: { label: N_("Input"), icon: <KeyboardIcon /> },
+    audio: { label: N_("Audio"), icon: <HeadphonesIcon /> },
+    phone: { label: N_("Phone"), icon: <MobileAltIcon /> },
+    computer: { label: N_("Computer"), icon: <LaptopIcon /> },
+    wearable: { label: N_("Wearable"), icon: <ClockIcon /> },
+    other: { label: N_("Other"), icon: <BluetoothIcon /> },
 };
 
 /** A compact outline label naming the kind. */
 export function KindBadge({ kind }: { readonly kind: DeviceKind }): JSX.Element {
     return (
         <Label isCompact variant="outline" icon={KINDS[kind].icon} data-testid="kind-badge" data-kind={kind}>
-            {KINDS[kind].label}
+            {_(KINDS[kind].label)}
         </Label>
     );
 }

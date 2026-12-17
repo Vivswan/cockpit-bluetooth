@@ -5,6 +5,7 @@ import { expect, mock, test } from "bun:test";
 import fc from "fast-check";
 
 import { fuzz } from "../fuzz";
+import { gettext } from "../gettext";
 
 type Listener = (...args: unknown[]) => void;
 type SignalListener = (path: string, iface: string, member: string, args: unknown[]) => void;
@@ -176,7 +177,7 @@ function fakeBus(): FakeBus {
 
 mock.module("cockpit", () => ({
     default: {
-        gettext: (text: string) => text,
+        gettext,
         message: (problem: string) => problem,
         dbus: (name: string | null) => {
             if (name === "org.freedesktop.DBus") {
