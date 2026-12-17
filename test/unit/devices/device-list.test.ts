@@ -5,7 +5,7 @@ import { describe, expect, mock, test } from "bun:test";
 
 import type { Battery1, Device1, ObjectPath } from "../../../src/bluez/types";
 import { cockpitModule, superuserModule } from "../cockpit-modules";
-import { device, HCI0, KEYBOARD, PHONE, SPEAKER } from "./fixtures";
+import { device, HCI0, KEYBOARD, NAMELESS, NAMELESS_ADDRESS, NAMELESS_ALIAS, PHONE, SPEAKER } from "./fixtures";
 
 // the rows reach the page's BlueZ store at run time; that module's imports of Cockpit's client and superuser would
 // open channels at load time, and the alert's imports of Cockpit's hooks ask for the user then. The store's one
@@ -22,11 +22,9 @@ type DeviceListProps = import("../../../src/devices/device-list").DeviceListProp
 const SPEAKER_ADDRESS = "00:11:22:33:44:01";
 const KEYBOARD_ADDRESS = "00:11:22:33:44:02";
 const PHONE_ADDRESS = "00:11:22:33:44:03";
-// a device whose alias is its own address, and one BlueZ knows by address alone, with its dashed fallback alias
+// a device whose alias is its own address
 const SELF_NAMED = "/org/bluez/hci0/dev_00_11_22_33_44_04" as ObjectPath;
 const SELF_NAMED_ADDRESS = "00:11:22:33:44:04";
-const NAMELESS = "/org/bluez/hci0/dev_00_11_22_33_44_05" as ObjectPath;
-const NAMELESS_ADDRESS = "00:11:22:33:44:05";
 // two paired (connected first, then by name: the speaker leads the keyboard) and one other, connected and trusted
 // yet unpaired, so it stays with the other devices
 const DEVICES = new Map<ObjectPath, Device1>([
@@ -280,7 +278,7 @@ describe("DeviceList", () => {
     test("Clear filters shows for a hidden unnamed device; it unhides, unchecks, focuses the search", async () => {
         const unnamedToo = new Map<ObjectPath, Device1>([
             ...DEVICES,
-            [NAMELESS, device(NAMELESS_ADDRESS, "00-11-22-33-44-05")],
+            [NAMELESS, device(NAMELESS_ADDRESS, NAMELESS_ALIAS)],
         ]);
 
         await rendered({ devices: unnamedToo }, async (host) => {
@@ -307,7 +305,7 @@ describe("DeviceList", () => {
         const devices = new Map<ObjectPath, Device1>([
             [PHONE, device(PHONE_ADDRESS, "Pocket phone")],
             [SELF_NAMED, device(SELF_NAMED_ADDRESS, SELF_NAMED_ADDRESS)],
-            [NAMELESS, device(NAMELESS_ADDRESS, "00-11-22-33-44-05", { Paired: true })],
+            [NAMELESS, device(NAMELESS_ADDRESS, NAMELESS_ALIAS, { Paired: true })],
         ]);
 
         expect(await rendered({ devices }, nameCells)).toEqual([
@@ -323,7 +321,7 @@ describe("DeviceList", () => {
         const forget = "This removes its pairing and saved settings from this computer, so you may need to pair again.";
         const named = new Map<ObjectPath, Device1>([[PHONE, device(PHONE_ADDRESS, "Pocket phone", { Paired: true })]]);
         const addressNamed = new Map<ObjectPath, Device1>([
-            [NAMELESS, device(NAMELESS_ADDRESS, "00-11-22-33-44-05", { Paired: true })],
+            [NAMELESS, device(NAMELESS_ADDRESS, NAMELESS_ALIAS, { Paired: true })],
         ]);
 
         expect(await rendered({ devices: named }, (host) => dialogOf(host, "forget"))).toEqual({

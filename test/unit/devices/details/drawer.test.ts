@@ -6,7 +6,7 @@ import type { Battery1, Device1, ObjectPath } from "../../../../src/bluez/types"
 import type { DetailsSelection } from "../../../../src/devices/details/drawer";
 import { format } from "../../cockpit-format";
 import { gettext } from "../../gettext";
-import { device, KEYBOARD, PHONE, SPEAKER } from "../fixtures";
+import { device, KEYBOARD, NAMELESS, NAMELESS_ADDRESS, NAMELESS_ALIAS, PHONE, SPEAKER } from "../fixtures";
 
 // the alert's imports of Cockpit's hooks ask for the user at load time
 mock.module("cockpit", () => ({
@@ -240,6 +240,21 @@ describe("DeviceDetails Advanced", () => {
             await view.open(KEYBOARD);
             expect(view.panel().querySelector('[data-testid="service-list"]')?.textContent).toBe("HID over GATT");
             expect(view.panel().querySelector('[data-testid="service-actions"]')).toBeNull();
+        });
+    });
+});
+
+describe("DeviceDetails title", () => {
+    // The title and the row name a device by one helper: the alias, else the address. Fails when the title takes a
+    // rule of its own, such as a placeholder for a device without a name.
+    test("the title names the device as its row does: the alias, else the address", async () => {
+        await scene(async (view) => {
+            await view.open(SPEAKER);
+            expect(view.panel().querySelector("h2")?.textContent).toBe("Kitchen speaker");
+
+            devices.set(NAMELESS, device(NAMELESS_ADDRESS, NAMELESS_ALIAS));
+            await view.open(NAMELESS);
+            expect(view.panel().querySelector("h2")?.textContent).toBe(NAMELESS_ADDRESS);
         });
     });
 });

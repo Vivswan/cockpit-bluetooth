@@ -13,17 +13,17 @@ import { type Dialogs, useDialogs } from "dialogs";
 import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 
 import { ADAPTER_IFACE, type Bluez, DEVICE_IFACE } from "../bluez/client";
-import { deviceName } from "../bluez/decode/alias";
 import { deviceKind } from "../bluez/decode/kind";
 import type { Battery1, Device1, ObjectPath } from "../bluez/types";
 import { ErrorAlert } from "../ui/action-alert";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { NameDialog } from "../ui/name-dialog";
 import { RowMenu } from "../ui/row-menu";
+import { TruncatedText } from "../ui/truncated-text";
 import type { DeviceActionState, DeviceActions } from "./device-actions";
 import { focusReturns, keepFocus } from "./focus";
 import { KindBadge } from "./kind-badge";
-import { type MainAction, mainAction, type RowContext, type StatusWords, statusWords } from "./row-state";
+import { type MainAction, mainAction, type RowContext, shownName, type StatusWords, statusWords } from "./row-state";
 
 const _ = cockpit.gettext;
 const CONNECTION_TIMEOUT_MS = 60000;
@@ -164,8 +164,18 @@ async function askAlias(dialogs: Dialogs, device: Device1, name: string): Promis
     return choice.kind === "name" ? choice.value : "";
 }
 
-/** The Device cell: the name link, the kind badge, the address. The address line's dedupe goes by the displayed text alone. */
-function NameCell({ path, device, name, onDetails }: Pick<RowViewProps, "path" | "device" | "name" | "onDetails">): JSX.Element {
+/**
+ * The Device cell: the name link, the kind badge, the address. The address line's dedupe goes by the displayed text
+ * alone. The row wraps: the badge follows the name while the pair fits and drops under it otherwise, and a name wider
+ * than the cell alone shrinks to one cut line, since its clipping span has no minimum width.
+ */
+function NameCell({
+    path,
+    device,
+    name,
+    onDetails,
+}: Pick<RowViewProps, "path" | "device" | "name" | "onDetails">): JSX.Element {
+    const link = useRef<HTMLButtonElement>(null);
     const address = (
         <span className="pf-v6-u-font-family-monospace" data-testid="device-address">
             {device.Address}
@@ -177,12 +187,17 @@ function NameCell({ path, device, name, onDetails }: Pick<RowViewProps, "path" |
             <Flex alignItems={{ default: "alignItemsCenter" }} className="device-title">
                 <FlexItem>
                     <Button
+                        ref={link}
                         variant="link"
                         isInline
                         onClick={(event) => onDetails(path, event.currentTarget)}
                         data-testid="device-name"
                     >
-                        {name === device.Address ? address : name}
+                        {name === device.Address ? (
+                            address
+                        ) : (
+                            <TruncatedText text={name} tooltip={{ triggerRef: link }} />
+                        )}
                     </Button>
                 </FlexItem>
                 <FlexItem>
@@ -316,8 +331,7 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
     const { path, device, radioActions, pairingBusy, pairingFinishing, pairingCancelling } = props;
     const { onPair, onCancelPairing, onDetails, actions, bluez } = props;
     const dialogs = useDialogs();
-    // Only BlueZ's dashed fallback alias is no name (the filter's unnamed rule); a colon-form alias is a name a user chose.
-    const name = deviceName(device) ?? device.Address;
+    const name = shownName(device);
     const context: RowContext = { radioActions, pairingHere: pairingBusy, pairingFinishing, pairingCancelling };
     const main = mainAction(device, context);
     const busy = props.action.kind === "busy";

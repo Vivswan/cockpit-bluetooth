@@ -43,6 +43,10 @@ const NEARBY = 3;
 // The widest the list gets: a 60-character name (paired, so it shares the paired card's table with the Battery and
 // Signal readings), a name that is the device's own address, and the hidden count
 const LONG_NAMED = "AA:BB:CC:DD:EE:10";
+// An alias with a line break in it, longer than any name cell, as a device or a rename may send one
+const BROKEN_LINE = "AA:BB:CC:DD:EE:12";
+const BROKEN_LINE_ALIAS =
+    "Kitchen speaker on the shelf by the window, the one that plays the morning news\nand the evening concert";
 const LONG_NAME = "Conference room ceiling speaker array with subwoofer unit 7A";
 const SELF_NAMED = "AA:BB:CC:DD:EE:11";
 const UNNAMED = Array.from({ length: 20 }, (_, i) => `AA:BB:CC:DD:F0:${(i + 1).toString(16).padStart(2, "0")}`);
@@ -52,6 +56,8 @@ const NARROW = { width: 900, height: 800 };
 const WIDE = { width: 2000, height: 1000 };
 // A phone's width: the shell's navigation folds to a bottom bar and the stacked rows have the frame's whole width
 const PHONE_WIDTH = { width: 375, height: 800 };
+// PatternFly shows a tooltip 300 ms after the pointer enters its trigger; a wait past that proves one absent
+const TOOLTIP_SETTLE_MS = 500;
 
 test.describe.configure({ mode: "serial" });
 skipOnReal("the fixture set is the fake's");
@@ -131,7 +137,6 @@ test("the fixture set fills both cards, connected first then by name; Scan is th
 });
 
 test("a row says what its device is doing and offers the next step", async ({ page }) => {
-
     const keyboard = deviceRow(page, KEYBOARD);
     await expect(keyboard.getByTestId("device-status")).toContainText("Connected");
     await expect(keyboard.getByTestId("device-status")).toContainText("Trusted");
@@ -345,7 +350,9 @@ test("a device known by address alone hides behind Hide unnamed devices; Clear f
     await expect(hide).not.toBeChecked();
     await expect(clear).toHaveCount(0);
     // BlueZ's own fallback alias is no name, so the address stands as the name, once, in the address's own face
-    await expect(deviceRow(page, NAMELESS).getByTestId("device-name").getByTestId("device-address")).toHaveText(NAMELESS);
+    await expect(deviceRow(page, NAMELESS).getByTestId("device-name").getByTestId("device-address")).toHaveText(
+        NAMELESS,
+    );
     expect(await timesShown(deviceRow(page, NAMELESS), NAMELESS)).toBe(1);
     await expect(rows).toHaveCount(FIXTURE_ROWS + 1);
 
@@ -479,10 +486,15 @@ test("the open drawer covers no cell, Power or Scan at 1280 and 2000, and overla
     const device = deviceRow(page, LONG_NAMED);
     const panel = frame.getByTestId("device-details");
     const card = frame.getByTestId("adapter-card");
+    // the Stack's gutter, which the open panel keeps from the cards so their borders never meet
+    const gutter = await card
+        .locator("xpath=../..")
+        .evaluate((stack) => Number.parseFloat(getComputedStyle(stack).rowGap));
     const beside = async (): Promise<void> => {
         await openDetails(frame, device);
         await panelSettled(frame, panel);
         expect(await coveredByPanel(frame, panel, device)).toEqual([]);
+        expect((await leftOf(panel)) - (await rightOf(card))).toBe(gutter);
         await closeDetails(frame);
     };
 
@@ -496,6 +508,166 @@ test("the open drawer covers no cell, Power or Scan at 1280 and 2000, and overla
         expect(await coveredByPanel(frame, panel, device)).toEqual(["status", "actions", "power", "scan"]);
         await closeDetails(frame);
     });
+});
+
+/**
+ * Whether the text in `box` is laid out wider than the box: a Range over the contents, which a hidden overflow does
+ * not clip, against the box itself, by more than the 1/64 px the browser fits a line in. The same predicate as the
+ * page's, at the suite's zoom of one; the tooltip's presence is the reading independent of it.
+ */
+function textWider(box: Locator): Promise<boolean> {
+    return box.evaluate((node) => {
+        const range = node.ownerDocument.createRange();
+        range.selectNodeContents(node);
+
+        return range.getBoundingClientRect().width - node.getBoundingClientRect().width > 1 / 64;
+    });
+}
+
+/** Waits until `tooltip` shows `text` and has faded in, so a pointer leaving next is not what the fade hid. */
+async function tooltipShown(tooltip: Locator, text: string): Promise<void> {
+    await expect(tooltip).toHaveText(text);
+    await expect.poll(() => tooltip.evaluate((node) => getComputedStyle(node).opacity)).toBe("1");
+}
+
+/** The span that clips the text under a name link or the title: Cockpit's Truncate under the page's wrapper. */
+function clippingSpan(box: Locator): Locator {
+    return box.locator(".truncated-text > span > span");
+}
+
+/**
+ * How a row's name and kind badge lie: the name's lines, whether its text is cut, where the badge sits, and whether
+ * the badge's own text is cut.
+ */
+interface NameLayout {
+    readonly lines: number;
+    readonly cut: boolean;
+    /** right of the name on its line, under it, or neither (over it, or past the cell) */
+    readonly badge: "beside" | "under" | "astray";
+    readonly badgeCut: boolean;
+}
+
+async function nameLayout(row: Locator): Promise<NameLayout> {
+    const cut = await textWider(row.getByTestId("device-name"));
+    const badgeCut = await clipsText(row.getByTestId("kind-badge"));
+    const laid = await row.evaluate((node) => {
+        const name = node.querySelector<HTMLElement>('[data-testid="device-name"]');
+        const badge = node.querySelector<HTMLElement>('[data-testid="kind-badge"]');
+        const cell = name?.closest("td");
+        if (!name || !badge || !cell) throw new Error("the row lacks its name link, its badge or its cell");
+        const [n, b, c] = [name, badge, cell].map((element) => element.getBoundingClientRect());
+        const inside = n.right <= c.right && b.right <= c.right;
+        let badgeAt: NameLayout["badge"] = "astray";
+        if (inside && b.left >= n.right && b.top < n.bottom && b.bottom > n.top) badgeAt = "beside";
+        else if (inside && b.top >= n.bottom) badgeAt = "under";
+
+        return { lines: Math.round(n.height / Number.parseFloat(getComputedStyle(name).lineHeight)), badge: badgeAt };
+    });
+
+    return { ...laid, cut, badgeCut };
+}
+
+// A name is one line: whole while it fits the cell alone, its badge beside it while the pair fits and under it
+// otherwise, never cut or clipped for its badge; a name wider than the cell alone ends in an ellipsis, the whole name
+// in the link's accessible name and in a tooltip on the link and on the title; a name that fits shows no tooltip.
+// Fails when a long name wraps, a badge is pushed out or clipped, a tooltip shows on a whole name or misses a cut
+// one, or the title's tooltip outlives the pointer, the focus, or an Escape.
+test("a name is one line: whole while it fits, its badge beside or under it; a longer one is cut, whole in its tooltip", async ({
+    page,
+}) => {
+    const frame = pageFrame(page);
+    const device = deviceRow(page, LONG_NAMED);
+    const name = device.getByTestId("device-name");
+    const short = deviceRow(page, KEYBOARD);
+    const tooltip = frame.getByRole("tooltip");
+    const title = frame.locator("#device-details-title");
+    const heading = frame.getByRole("heading", { name: "Bluetooth", exact: true });
+    const whole = { lines: 1, cut: false, badgeCut: false };
+    const cutToOne = { lines: 1, cut: true, badgeCut: false };
+
+    // closed at 1280 the long name fits alone (390 px); whether its badge still fits beside it hangs on the optional
+    // columns shown, so the badge may sit beside or under, never over the name or past the cell
+    expect(await nameLayout(device)).toEqual({ ...whole, badge: expect.stringMatching(/^(beside|under)$/) });
+    expect(await nameLayout(short)).toEqual({ ...whole, badge: "beside" });
+    await expect(name).toHaveAccessibleName(LONG_NAME);
+    // whole, the name carries no tooltip: past PatternFly's delay before it would show
+    await name.hover();
+    await page.waitForTimeout(TOOLTIP_SETTLE_MS);
+    await expect(tooltip).toHaveCount(0);
+
+    await openDetails(frame, device);
+    await panelSettled(frame, frame.getByTestId("device-details"));
+    expect(await nameLayout(device)).toEqual({ ...cutToOne, badge: "under" });
+    expect(await nameLayout(short)).toEqual({ ...whole, badge: expect.stringMatching(/^(beside|under)$/) });
+    await expect(name).toHaveAccessibleName(LONG_NAME);
+    await expect(clippingSpan(name)).toHaveCSS("text-overflow", "ellipsis");
+    await name.hover();
+    await tooltipShown(tooltip, LONG_NAME);
+    // the name's tooltip lingers past the pointer's leaving; the title's shows only once it is gone
+    await heading.hover();
+    await expect(tooltip).toHaveCount(0);
+    expect(await title.evaluate(contentLines)).toBe(1);
+    expect(await textWider(title)).toBe(true);
+    await expect(clippingSpan(title)).toHaveCSS("text-overflow", "ellipsis");
+    await title.hover();
+    await tooltipShown(tooltip, LONG_NAME);
+    // the title holds the focus since the open: Tab moves it on and the tooltip goes with it, the pointer still there
+    await page.keyboard.press("Tab");
+    await expect(frame.getByRole("button", { name: "Close details" })).toBeFocused();
+    await expect(tooltip).toHaveCount(0);
+    await heading.hover();
+    await title.hover();
+    await tooltipShown(tooltip, LONG_NAME);
+    // Escape dismisses it with the pointer where it is; leaving and entering again brings it back
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toHaveCount(0);
+    await heading.hover();
+    await title.hover();
+    await tooltipShown(tooltip, LONG_NAME);
+    await heading.hover();
+    await expect(tooltip).toHaveCount(0);
+    await short.getByTestId("device-name").hover();
+    await page.waitForTimeout(TOOLTIP_SETTLE_MS);
+    await expect(tooltip).toHaveCount(0);
+    await closeDetails(frame);
+
+    await atViewport(page, NARROW, async () => {
+        expect(await nameLayout(device)).toEqual({ ...cutToOne, badge: "under" });
+        expect(await nameLayout(short)).toEqual({ ...whole, badge: "beside" });
+    });
+    await atViewport(page, PHONE_WIDTH, async () => {
+        expect(await nameLayout(device)).toEqual({ ...cutToOne, badge: "under" });
+        expect(await nameLayout(short)).toEqual({ ...whole, badge: "under" });
+    });
+});
+
+// An alias may carry a line break; the clipping spans keep it in their text and hold one line regardless, cut to the
+// ellipsis beside the open drawer and in the title. Fails when a span keeps the break as a second line, as
+// PatternFly's own white-space setting would, or when the break never reaches the page. The device goes whatever the
+// outcome, so the rows after this one see the list they expect.
+test("an alias with a line break, longer than its cell, is one cut line in the row and in the title", async ({
+    page,
+    mock,
+}) => {
+    const frame = pageFrame(page);
+    addDevice(mock, ADAPTER, BROKEN_LINE, BROKEN_LINE_ALIAS);
+    const device = deviceRow(page, BROKEN_LINE);
+    try {
+        const name = clippingSpan(device.getByTestId("device-name"));
+        await expect(name).toBeVisible();
+        await openDetails(frame, device);
+        const title = clippingSpan(frame.locator("#device-details-title"));
+        for (const span of [name, title]) {
+            expect(await span.evaluate((node) => node.textContent)).toBe(BROKEN_LINE_ALIAS);
+            expect(await span.evaluate(contentLines)).toBe(1);
+            expect(await textWider(span)).toBe(true);
+            await expect(span).toHaveCSS("text-overflow", "ellipsis");
+        }
+        await closeDetails(frame);
+    } finally {
+        mock.harness("ExpireDevice", "s", devicePath(BROKEN_LINE));
+        await expect(device).toHaveCount(0);
+    }
 });
 
 test("Details lists the services without a button; Advanced opens folded, then one Disconnect per service BlueZ connects alone", async ({
@@ -666,13 +838,15 @@ test("at 375 the actions take a row of their own under the labelled cells, whose
     const cells = keyboard.locator("td");
     // the lowest edge of the labelled cells shown: the actions row starts under all of them
     const cellsBottom = (): Promise<number> =>
-        keyboard.locator("td[data-label]").evaluateAll((labelled) =>
-            Math.max(
-                ...labelled
-                    .filter((cell) => getComputedStyle(cell).display !== "none")
-                    .map((cell) => cell.getBoundingClientRect().bottom),
-            ),
-        );
+        keyboard
+            .locator("td[data-label]")
+            .evaluateAll((labelled) =>
+                Math.max(
+                    ...labelled
+                        .filter((cell) => getComputedStyle(cell).display !== "none")
+                        .map((cell) => cell.getBoundingClientRect().bottom),
+                ),
+            );
 
     await atViewport(page, PHONE_WIDTH, async () => {
         expect(await leftOf(cells.last())).toBe(await leftOf(cells.first()));

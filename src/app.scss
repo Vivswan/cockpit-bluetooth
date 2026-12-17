@@ -23,6 +23,19 @@
     }
 }
 
+/* Open beside the cards, the panel keeps the Stack's gutter from them, so its border never meets theirs. Under the
+   md width the panel overlays and a gap would shift the slide; closed, the panel sits off the pane. */
+@media screen and (min-width: pf.$pf-v6-global--breakpoint--md) {
+    .bluetooth-page .pf-v6-c-drawer.pf-m-inline.pf-m-expanded > .pf-v6-c-drawer__main {
+        gap: var(--pf-t--global--spacer--gutter--default);
+    }
+}
+
+/* Cockpit's Truncate keeps the text's own line breaks; a name here is one line, breaks and all, whole in the tip. */
+.bluetooth-page .truncated-text .pf-v6-c-truncate__start {
+    white-space: nowrap;
+}
+
 /* An address is selectable as one token. */
 .bluetooth-page [data-testid="device-address"],
 .bluetooth-page [data-testid="adapter-address"] {

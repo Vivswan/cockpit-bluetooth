@@ -268,8 +268,10 @@ export async function expectAccessible(page: Page): Promise<void> {
 
 /**
  * Nothing in the page frame is scrolled or scrollable sideways: every element's scrollLeft is 0, and every box that
- * scrolls sideways (overflow-x auto, scroll or hidden) fits its content. A box that cannot scroll (visible, clip) may
- * hold wider content, as the drawer's row holds its collapsed panel. A fault names the element and its numbers.
+ * scrolls sideways (overflow-x auto, scroll or hidden) fits its content, unless its own style cuts its text to an
+ * ellipsis (overflow-x hidden with text-overflow ellipsis), which holds wider text by design. A box that cannot scroll
+ * (visible, clip) may hold wider content, as the drawer's row holds its collapsed panel. A fault names the element
+ * and its numbers.
  */
 export async function expectNoHorizontalScroll(page: Page): Promise<void> {
     const faults = await pageFrame(page)
@@ -283,8 +285,10 @@ export async function expectNoHorizontalScroll(page: Page): Promise<void> {
                     "",
                 );
                 if (element.scrollLeft !== 0) found.push(`${name} scrollLeft=${element.scrollLeft}`);
+                const style = getComputedStyle(element);
                 const overflows = element.scrollWidth > element.clientWidth;
-                if (overflows && scrollers.has(getComputedStyle(element).overflowX)) {
+                const ellipsis = style.overflowX === "hidden" && style.textOverflow === "ellipsis";
+                if (overflows && !ellipsis && scrollers.has(style.overflowX)) {
                     found.push(`${name} scrollWidth=${element.scrollWidth} clientWidth=${element.clientWidth}`);
                 }
             }

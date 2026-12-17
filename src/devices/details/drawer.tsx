@@ -30,12 +30,13 @@ import cockpit from "cockpit";
 import { type JSX, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { type Bluez, DEVICE_IFACE, useBluez } from "../../bluez/client";
-import { deviceName } from "../../bluez/decode/alias";
 import type { ErrorDescription } from "../../bluez/errors";
 import type { Battery1, Device1, ObjectPath } from "../../bluez/types";
 import { type Action, ActionAlert, ErrorAlert, useAction } from "../../ui/action-alert";
 import { RowMenu } from "../../ui/row-menu";
+import { TruncatedText } from "../../ui/truncated-text";
 import { keepFocus } from "../focus";
+import { shownName } from "../row-state";
 import { detailRows, type ProfileMethod, profileOutcome, profiles, type Service, services } from "./model";
 
 const _ = cockpit.gettext;
@@ -148,6 +149,11 @@ interface WakeSwitchProps {
     readonly allowed: boolean;
     readonly pairing: boolean;
     readonly setProperty: Bluez["setProperty"];
+}
+
+/** The title element the tooltip hangs on: in the panel while the tooltip renders; the body stands in otherwise. */
+function titleElement(): HTMLElement {
+    return document.getElementById(TITLE_ID) ?? document.body;
 }
 
 function serviceLabel(service: Service): ReactNode {
@@ -306,9 +312,35 @@ function WakeSwitch({ path, allowed, pairing, setProperty }: WakeSwitchProps): J
     );
 }
 
+/**
+ * The title's hover, which shows its tooltip: on while the pointer is over the title; off when it leaves, when Escape
+ * is pressed, or when the title loses the focus it holds since the open.
+ */
+function useTitleHover(): {
+    readonly hovered: boolean;
+    readonly onMouseEnter: () => void;
+    readonly onMouseLeave: () => void;
+    readonly onBlur: () => void;
+} {
+    const [hovered, setHovered] = useState(false);
+    useEffect(() => {
+        if (!hovered) return;
+        const dismiss = (event: KeyboardEvent): void => {
+            if (event.key === "Escape") setHovered(false);
+        };
+        document.addEventListener("keydown", dismiss);
+
+        return () => document.removeEventListener("keydown", dismiss);
+    }, [hovered]);
+    const hide = (): void => setHovered(false);
+
+    return { hovered, onMouseEnter: () => setHovered(true), onMouseLeave: hide, onBlur: hide };
+}
+
 function DetailsPanel({ path, device, battery, radioActions, pairing, onClose }: PanelProps): JSX.Element {
     const { call, setProperty } = useBluez();
     const rows = detailRows(device, battery);
+    const title = useTitleHover();
 
     // The title takes focus when a device's details open. PatternFly's onExpand waits for a transition that a
     // reduced-motion setting never runs, so the effect does it; the panel is keyed by path, so it runs per device.
@@ -319,8 +351,19 @@ function DetailsPanel({ path, device, battery, radioActions, pairing, onClose }:
     return (
         <>
             <DrawerHead>
-                <Title headingLevel="h2" id={TITLE_ID} tabIndex={-1}>
-                    {deviceName(device) ?? _("Unnamed device")}
+                {/* Focused on every open: no key opens the tooltip; the pointer does; Escape or a blur closes it. */}
+                <Title
+                    headingLevel="h2"
+                    id={TITLE_ID}
+                    tabIndex={-1}
+                    onMouseEnter={title.onMouseEnter}
+                    onMouseLeave={title.onMouseLeave}
+                    onBlur={title.onBlur}
+                >
+                    <TruncatedText
+                        text={shownName(device)}
+                        tooltip={{ triggerRef: titleElement, trigger: "manual", isVisible: title.hovered }}
+                    />
                 </Title>
                 <DrawerActions>
                     <DrawerCloseButton onClose={onClose} aria-label={_("Close details")} />
