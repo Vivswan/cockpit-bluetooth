@@ -7,8 +7,7 @@
   <summary>Manage Bluetooth from Cockpit</summary>
   <description>
     <p>
-      Scan for Bluetooth devices, pair, trust, connect, block and forget them,
-      and control the adapter from the Cockpit web console.
+      Scan, pair, trust, connect, block, rename and forget devices from the browser.
     </p>
   </description>
   <extends>org.cockpit_project.cockpit</extends>

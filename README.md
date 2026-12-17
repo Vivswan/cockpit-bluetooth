@@ -10,7 +10,7 @@ Download the package for your system from the [releases page](https://github.com
 
 - **Fedora, RHEL, CentOS Stream:** `sudo dnf install ./cockpit-bluetooth-*.noarch.rpm`
 - **Debian, Ubuntu:** `sudo apt install ./cockpit-bluetooth_*_all.deb`
-- **Arch:** with `base-devel` installed, `makepkg -si` with the release's `PKGBUILD` beside the two tarballs
+- **Arch:** with `base-devel` installed, `makepkg -si` on the release's `PKGBUILD`; makepkg downloads the release's `cockpit-bluetooth-<version>.tar.xz` and `cockpit-bluetooth-node-<version>.tar.xz` and checks their sums
 - **NixOS:** the flake, below
 - **Any other distribution:** the source tarball, below
 
@@ -44,6 +44,7 @@ Then reload Cockpit and open "Bluetooth" in the menu.
 - Cockpit 314 or newer
 - BlueZ 5.50 or newer
 - Python 3 with PyGObject, for the pairing prompts. The packages pull it in. The tarball install needs `python3-gi` on Debian and Ubuntu, `python3-gobject-base` on Fedora or `python-gobject` on Arch.
+- `rfkill`, from util-linux, for Unblock when a software switch has turned the radio off. The packages pull it in.
 
 ## Development
 
@@ -67,10 +68,10 @@ Then reload Cockpit and open "Bluetooth" in the menu.
 | Bluetooth service could not be checked | systemd did not answer about `bluetooth.service` | Check again; View logs if it repeats |
 | Bluetooth service cannot load | the unit has an error | View logs |
 | Bluetooth service is unavailable | the unit reports running, but nothing answers on the bus | View logs; restart the service |
-| You don't have permission to manage Bluetooth | access to the Bluetooth service was denied, by this host's D-Bus policy or by BlueZ | turn on administrative access, which retries through the privileged bridge; Check again retries as you are |
-| Connection to this computer was lost | Cockpit lost contact with Bluetooth, or the system bus did not reply | Check again, or reconnect the session |
+| You don't have permission to manage Bluetooth. | access to the Bluetooth service was denied, by this host's D-Bus policy or by BlueZ | turn on administrative access, which retries through the privileged bridge; Check again retries as you are |
+| Connection to this computer was lost. | Cockpit lost contact with Bluetooth, or the system bus did not reply | Check again, or reconnect the session |
 | No Bluetooth adapter found | no adapter is present | connect one and Check again |
-| Radio switched off by a hardware or software switch | an rfkill block | Unblock lifts a software block and needs administrative access; a hardware switch is the machine's own; the page reads the switch again every few seconds while the adapter is off |
+| Radio switched off by a hardware or software switch. | an rfkill block | Unblock lifts a software block and needs administrative access; a hardware switch is the machine's own; the page reads the switch again every few seconds while the adapter is off |
 | Limited access in the top bar | the session has no administrative access | scanning, pairing and connecting work without it where the host's BlueZ policy allows them (the tested distributions do); starting the service usually needs it; unblocking the radio always does |
 
 ## Licence
