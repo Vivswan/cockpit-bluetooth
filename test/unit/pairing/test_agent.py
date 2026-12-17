@@ -16,22 +16,35 @@ import errno
 import json
 import os
 import select
+import shutil
 import subprocess
 import sys
 import time
 import unittest
 from collections.abc import Callable
 
-import gi
-
-gi.require_version("Gio", "2.0")
 from agent_loader import AGENT_SOURCE, load_agent_module
-from gi.repository import Gio, GLib
+
+try:
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
+    MISSING = ""
+except (ImportError, ValueError) as import_error:  # the containers have PyGObject; elsewhere the classes below skip
+    Gio = None  # type: ignore[assignment]
+    GLib = None  # type: ignore[assignment]
+    MISSING = str(import_error)
 
 DEVICE = "/org/bluez/hci0/dev_00_11_22_33_44_03"
 OTHER_DEVICE = "/org/bluez/hci0/dev_00_11_22_33_44_04"
 HID_UUID = "00001124-0000-1000-8000-00805f9b34fb"
-CONNECTION_FLAGS = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+CONNECTION_FLAGS = (
+    None
+    if Gio is None
+    else Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+)
 WAIT_SECONDS = 5.0
 TICK_MS = 20
 SHORT_DEADLINE_MS = 200
@@ -53,16 +66,21 @@ DEVICE_XML = """
   </interface>
 </node>
 """
-# Every Agent1 request bluetoothd makes of an agent, with arguments as bluetoothd sends them.
-AGENT1_REQUESTS = (
-    ("RequestPinCode", GLib.Variant("(o)", [DEVICE])),
-    ("DisplayPinCode", GLib.Variant("(os)", [DEVICE, "0042"])),
-    ("RequestPasskey", GLib.Variant("(o)", [DEVICE])),
-    ("DisplayPasskey", GLib.Variant("(ouq)", [DEVICE, 123456, 0])),
-    ("RequestConfirmation", GLib.Variant("(ou)", [DEVICE, 123456])),
-    ("RequestAuthorization", GLib.Variant("(o)", [DEVICE])),
-    ("AuthorizeService", GLib.Variant("(os)", [DEVICE, HID_UUID])),
-)
+
+
+def agent1_requests() -> tuple[tuple[str, GLib.Variant], ...]:
+    """Every Agent1 request bluetoothd makes of an agent, with arguments as bluetoothd sends them."""
+    return (
+        ("RequestPinCode", GLib.Variant("(o)", [DEVICE])),
+        ("DisplayPinCode", GLib.Variant("(os)", [DEVICE, "0042"])),
+        ("RequestPasskey", GLib.Variant("(o)", [DEVICE])),
+        ("DisplayPasskey", GLib.Variant("(ouq)", [DEVICE, 123456, 0])),
+        ("RequestConfirmation", GLib.Variant("(ou)", [DEVICE, 123456])),
+        ("RequestAuthorization", GLib.Variant("(o)", [DEVICE])),
+        ("AuthorizeService", GLib.Variant("(os)", [DEVICE, HID_UUID])),
+    )
+
+
 # An agent error reply -> how bluetoothd then fails the Pair that waited on it.
 PAIR_FAILURES = {
     "org.bluez.Error.Rejected": "org.bluez.Error.AuthenticationRejected",
@@ -352,6 +370,10 @@ class FakeBluetoothd:
         )
 
 
+@unittest.skipIf(Gio is None, f"needs PyGObject: {MISSING}")
+@unittest.skipIf(
+    shutil.which("dbus-daemon") is None, "needs dbus-daemon on PATH: Gio.TestDBus starts the private bus with it"
+)
 class AgentOnPrivateBus(unittest.TestCase):
     """One fake bluetoothd and one agent per test, both on a dbus-daemon this class starts."""
 
@@ -1400,8 +1422,9 @@ class AgentOnPrivateBus(unittest.TestCase):
         """
 
         served = sorted([*self.agent_module.ANSWERABLE_KINDS, *self.agent_module.DISPLAY_KINDS])
-        self.assertEqual(sorted(method for method, _ in AGENT1_REQUESTS), served)
-        for method, parameters in AGENT1_REQUESTS:
+        requests = agent1_requests()
+        self.assertEqual(sorted(method for method, _ in requests), served)
+        for method, parameters in requests:
             with self.subTest(method=method):
                 counted = self.count_invocations()
                 self.opt_in()
@@ -1504,6 +1527,7 @@ class AgentOnPrivateBus(unittest.TestCase):
         self.assertEqual(calls[calls.index("Pair") :], ["Pair", "CancelPairing", "UnregisterAgent"])
 
 
+@unittest.skipIf(Gio is None, f"needs PyGObject: {MISSING}")
 class HelperWithoutASystemBus(unittest.TestCase):
     """The helper as a process on a host whose system bus address points at nothing."""
 

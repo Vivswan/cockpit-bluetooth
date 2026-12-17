@@ -11,6 +11,7 @@ Run: uv run pytest test/unit/fake-systemd -q
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -46,6 +47,9 @@ WAIT_SECONDS = 5.0
 
 
 @unittest.skipIf(MISSING, f"needs python-dbusmock, dbus-python and PyGObject: {MISSING}")
+@unittest.skipIf(
+    shutil.which("dbus-daemon") is None, "needs dbus-daemon on PATH: python-dbusmock starts the private bus with it"
+)
 class FakeBluetoothUnit(DBusTestCase):
     """One systemd mock per test, the unit script loaded into it; the caller is the mock's own user, so StartUnit is allowed."""
 

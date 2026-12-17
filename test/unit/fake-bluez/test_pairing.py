@@ -13,6 +13,7 @@ Run: uv run pytest test/unit/fake-bluez -q
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -146,6 +147,9 @@ class PinAgent:
 
 
 @unittest.skipIf(dbus is None, f"needs python-dbusmock, dbus-python and PyGObject: {MISSING}")
+@unittest.skipIf(
+    shutil.which("dbus-daemon") is None, "needs dbus-daemon on PATH: python-dbusmock starts the private bus with it"
+)
 class FakeBluezArmedPin(DBusTestCase):
     """One bluez5 mock per test with the three harness files, and the PIN agent registered on the private bus."""
 

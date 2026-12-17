@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -231,6 +232,9 @@ class SlowAgent:
 
 
 @unittest.skipIf(dbus is None, f"needs python-dbusmock, dbus-python and PyGObject: {MISSING}")
+@unittest.skipIf(
+    shutil.which("dbus-daemon") is None, "needs dbus-daemon on PATH: python-dbusmock starts the private bus with it"
+)
 class FakeBluezPairing(DBusTestCase):
     """One bluez5 mock with the device fixtures and the pairing hooks, and two helpers per test.
 

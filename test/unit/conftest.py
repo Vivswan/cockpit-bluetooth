@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Generator
 
 import pytest
@@ -10,6 +11,10 @@ from fuzz_profile import register, replay_command
 from hypothesis import settings
 
 settings.load_profile(register(os.environ))
+
+# The suites import src/pairing/agent.py and the fakes as modules: no bytecode cache lands beside the sources.
+# pytest's own cache of this file sits under test/unit/__pycache__ (gitignored), written before this line runs.
+sys.dont_write_bytecode = True
 
 
 @pytest.hookimpl(wrapper=True)

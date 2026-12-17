@@ -12,6 +12,7 @@ Run: uv run pytest test/unit/fake-bluez -q
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -204,6 +205,9 @@ class Signals:
 
 
 @unittest.skipIf(dbus is None, f"needs python-dbusmock, dbus-python and PyGObject: {MISSING}")
+@unittest.skipIf(
+    shutil.which("dbus-daemon") is None, "needs dbus-daemon on PATH: python-dbusmock starts the private bus with it"
+)
 class FakeBluezDevices(DBusTestCase):
     """One bluez5 mock per test with 00_adapter.py and 10_devices.py (run twice, so a second run must change nothing).
 
