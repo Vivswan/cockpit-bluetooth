@@ -11,6 +11,7 @@ import {
 import { Form, FormGroup } from "@patternfly/react-core/dist/esm/components/Form/index.js";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@patternfly/react-core/dist/esm/components/Modal/index.js";
 import { TextInput } from "@patternfly/react-core/dist/esm/components/TextInput/index.js";
+import { Stack } from "@patternfly/react-core/dist/esm/layouts/Stack/index.js";
 import cockpit from "cockpit";
 import { FormHelper } from "cockpit-components-form-helper";
 import type { CSSProperties, FormEvent, JSX, ReactNode } from "react";
@@ -29,13 +30,13 @@ const BODY_ID = "pairing-dialog-body";
 const INPUT_ID = "pairing-dialog-input";
 const FORM_ID = "pairing-dialog-form";
 const PASSKEY_PATTERN = /^[0-9]{1,6}$/;
+const MONOSPACE = "pf-v6-u-font-family-monospace";
 const CODE_STYLE: CSSProperties = {
     fontFamily: "var(--pf-t--global--font--family--mono)",
     fontSize: "2.5rem",
     fontVariantNumeric: "tabular-nums",
     letterSpacing: "0.1em",
     textAlign: "center",
-    margin: "var(--pf-t--global--spacer--md) 0",
 };
 
 type RequestOf<K extends PairingRequest["kind"]> = Extract<PairingRequest, { readonly kind: K }>;
@@ -60,6 +61,12 @@ interface ShellProps {
     readonly children: ReactNode;
 }
 
+/** The service an AuthorizeService request names: the profile's name where the page knows the UUID, and the UUID. */
+interface ServiceRow {
+    readonly name: string | null;
+    readonly uuid: string;
+}
+
 /** Six digits, zero-padded: 42817 becomes "042817". */
 function passkeyDigits(passkey: number): string {
     return String(passkey).padStart(PASSKEY_DIGITS, "0");
@@ -76,10 +83,19 @@ function Code({ digits }: { readonly digits: string }): JSX.Element {
     );
 }
 
-/** The addresses a read gave; a row whose read failed is left out rather than shown empty. */
-function Identity({ identity }: { readonly identity: DeviceIdentity }): JSX.Element | null {
+/**
+ * The addresses a read gave, and the service a request names: every address and UUID in the monospace face the
+ * list uses, a name before its address. A row whose read failed is left out rather than shown empty.
+ */
+function Identity({
+    identity,
+    service,
+}: {
+    readonly identity: DeviceIdentity;
+    readonly service?: ServiceRow;
+}): JSX.Element | null {
     const hasAdapter = identity.adapterAlias !== "" || identity.adapterAddress !== "";
-    if (identity.address === "" && !hasAdapter) {
+    if (identity.address === "" && !hasAdapter && service === undefined) {
         return null;
     }
 
@@ -89,7 +105,7 @@ function Identity({ identity }: { readonly identity: DeviceIdentity }): JSX.Elem
                 <DescriptionListGroup>
                     <DescriptionListTerm>{_("Device address")}</DescriptionListTerm>
                     <DescriptionListDescription>
-                        <bdi>{identity.address}</bdi>
+                        <bdi className={MONOSPACE}>{identity.address}</bdi>
                     </DescriptionListDescription>
                 </DescriptionListGroup>
             )}
@@ -97,7 +113,16 @@ function Identity({ identity }: { readonly identity: DeviceIdentity }): JSX.Elem
                 <DescriptionListGroup>
                     <DescriptionListTerm>{_("Adapter")}</DescriptionListTerm>
                     <DescriptionListDescription>
-                        {identity.adapterAlias} <bdi>{identity.adapterAddress}</bdi>
+                        {identity.adapterAlias} <bdi className={MONOSPACE}>{identity.adapterAddress}</bdi>
+                    </DescriptionListDescription>
+                </DescriptionListGroup>
+            )}
+            {service !== undefined && (
+                <DescriptionListGroup>
+                    <DescriptionListTerm>{_("Service")}</DescriptionListTerm>
+                    <DescriptionListDescription>
+                        {service.name !== null && <div>{service.name}</div>}
+                        <code data-testid="pairing-uuid">{service.uuid}</code>
                     </DescriptionListDescription>
                 </DescriptionListGroup>
             )}
@@ -131,9 +156,11 @@ function FinishingFooter(): JSX.Element {
 }
 
 /**
- * The modal every prompt shares. The open prompt owns Escape: a capture-phase listener on the document stops the
- * key before PatternFly's handlers, which would also close any page dialog open underneath. While the pairing
- * behind it finishes, Escape and the close button do nothing and the footer says so.
+ * The modal every prompt shares, placed at the top of the frame as Cockpit's dialogs are. The body is one stack with
+ * one gutter, so a sentence, the identity rows and a code sit at the same pitch. The open prompt owns Escape: a
+ * capture-phase listener on the document stops the key before PatternFly's handlers, which would also close any page
+ * dialog open underneath. While the pairing behind it finishes, Escape and the close button do nothing and the footer
+ * says so.
  */
 function Shell({ kind, title, focus, onClose: onCloseProp, footer, finishing, children }: ShellProps): JSX.Element {
     const onClose = finishing ? () => undefined : onCloseProp;
@@ -161,6 +188,7 @@ function Shell({ kind, title, focus, onClose: onCloseProp, footer, finishing, ch
         <Modal
             isOpen
             variant="small"
+            position="top"
             onClose={onClose}
             onEscapePress={() => undefined}
             aria-labelledby={TITLE_ID}
@@ -176,26 +204,28 @@ function Shell({ kind, title, focus, onClose: onCloseProp, footer, finishing, ch
                 </h1>
             </ModalHeader>
             <ModalBody>
-                <div id={BODY_ID}>{children}</div>
+                <Stack hasGutter id={BODY_ID}>
+                    {children}
+                </Stack>
             </ModalBody>
             <ModalFooter>{finishing ? <FinishingFooter /> : footer}</ModalFooter>
         </Modal>
     );
 }
 
-/** Reject, or the one affirmative answer a decision prompt offers. */
+/** The one affirmative answer a decision prompt offers, first as in every dialog of the page, then Reject. */
 function DecisionFooter({ session, confirmLabel }: SessionProps & { readonly confirmLabel: string }): JSX.Element {
     return (
         <>
+            <Button variant="primary" data-action="confirm" onClick={() => session.answer({ ok: true })}>
+                {confirmLabel}
+            </Button>
             <Button
                 variant="secondary"
                 data-action="reject"
                 onClick={() => session.answer({ ok: false, reason: "rejected" })}
             >
                 {_("Reject")}
-            </Button>
-            <Button variant="primary" data-action="confirm" onClick={() => session.answer({ ok: true })}>
-                {confirmLabel}
             </Button>
         </>
     );
@@ -362,7 +392,8 @@ function Authorize({ session, request, finishing }: PromptProps<"authorize">): J
 
 function AuthorizeService({ session, request, finishing }: PromptProps<"authorize-service">): JSX.Element {
     const { identity } = session;
-    const name = uuidName(normalizeUuid(request.uuid) ?? request.uuid);
+    const known = uuidName(normalizeUuid(request.uuid) ?? request.uuid);
+    const service = known === null ? null : _(known);
 
     return (
         <Shell
@@ -374,14 +405,11 @@ function AuthorizeService({ session, request, finishing }: PromptProps<"authoriz
             finishing={finishing}
         >
             <p>
-                {name === null
+                {service === null
                     ? cockpit.format(_("$0 wants to use a service this page does not know."), identity.alias)
-                    : cockpit.format(_("$0 wants to use $1."), identity.alias, _(name))}
+                    : cockpit.format(_("$0 wants to use $1."), identity.alias, service)}
             </p>
-            <p>
-                <code data-testid="pairing-uuid">{request.uuid}</code>
-            </p>
-            <Identity identity={identity} />
+            <Identity identity={identity} service={{ name: service, uuid: request.uuid }} />
         </Shell>
     );
 }

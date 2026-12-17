@@ -388,6 +388,33 @@ test("a display passkey updates in the same prompt, and Cancel from bluetoothd e
     await expect(notice(page, "info", "Request ended")).toBeVisible();
 });
 
+// The body once put the sentence 0 px above "Device address" with the identity rows 16 px apart; it is one stack now,
+// every gap the rows' own.
+test("a prompt's sentence sits one row gap above its identity rows", async ({ page, mock }) => {
+    skipOnReal("SimulateRequestConfirmation is the fake's");
+    mock.harness("SimulateRequestConfirmation", "su", devicePath(HEADSET.address), "42817");
+
+    const prompt = pairingDialog(page, "confirm");
+    await expect(prompt.getByTestId("pairing-code")).toContainText("042 817");
+    const gaps = await prompt.evaluate((node) => {
+        const sentence = node.querySelector("#pairing-dialog-body > p");
+        const list = node.querySelector(".pf-v6-c-description-list");
+        const firstRow = list?.querySelector(".pf-v6-c-description-list__group") ?? null;
+        const edge = (element: Element | null, side: "top" | "bottom"): number =>
+            element?.getBoundingClientRect()[side] ?? Number.NaN;
+
+        return {
+            sentenceToRows: edge(firstRow, "top") - edge(sentence, "bottom"),
+            rowGap: Number.parseFloat(list === null ? "" : getComputedStyle(list).rowGap),
+        };
+    });
+    expect(gaps.rowGap).toBeGreaterThan(0);
+    expect(Math.abs(gaps.sentenceToRows - gaps.rowGap)).toBeLessThanOrEqual(2);
+
+    mock.harness("SimulateCancel", "s", devicePath(HEADSET.address));
+    await expect(anyPairingDialog(page)).toHaveCount(0);
+});
+
 test("turning the switch off unregisters the agent, which has nothing else to do", async ({ page, mock }) => {
     skipOnReal("dbusmock's call counts are the fake's");
     const registrations = methodCallCount(mock, MANAGER, "RegisterAgent");
