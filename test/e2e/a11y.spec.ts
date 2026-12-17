@@ -5,7 +5,7 @@
 // spec checks the first paint for serious and critical violations. The details drawer is scanned open on a device
 // with services, its title holding focus; the device list's own rows are the devices spec's.
 import type { FrameLocator, Locator, Page } from "@playwright/test";
-import { type BluezMock, expect, expectAccessible, pageFrame, real, setPowered, setUnit, test } from "./fixtures";
+import { type BluezMock, expect, expectAccessible, lane, pageFrame, setUnit, skipOnReal, test } from "./fixtures";
 
 const ADAPTER_NAME = "hci0";
 const ADAPTER_ALIAS = "Test box";
@@ -28,7 +28,6 @@ const CONTROL_ROLES = ["button", "link", "switch", "checkbox", "combobox", "text
 const MAX_TABS = 20;
 
 test.describe.configure({ mode: "serial" });
-test.skip(real, "drives the fake BlueZ: the fixture set, armed pairs, the fake unit and the fake radio switch");
 
 /** The shared axe check over the page frame, then this spec's own: every exposed control has an accessible name. */
 async function expectAccessibleAndNamed(page: Page): Promise<void> {
@@ -119,6 +118,7 @@ async function openDetails(frame: FrameLocator, address: string): Promise<Locato
 }
 
 test("device details: a profile with its actions, then the wake switch", async ({ page, mock }) => {
+    skipOnReal("the fixture set is the fake's");
     const frame = pageFrame(page);
     mock.harness("AddFixtureSet", "s", ADAPTER_NAME);
 
@@ -139,6 +139,7 @@ test("a row finishing its pairing keeps its menu, offers Details, which opens th
     page,
     mock,
 }) => {
+    skipOnReal("armed pairs are the fake's");
     const frame = pageFrame(page);
     const watch = frame.locator(`[data-testid="device-row"][data-address="${FIXTURE_WATCH}"]`);
     const watchPath = `/org/bluez/${ADAPTER_NAME}/dev_${FIXTURE_WATCH.replaceAll(":", "_")}`;
@@ -172,6 +173,7 @@ test("the drawer's profile actions, their retry and the wake switch wait while t
     page,
     mock,
 }) => {
+    skipOnReal("armed pairs and FailNext are the fake's");
     const frame = pageFrame(page);
     const tabletPath = `/org/bluez/${ADAPTER_NAME}/dev_${PAIRING_TABLET.replaceAll(":", "_")}`;
     mock.harness(
@@ -226,18 +228,18 @@ test("the drawer's profile actions, their retry and the wake switch wait while t
     await expect(drawer.locator("h2")).toHaveCount(0);
 });
 
-test("radio switched off", async ({ page, mock, rfkill }) => {
+test("radio switched off", async ({ page, bluez, rfkill }) => {
     const frame = pageFrame(page);
     rfkill.set({ soft: true, hard: false });
     // bluetoothd reports a blocked adapter as powered off; the page re-reads the switch on that change.
-    setPowered(mock, ADAPTER_NAME, false);
+    bluez.setAdapterProperty(ADAPTER_NAME, "Powered", false);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "radio-off");
     await expect(frame.getByTestId("radio-off")).toBeVisible();
 
     await expectAccessibleAndNamed(page);
 
     rfkill.set({ soft: false, hard: false });
-    setPowered(mock, ADAPTER_NAME, true);
+    bluez.setAdapterProperty(ADAPTER_NAME, "Powered", true);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
 });
 
@@ -246,6 +248,7 @@ test("no adapter: the last adapter leaving while the drawer holds the focus land
     mock,
 }) => {
     const frame = pageFrame(page);
+    skipOnReal("RemoveAdapterWithDevices is the fake's");
     await openDetails(frame, FIXTURE_PHONE);
     mock.call("/", BLUEZ_MOCK_IFACE, "RemoveAdapterWithDevices", "s", ADAPTER_NAME);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "no-adapter");
@@ -261,6 +264,7 @@ test("no adapter: a row's dialog closing after the list left lands the focus on 
     mock,
 }) => {
     const frame = pageFrame(page);
+    skipOnReal("RemoveAdapterWithDevices is the fake's");
     const dialog = await renameUnderLeavingAdapter(frame, mock);
     await dialog.locator('[data-action="cancel"]').click();
     await expect(frame.getByRole("button", { name: "Check again" })).toBeFocused();
@@ -273,6 +277,7 @@ test("no adapter: a row's dialog cancelled after the adapter came back lands the
     mock,
 }) => {
     const frame = pageFrame(page);
+    skipOnReal("RemoveAdapterWithDevices is the fake's");
     const dialog = await renameUnderLeavingAdapter(frame, mock);
     await restoreAdapter(frame, mock);
     // the opener left with the old list; the new list owes nothing, so the page's rule lands the focus
@@ -281,14 +286,20 @@ test("no adapter: a row's dialog cancelled after the adapter came back lands the
 });
 
 test.describe("nobody owns org.bluez", () => {
-    test.beforeAll(({ mock }) => {
-        mock.releaseName();
+    // the page's Start state is reachable on a real system only when activation fails; the fake systemd proves it
+    test.skip(
+        lane.real,
+        "org.bluez is D-Bus-activated on the VM: the page's channel starts dbus-org.bluez.service by itself",
+    );
+
+    test.beforeAll(({ bluez }) => {
+        bluez.releaseName();
     });
 
-    test.afterAll(({ mock, systemd }) => {
+    test.afterAll(({ bluez, systemd }) => {
         setUnit(systemd, "LoadState", "loaded");
         setUnit(systemd, "ActiveState", "inactive");
-        mock.claimName();
+        bluez.claimName();
     });
 
     test("the service is stopped", async ({ page }) => {
@@ -318,6 +329,7 @@ test.describe("nobody owns org.bluez", () => {
 });
 
 test("back to ready once org.bluez is owned again", async ({ page }) => {
+    skipOnReal("org.bluez is D-Bus-activated on the VM: the page's channel starts dbus-org.bluez.service by itself");
     await expect(pageFrame(page).getByTestId("host-state")).toHaveAttribute("data-state", "ready");
 
     await expectAccessibleAndNamed(page);

@@ -11,10 +11,13 @@ import {
     type Locator,
     type Page,
 } from "@playwright/test";
+import * as v from "valibot";
 
+import { type Inventory, inventoryOf } from "../harness/busctl";
 import { parseSessionUser, type SessionUser } from "../harness/container/session-user";
 import { rfkillBits, setRfkill, switchDirectory } from "../harness/container/sysfs";
-import { laneOf, type Login } from "../harness/nixos-vm/knobs";
+import { type Lane, laneOf, type Login } from "../harness/nixos-vm/knobs";
+import { sshCommand } from "../harness/nixos-vm/ssh";
 
 // Cockpit names each page frame cockpit1:<host>/<package>; the shell keeps other frames mounted beside it.
 const FRAME_NAME = "cockpit1:localhost/bluetooth";
@@ -24,26 +27,58 @@ const BLUEZ_NAME = "org.bluez";
 const SYSTEMD_NAME = "org.freedesktop.systemd1";
 const BLUEZ_MOCK_IFACE = "org.bluez.Mock";
 const DBUSMOCK_IFACE = "org.freedesktop.DBus.Mock";
+const ADAPTER_IFACE = "org.bluez.Adapter1";
+const BLUETOOTH_UNIT = "bluetooth.service";
 /** The fake unit's object and interface, for the specs that read it back. */
 export const UNIT_PATH = "/org/freedesktop/systemd1/unit/bluetooth_service";
 export const UNIT_IFACE = "org.freedesktop.systemd1.Unit";
 // The template's own helpers (AddAdapter, AddDevice, ...) sit on /; test/fake-bluez's files put theirs (AddFixtureSet,
 // FailNext, ...) on /org/bluez.
 const HARNESS_PATH = "/org/bluez";
+// The VM lane (test/harness/nixos-vm): real bluetoothd behind Cockpit's login page, and ssh to the server for what
+// the page does not do itself (busctl, systemctl, rfkill).
+/** The lane the suite runs in; the pairing spec reads the peer from it. */
+export const lane: Lane = laneOf(process.env);
 
-/** Calls into one fake on the harness container's system bus: busctl against its well-known name. */
-interface Mock {
+// what util-linux's rfkill prints with -J
+const RfkillList = v.object({
+    rfkilldevices: v.array(
+        v.object({
+            type: v.string(),
+            soft: v.picklist(["blocked", "unblocked"]),
+            hard: v.picklist(["blocked", "unblocked"]),
+        }),
+    ),
+});
+
+/** One D-Bus service on the host under test, through busctl against its well-known name. */
+interface BusService {
     call(path: string, iface: string, method: string, signature: string, ...args: string[]): string;
     /** One property as busctl prints it, such as `b true`, `u 300` or `s "Test box"`; throws when the object lacks it. */
     property(path: string, iface: string, name: string): string;
+    /** One property's value as busctl's JSON gives it: a string, a number, a boolean, an array; the caller parses its shape. */
+    value(path: string, iface: string, name: string): unknown;
 }
 
-/** The fake BlueZ, which can also give up its bus name to show the page a stopped daemon, and take it back. */
-export interface BluezMock extends Mock {
-    /** A method test/fake-bluez's files add on org.bluez.Mock at /org/bluez. */
-    harness(method: string, signature: string, ...args: string[]): string;
+/** The adapter properties a test sets from outside the page: the fake's SetAdapterProperty, a busctl write on real BlueZ. */
+type AdapterSwitch = "Powered" | "Discoverable" | "Pairable";
+
+/**
+ * BlueZ as both lanes answer it: busctl on org.bluez, an adapter switch flipped from outside the page, and the daemon
+ * gone and back (the fake gives up its bus name and takes it back; the VM stops and starts bluetooth.service).
+ */
+interface Bluez extends BusService {
+    setAdapterProperty(adapter: string, property: AdapterSwitch, value: boolean): void;
     releaseName(): void;
     claimName(): void;
+    /** Every object bluetoothd exports, by path: the read-back of a device added or removed. */
+    inventory(): Inventory;
+}
+
+/** The fake BlueZ: a Bluez that is also armed through org.bluez.Mock. The VM lane has nothing to arm, so `harness` throws there; a test that arms the fake calls skipOnReal first. */
+export interface BluezMock extends Bluez {
+    /** A method test/fake-bluez's files add on org.bluez.Mock at /org/bluez. */
+    harness(method: string, signature: string, ...args: string[]): string;
 }
 
 /** The adapter's rfkill switch as the page reads it from sysfs; `set` writes both bits as the kernel prints them. */
@@ -52,10 +87,11 @@ interface Rfkill {
     read(): { readonly soft: boolean; readonly hard: boolean };
 }
 
-/** The per-test fixtures: the two fakes, the rfkill switch, and who the Cockpit session under test runs as. */
+/** The per-test fixtures: BlueZ as either lane answers it, the fake with its arming, the fake systemd, the rfkill switch, and who the Cockpit session under test runs as. */
 interface TestFixtures {
+    bluez: Bluez;
     mock: BluezMock;
-    systemd: Mock;
+    systemd: BusService;
     rfkill: Rfkill;
     sessionUser: SessionUser;
 }
@@ -76,13 +112,28 @@ function harnessVariable(name: "HARNESS_ENGINE" | "HARNESS_CONTAINER" | "HARNESS
 }
 
 /**
- * busctl on the container's system bus: `call` returns the trimmed reply, `get-property` one value as busctl prints
- * it, `emit` broadcasts a signal. `--` keeps a negative number, such as an RSSI, out of the options.
+ * Runs a command on the host under test and returns its trimmed output: in the harness container through the engine,
+ * on the VM's server over ssh (test.nix mints the key and names the host in the client's ssh config).
  */
-function busctl(verb: "call" | "get-property" | "emit", ...args: string[]): string {
-    const argv = ["exec", harnessVariable("HARNESS_CONTAINER"), "busctl", "--system", "--", verb, ...args];
+function onServer(argv: string[]): string {
+    const [program, ...args] = lane.real
+        ? sshCommand(lane.server, argv)
+        : [harnessVariable("HARNESS_ENGINE"), "exec", harnessVariable("HARNESS_CONTAINER"), ...argv];
 
-    return execFileSync(harnessVariable("HARNESS_ENGINE"), argv, { encoding: "utf8", stdio: "pipe" }).trim();
+    return execFileSync(program, args, { encoding: "utf8", stdio: "pipe" }).trim();
+}
+
+/**
+ * busctl on the system bus of the host under test: `call` returns the trimmed reply, `get-property` one value as
+ * busctl prints it, `emit` broadcasts a signal. `--` keeps a negative number, such as an RSSI, out of the options.
+ */
+function busctl(verb: "call" | "get-property" | "set-property" | "emit", ...args: string[]): string {
+    return onServer(["busctl", "--system", "--", verb, ...args]);
+}
+
+/** The same as busctl's short JSON: `{"type": ..., "data": ...}` for a property, the reply's arguments for a call. */
+function busctlJson(verb: "call" | "get-property", ...args: string[]): string {
+    return onServer(["busctl", "--system", "--json=short", "--", verb, ...args]);
 }
 
 /** The page's own frame inside Cockpit's shell. */
@@ -120,36 +171,88 @@ export async function expectAccessible(page: Page): Promise<void> {
     expect(severe).toEqual([]);
 }
 
-/** Flips an adapter's Powered from outside the page through the fake's SetAdapterProperty, with the fake's own consequences. */
-export function setPowered(mock: BluezMock, adapter: string, powered: boolean): void {
-    mock.harness("SetAdapterProperty", "ssv", adapter, "Powered", "b", String(powered));
-}
-
 /** Moves the fake unit: dbusmock's UpdateProperties on the unit object emits the PropertiesChanged Cockpit's service proxy follows. */
-export function setUnit(systemd: Mock, property: "ActiveState" | "LoadState", value: string): void {
+export function setUnit(systemd: BusService, property: "ActiveState" | "LoadState", value: string): void {
     systemd.call(UNIT_PATH, DBUSMOCK_IFACE, "UpdateProperties", "sa{sv}", UNIT_IFACE, "1", property, "s", value);
 }
 
-function mockOf(destination: string): Mock {
+function serviceOf(destination: string): BusService {
     return {
         call: (path, iface, method, signature, ...args) =>
             busctl("call", destination, path, iface, method, signature, ...args),
         property: (path, iface, name) => busctl("get-property", destination, path, iface, name),
+        value: (path, iface, name) =>
+            v.parse(
+                v.object({ data: v.unknown() }),
+                JSON.parse(busctlJson("get-property", destination, path, iface, name)),
+            ).data,
     };
 }
 
-/** The BlueZ mock; the bus denies calls to it while it owns no name, so the way back is a signal it listens for. */
-function bluezMock(): BluezMock {
-    const mock = mockOf(BLUEZ_NAME);
+/** BlueZ through busctl, with each lane's own way to flip an adapter switch from outside the page and to take the daemon away and bring it back. */
+function bluezOf(): Bluez {
+    const bus = serviceOf(BLUEZ_NAME);
+    const inventory = (): Inventory =>
+        inventoryOf(busctlJson("call", BLUEZ_NAME, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects"));
+    if (lane.real) {
+        return {
+            ...bus,
+            inventory,
+            setAdapterProperty: (adapter, property, value) => {
+                busctl(
+                    "set-property",
+                    BLUEZ_NAME,
+                    `/org/bluez/${adapter}`,
+                    ADAPTER_IFACE,
+                    property,
+                    "b",
+                    String(value),
+                );
+            },
+            releaseName: () => {
+                onServer(["systemctl", "stop", BLUETOOTH_UNIT]);
+            },
+            claimName: () => {
+                onServer(["systemctl", "start", BLUETOOTH_UNIT]);
+            },
+        };
+    }
 
     return {
-        ...mock,
-        harness: (method, signature, ...args) => mock.call(HARNESS_PATH, BLUEZ_MOCK_IFACE, method, signature, ...args),
-        releaseName: () => {
-            mock.call("/", BLUEZ_MOCK_IFACE, "ReleaseName", "");
+        ...bus,
+        inventory,
+        setAdapterProperty: (adapter, property, value) => {
+            bus.call(
+                HARNESS_PATH,
+                BLUEZ_MOCK_IFACE,
+                "SetAdapterProperty",
+                "ssv",
+                adapter,
+                property,
+                "b",
+                String(value),
+            );
         },
+        releaseName: () => {
+            bus.call("/", BLUEZ_MOCK_IFACE, "ReleaseName", "");
+        },
+        // the bus denies calls to the fake while it owns no name, so the way back is a signal it listens for
         claimName: () => {
             busctl("emit", "/", BLUEZ_MOCK_IFACE, "ClaimName");
+        },
+    };
+}
+
+/** The fake's arming on top of Bluez; refused on the VM lane, where a test that got here forgot its skipOnReal. */
+function bluezMock(bluez: Bluez): BluezMock {
+    return {
+        ...bluez,
+        harness: (method, signature, ...args) => {
+            if (lane.real) {
+                throw new Error(`${method} arms the fake BlueZ, which the VM lane has not: skipOnReal(reason) first`);
+            }
+
+            return bluez.call(HARNESS_PATH, BLUEZ_MOCK_IFACE, method, signature, ...args);
         },
     };
 }
@@ -164,10 +267,24 @@ function rfkillSwitch(): Rfkill {
     };
 }
 
-// The VM lane (test/harness/nixos-vm): real bluetoothd behind Cockpit's login page, where the fake-driven tests skip.
-const LANE = laneOf(process.env);
-/** True on the VM lane, where real bluetoothd answers and nothing of the fakes exists. */
-export const real = LANE.real;
+/** util-linux's rfkill on the VM's server; a hardware block is the machine's own, so only the soft bit can be set. */
+function rfkillOnServer(): Rfkill {
+    return {
+        set: (bits) => {
+            if (bits.hard) {
+                throw new Error("a hardware block cannot be set on the VM's radio: skipOnReal(reason) first");
+            }
+            onServer(["rfkill", bits.soft ? "block" : "unblock", "bluetooth"]);
+        },
+        read: () => {
+            const listed = v.parse(RfkillList, JSON.parse(onServer(["rfkill", "-J"])));
+            const radio = listed.rfkilldevices.find((device) => device.type === "bluetooth");
+            if (radio === undefined) throw new Error("rfkill -J lists no bluetooth switch on the server");
+
+            return { soft: radio.soft === "blocked", hard: radio.hard === "blocked" };
+        },
+    };
+}
 
 /** Cockpit's login, with administrative access preselected: what the container's root session has from the start. */
 async function logIn(page: Page, login: Login): Promise<void> {
@@ -184,7 +301,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     sharedContext: [
         async ({ browser }, use) => {
             // the VM's Cockpit serves a self-signed certificate
-            const context = await browser.newContext({ ignoreHTTPSErrors: LANE.real });
+            const context = await browser.newContext({ ignoreHTTPSErrors: lane.real });
             await use(context);
             await context.close();
         },
@@ -193,7 +310,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     sharedPage: [
         async ({ sharedContext }, use) => {
             const page = await sharedContext.newPage();
-            if (LANE.real) await logIn(page, LANE.login);
+            if (lane.real) await logIn(page, lane.login);
             await use(page);
         },
         { scope: "worker" },
@@ -204,18 +321,31 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     page: async ({ sharedPage }, use) => {
         await use(sharedPage);
     },
-    mock: async ({}, use) => {
-        await use(bluezMock());
+    bluez: async ({}, use) => {
+        await use(bluezOf());
+    },
+    mock: async ({ bluez }, use) => {
+        await use(bluezMock(bluez));
     },
     systemd: async ({}, use) => {
-        await use(mockOf(SYSTEMD_NAME));
+        await use(serviceOf(SYSTEMD_NAME));
     },
     rfkill: async ({}, use) => {
-        await use(rfkillSwitch());
+        await use(lane.real ? rfkillOnServer() : rfkillSwitch());
     },
     sessionUser: async ({}, use) => {
         await use(parseSessionUser(process.env.HARNESS_USER));
     },
 });
+
+/** Skips the test on the VM lane; the reason names what of the fake it drives. */
+export function skipOnReal(reason: string): void {
+    test.skip(lane.real, reason);
+}
+
+/** Skips the test on the container lane; the reason names what of the VM it needs. */
+export function skipOnFake(reason: string): void {
+    test.skip(!lane.real, reason);
+}
 
 export { expect };

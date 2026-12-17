@@ -3,8 +3,9 @@
 // clears a software block through rfkill and the page reads the switch again at once; a hardware block offers no
 // Unblock. A switch flipped while the adapter is already off, with no Powered change to read on, reaches the page
 // within its recheck interval. Root's Start starts the unit, and the page is ready once org.bluez is owned again.
-// View logs opens Cockpit's own journal page filtered to bluetooth.service.
-import { expect, pageFrame, real, setPowered, setUnit, test, UNIT_IFACE, UNIT_PATH } from "./fixtures";
+// View logs opens Cockpit's own journal page filtered to bluetooth.service. On the VM lane the block is the server's
+// real rfkill; the stopped unit never shows there, since the page's channel activates it, so those rows skip.
+import { expect, lane, pageFrame, setUnit, skipOnReal, test, UNIT_IFACE, UNIT_PATH } from "./fixtures";
 
 const ADAPTER_NAME = "hci0";
 const ADMIN_ACCESS = "Turn on administrative access";
@@ -12,22 +13,21 @@ const NO_PERMISSION = "You don't have permission for this action.";
 const UNBLOCK = '[data-action="unblock"]';
 
 test.describe.configure({ mode: "serial" });
-test.skip(real, "drives the fake BlueZ, the fake unit and the fake radio switch");
 
 test.beforeAll(async ({ sharedPage }) => {
     await sharedPage.goto("/bluetooth");
 });
 
 test.describe("a software block on the radio", () => {
-    test.beforeAll(({ mock, rfkill }) => {
+    test.beforeAll(({ bluez, rfkill }) => {
         rfkill.set({ soft: true, hard: false });
         // bluetoothd reports a blocked adapter as powered off; the page re-reads the switch on that change.
-        setPowered(mock, ADAPTER_NAME, false);
+        bluez.setAdapterProperty(ADAPTER_NAME, "Powered", false);
     });
 
-    test.afterAll(({ mock, rfkill }) => {
+    test.afterAll(({ bluez, rfkill }) => {
         rfkill.set({ soft: false, hard: false });
-        setPowered(mock, ADAPTER_NAME, true);
+        bluez.setAdapterProperty(ADAPTER_NAME, "Powered", true);
     });
 
     test("the banner offers Unblock", async ({ page }) => {
@@ -59,37 +59,43 @@ test.describe("a software block on the radio", () => {
         await frame.getByTestId("radio-off").locator(UNBLOCK).click();
 
         await expect.poll(() => rfkill.read().soft).toBe(false);
-        // bluetoothd would power the adapter on now; the fake leaves Powered alone, and the switch alone decides.
+        // bluetoothd powers the adapter on now; the fake leaves Powered alone, and the switch alone decides.
         await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
     });
 });
 
-test("a hardware block offers no Unblock", async ({ page, mock, rfkill }) => {
+test("a hardware block offers no Unblock", async ({ page, bluez, rfkill }) => {
+    skipOnReal("a hardware block is the machine's own; the fake's switch file alone can set it");
     const frame = pageFrame(page);
     // The software block's restore has landed: the page is ready and the card powered before the next block.
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
     await expect(frame.getByTestId("adapter-card")).toHaveAttribute("data-powered", "true");
 
     rfkill.set({ soft: false, hard: true });
-    setPowered(mock, ADAPTER_NAME, false);
+    bluez.setAdapterProperty(ADAPTER_NAME, "Powered", false);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "radio-off");
 
     await expect(frame.getByTestId("radio-off")).toBeVisible();
     await expect(frame.getByTestId("radio-off").locator(UNBLOCK)).toHaveCount(0);
 
     rfkill.set({ soft: false, hard: false });
-    setPowered(mock, ADAPTER_NAME, true);
+    bluez.setAdapterProperty(ADAPTER_NAME, "Powered", true);
     await expect(frame.getByTestId("host-state")).toHaveAttribute("data-state", "ready");
 });
 
 test.describe("a switch flipped while the adapter is already off", () => {
-    test.beforeAll(({ mock }) => {
-        setPowered(mock, ADAPTER_NAME, false);
+    test.skip(
+        lane.real,
+        "after an unblock real bluetoothd powers the adapter on by itself; the fake leaves it off, which the last step pins",
+    );
+
+    test.beforeAll(({ bluez }) => {
+        bluez.setAdapterProperty(ADAPTER_NAME, "Powered", false);
     });
 
-    test.afterAll(({ mock, rfkill }) => {
+    test.afterAll(({ bluez, rfkill }) => {
         rfkill.set({ soft: false, hard: false });
-        setPowered(mock, ADAPTER_NAME, true);
+        bluez.setAdapterProperty(ADAPTER_NAME, "Powered", true);
     });
 
     test("a block with no Powered change shows the banner within 5 s; lifting it shows the powered-off adapter", async ({
@@ -114,13 +120,19 @@ test.describe("a switch flipped while the adapter is already off", () => {
 });
 
 test.describe("nobody owns org.bluez", () => {
-    test.beforeAll(({ mock }) => {
-        mock.releaseName();
+    // the page's Start state is reachable on a real system only when activation fails; the fake systemd proves it
+    test.skip(
+        lane.real,
+        "org.bluez is D-Bus-activated on the VM: the page's channel starts dbus-org.bluez.service by itself",
+    );
+
+    test.beforeAll(({ bluez }) => {
+        bluez.releaseName();
     });
 
-    test.afterAll(({ mock, systemd }) => {
+    test.afterAll(({ bluez, systemd }) => {
         setUnit(systemd, "ActiveState", "inactive");
-        mock.claimName();
+        bluez.claimName();
     });
 
     test("a plain user's Start gets the administrative-access switch", async ({ page, sessionUser }) => {

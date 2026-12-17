@@ -8,19 +8,29 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, readlinkSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
-import { expect, expectAccessible, pageFrame, real, test, toggleOf } from "./fixtures";
+import * as v from "valibot";
+import type { Peer } from "../harness/nixos-vm/knobs";
+import { expect, expectAccessible, lane, pageFrame, skipOnReal, test, toggleOf } from "./fixtures";
 
 const ROOT = "/";
 const MANAGER = "/org/bluez";
 const BLUEZ_MOCK = "org.bluez.Mock";
 const DBUS_MOCK = "org.freedesktop.DBus.Mock";
 const ADAPTER = "hci0";
+const ADAPTER_PATH = "/org/bluez/hci0";
 const ADAPTER_ALIAS = "Test box";
 const KEYBOARD = { address: "00:11:22:33:44:01", alias: "Example Keyboard" };
 const HEADSET = { address: "00:11:22:33:44:02", alias: "Example Headset" };
 const PHONE = { address: "00:11:22:33:44:03", alias: "Example Phone" };
 const SPEAKER = { address: "00:11:22:33:44:04", alias: "Example Speaker" };
 const TABLET = { address: "00:11:22:33:44:05", alias: "Example Tablet" };
+const DEVICE_IFACE = "org.bluez.Device1";
+// the input profile, the one bluetoothd connects by itself; audio and telephony need a media or telephony daemon the VM has not
+const HID_UUID = "00001124-0000-1000-8000-00805f9b34fb";
+const PROMPT = '[data-testid="pairing-dialog"]';
+const NEEDS_PEER = "needs the real-BlueZ VM's peer";
+// a pairing over btproxy takes its time; the peer tests' expectations wait up to a minute each
+const PEER_TEST_TIMEOUT = 120_000;
 
 // The helper's second line is this marker, visible in its command line.
 const HELPER_MARKER = "cockpit-bluetooth-agent";
@@ -43,7 +53,6 @@ done
 `;
 
 test.describe.configure({ mode: "serial" });
-test.skip(real, "drives the fake BlueZ: armed prompts, dbusmock's call counts and the helper killed in its container");
 
 /** Runs a command inside the harness container, through the engine and container run.mts exported. */
 function containerExec(args: string[]): ReturnType<typeof spawnSync> {
@@ -182,12 +191,16 @@ function calls(mock: { call: (...args: string[]) => string }, path: string, meth
 }
 
 test.beforeAll(({ mock }) => {
+    // the fake's seeds; the VM lane has the peer alone
+    if (lane.real) return;
+
     for (const device of [PHONE, SPEAKER, TABLET]) {
         mock.call(ROOT, BLUEZ_MOCK, "AddDevice", "sss", ADAPTER, device.address, device.alias);
     }
 });
 
 test("the page loads, the helper is ready, and no agent is registered yet", async ({ page, mock }) => {
+    skipOnReal("dbusmock's call counts are the fake's");
     await page.goto("/bluetooth");
     // The switch lives in the adapter settings, folded away by default; opened once, the fold stays open.
     await pageFrame(page)
@@ -205,6 +218,7 @@ test("our Pair registers the agent for its duration, asks to confirm the passkey
     page,
     mock,
 }) => {
+    skipOnReal("armed prompts and dbusmock's call counts are the fake's");
     mock.harness("ArmNextPair", "sss", devicePath(PHONE.address), "RequestConfirmation", "42817");
 
     await row(page, PHONE.address).locator('[data-action="pair"]').click();
@@ -228,6 +242,7 @@ test("our Pair registers the agent for its duration, asks to confirm the passkey
 });
 
 test("Reject answers Rejected and the page says the request was rejected", async ({ page, mock }) => {
+    skipOnReal("armed prompts are the fake's");
     mock.harness("ArmNextPair", "sss", devicePath(KEYBOARD.address), "RequestConfirmation", "42817");
 
     await row(page, KEYBOARD.address).locator('[data-action="pair"]').click();
@@ -241,6 +256,7 @@ test("Reject answers Rejected and the page says the request was rejected", async
 });
 
 test("Enter PIN sends the PIN as typed, zeros included", async ({ page, mock }) => {
+    skipOnReal("armed prompts are the fake's");
     mock.harness("ArmNextPair", "sss", devicePath(KEYBOARD.address), "RequestPinCode", "");
 
     await row(page, KEYBOARD.address).locator('[data-action="pair"]').click();
@@ -253,6 +269,7 @@ test("Enter PIN sends the PIN as typed, zeros included", async ({ page, mock }) 
 });
 
 test("Cancel on our own prompt sends CancelPairing once and ends quietly", async ({ page, mock }) => {
+    skipOnReal("armed prompts and dbusmock's call counts are the fake's");
     mock.harness("ArmNextPair", "sss", devicePath(SPEAKER.address), "RequestPasskey", "");
 
     await row(page, SPEAKER.address).locator('[data-action="pair"]').click();
@@ -271,6 +288,7 @@ test("Cancel on our own prompt sends CancelPairing once and ends quietly", async
 });
 
 test("a stored pin behaviour asks for the PIN on every Pair, and pairs on 0000 only", async ({ page, mock }) => {
+    skipOnReal("SetPairingBehaviour is the fake's");
     mock.harness("SetPairingBehaviour", "os", devicePath(TABLET.address), "pin");
 
     await row(page, TABLET.address).locator('[data-action="pair"]').click();
@@ -289,6 +307,7 @@ test("a stored pin behaviour asks for the PIN on every Pair, and pairs on 0000 o
 });
 
 test("a failed pairing shows why and leaves the device unpaired", async ({ page, mock }) => {
+    skipOnReal("FailNextPair is the fake's");
     mock.harness("FailNextPair", "ss", devicePath(SPEAKER.address), "org.bluez.Error.AuthenticationFailed");
 
     await row(page, SPEAKER.address).locator('[data-action="pair"]').click();
@@ -303,6 +322,7 @@ test("once the device is paired, the prompt and the toast only wait for the fini
     page,
     mock,
 }) => {
+    skipOnReal("armed prompts, MarkPaired and FinishPair are the fake's");
     mock.harness("ArmNextPair", "sss", devicePath(SPEAKER.address), "DisplayPasskey", "123456");
 
     await row(page, SPEAKER.address).locator('[data-action="pair"]').click();
@@ -342,6 +362,7 @@ test("Answer pairing requests here registers the agent as default, and an incomi
     page,
     mock,
 }) => {
+    skipOnReal("SimulateRequestAuthorization and dbusmock's call counts are the fake's");
     const registrations = calls(mock, MANAGER, "RegisterAgent");
 
     // a controlled switch: checked while the claim is on its way, enabled again once the helper answers, so click
@@ -364,6 +385,7 @@ test("a display passkey updates in the same prompt, and Cancel from bluetoothd e
     page,
     mock,
 }) => {
+    skipOnReal("SimulateDisplayPasskey is the fake's");
     mock.harness("SimulateDisplayPasskey", "suq", devicePath(HEADSET.address), "123456", "0");
 
     const prompt = dialog(page, "display-passkey");
@@ -381,6 +403,7 @@ test("a display passkey updates in the same prompt, and Cancel from bluetoothd e
 });
 
 test("turning the switch off unregisters the agent, which has nothing else to do", async ({ page, mock }) => {
+    skipOnReal("dbusmock's call counts are the fake's");
     const registrations = calls(mock, MANAGER, "RegisterAgent");
     const removals = calls(mock, MANAGER, "UnregisterAgent");
 
@@ -394,6 +417,7 @@ test("turning the switch off unregisters the agent, which has nothing else to do
 });
 
 test("hiding the page gives the opt-in up; showing it again does not take it back", async ({ page, mock }) => {
+    skipOnReal("dbusmock's call counts are the fake's");
     await toggleOf(answerHere(page)).click();
     await expect(answerHere(page)).toBeChecked();
     await expect(answerHere(page)).toBeEnabled();
@@ -414,6 +438,7 @@ test("a release from bluetoothd turns the switch off with a word, and it can be 
     page,
     mock,
 }) => {
+    skipOnReal("SimulateRelease is the fake's");
     await toggleOf(answerHere(page)).click();
     await expect(answerHere(page)).toBeChecked();
     await expect(answerHere(page)).toBeEnabled();
@@ -431,6 +456,7 @@ test("a release from bluetoothd turns the switch off with a word, and it can be 
 });
 
 test("a helper that dies leaves the page in the failed state; the retry starts fresh, opt-in off", async ({ page }) => {
+    skipOnReal("the helper is killed in the harness container");
     killHelper();
 
     await expect(pageFrame(page).getByTestId("pairing-failed")).toBeVisible();
@@ -440,4 +466,148 @@ test("a helper that dies leaves the page in the failed state; the retry starts f
     await expect(pageFrame(page).getByTestId("pairing-failed")).toHaveCount(0);
     await expect(answerHere(page)).toBeEnabled();
     await expect(answerHere(page)).not.toBeChecked();
+});
+
+// The VM lane's peer: the second btvirt controller, with bluez-simple-agent answering yes to everything. The page's
+// agent is KeyboardDisplay, so a DisplayYesNo peer brings the confirm prompt and a NoInputNoOutput peer no prompt at
+// all; test.nix runs this spec once per kind, on fresh controllers each. Forget stops the scan if it is still on.
+/** The peer, which the VM lane alone has; the groups below skip on the container lane before any test reads it. */
+function thePeer(): Peer {
+    if (!lane.real) throw new Error("the peer exists on the VM lane alone");
+
+    return lane.peer;
+}
+
+/** Arms a sensor in the page frame: every pairing prompt mounted from now on counts, however short its life. */
+async function armPromptSensor(page: Page): Promise<void> {
+    await pageFrame(page)
+        .locator("body")
+        .evaluate((body, prompt) => {
+            const sensing = window as Window & { promptsSeen?: number; promptSensor?: MutationObserver };
+            const isPrompt = (node: Node): boolean =>
+                node instanceof Element && (node.matches(prompt) || node.querySelector(prompt) !== null);
+            let seen = 0;
+            sensing.promptSensor?.disconnect();
+            sensing.promptsSeen = seen;
+            sensing.promptSensor = new MutationObserver((records) => {
+                for (const node of records.flatMap((record) => [...record.addedNodes])) {
+                    if (!isPrompt(node)) continue;
+                    seen += 1;
+                    sensing.promptsSeen = seen;
+                }
+            });
+            sensing.promptSensor.observe(body, { childList: true, subtree: true });
+        }, PROMPT);
+}
+
+/** How many prompts the sensor saw since it was armed; the sensor stops here. */
+async function promptsSeen(page: Page): Promise<number> {
+    return pageFrame(page)
+        .locator("body")
+        .evaluate(() => {
+            const sensing = window as Window & { promptsSeen?: number; promptSensor?: MutationObserver };
+            sensing.promptSensor?.disconnect();
+            if (sensing.promptsSeen === undefined) throw new Error("the prompt sensor was never armed");
+
+            return sensing.promptsSeen;
+        });
+}
+
+test.describe("with the peer", () => {
+    test.skip(!lane.real, NEEDS_PEER);
+    test.setTimeout(PEER_TEST_TIMEOUT);
+
+    test.beforeAll(async ({ sharedPage }) => {
+        await sharedPage.goto("/bluetooth");
+    });
+
+    test("a scan finds the peer", async ({ page }) => {
+        const bar = pageFrame(page).getByTestId("scan-bar");
+        await bar.locator('[data-action="scan"]').click();
+        await expect(bar).toHaveAttribute("data-status", "scanning");
+
+        await expect(row(page, thePeer().address)).toBeVisible({ timeout: 60_000 });
+    });
+
+    test("a DisplayYesNo peer asks to confirm the passkey, and Confirm pairs", async ({ page, bluez }) => {
+        const peer = thePeer();
+        test.skip(peer.capability !== "DisplayYesNo", "needs a peer whose agent confirms a passkey");
+        const device = row(page, peer.address);
+        const name = (await device.getByTestId("device-name").textContent()) ?? "";
+        await armPromptSensor(page);
+
+        await device.locator('[data-action="pair"]').click();
+        const confirm = dialog(page, "confirm");
+        await expect(confirm).toBeVisible({ timeout: 60_000 });
+        await expect(confirm.getByTestId("pairing-code")).toContainText(/\d{3} \d{3}/);
+        await confirm.locator('[data-action="confirm"]').click();
+
+        await expect(device).toHaveAttribute("data-paired", "true", { timeout: 60_000 });
+        await expect(notice(page, "success", `${name} paired.`)).toBeVisible();
+        expect(bluez.property(devicePath(peer.address), DEVICE_IFACE, "Paired")).toBe("b true");
+        // the sensor the no-prompt test trusts saw this prompt
+        expect(await promptsSeen(page)).toBeGreaterThan(0);
+    });
+
+    test("a NoInputNoOutput peer pairs with no prompt at all", async ({ page, bluez }) => {
+        const peer = thePeer();
+        test.skip(peer.capability !== "NoInputNoOutput", "needs a peer whose agent can answer nothing");
+        const device = row(page, peer.address);
+        const name = (await device.getByTestId("device-name").textContent()) ?? "";
+        await armPromptSensor(page);
+
+        await device.locator('[data-action="pair"]').click();
+
+        await expect(device).toHaveAttribute("data-paired", "true", { timeout: 60_000 });
+        await expect(notice(page, "success", `${name} paired.`)).toBeVisible();
+        expect(await promptsSeen(page), "prompts mounted during the pairing").toBe(0);
+        expect(bluez.property(devicePath(peer.address), DEVICE_IFACE, "Paired")).toBe("b true");
+    });
+});
+
+test.describe("with the paired peer", () => {
+    test.skip(!lane.real, NEEDS_PEER);
+    test.setTimeout(PEER_TEST_TIMEOUT);
+
+    test("Trust through the menu is written to the paired peer", async ({ page, bluez }) => {
+        const device = row(page, thePeer().address);
+
+        await device.locator('[data-action="menu"]').click();
+        await pageFrame(page).locator('[data-action="trust"]').click();
+
+        await expect(device).toHaveAttribute("data-trusted", "true");
+        expect(bluez.property(devicePath(thePeer().address), DEVICE_IFACE, "Trusted")).toBe("b true");
+    });
+
+    test("Connect to a peer with the input profile ends connected, with no alert", async ({ page, bluez }) => {
+        const device = row(page, thePeer().address);
+        const uuids = v.parse(v.array(v.string()), bluez.value(devicePath(thePeer().address), DEVICE_IFACE, "UUIDs"));
+        test.skip(!uuids.includes(HID_UUID), `the peer offers no profile this system connects to: ${uuids.join(", ")}`);
+
+        await device.locator('[data-action="connect"]').click();
+
+        await expect(device).toHaveAttribute("data-connected", "true", { timeout: 60_000 });
+        // Connected comes with the link; the reply, and any error in it, comes when the row's next action is offered
+        await expect(device.locator('[data-action="disconnect"]')).toBeEnabled({ timeout: 60_000 });
+        await expect(pageFrame(page).getByTestId("action-alert")).toHaveCount(0);
+    });
+
+    test("Forget removes the peer, from the list and from bluetoothd", async ({ page, bluez }) => {
+        const frame = pageFrame(page);
+        const device = row(page, thePeer().address);
+        const bar = frame.getByTestId("scan-bar");
+        // a scan still on would find the forgotten peer again at once
+        if ((await bar.getAttribute("data-status")) === "scanning")
+            await bar.locator('[data-action="stop-scan"]').click();
+        await expect(bar).toHaveAttribute("data-status", "idle");
+
+        await device.locator('[data-action="menu"]').click();
+        await frame.locator('[data-action="forget"]').click();
+        await frame.getByTestId("confirm-dialog").locator('[data-action="confirm"]').click();
+
+        await expect(device).toHaveCount(0);
+        const paths = Object.keys(bluez.inventory());
+        expect(paths).toContain(ADAPTER_PATH);
+        expect(paths).not.toContain(devicePath(thePeer().address));
+    });
 });
