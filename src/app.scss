@@ -13,6 +13,13 @@
     gap: var(--pf-t--global--spacer--sm);
 }
 
+/* The scan bar's spinner turns before the word Scanning, centred on its line, one small spacer from it. */
+.bluetooth-page .scan-state {
+    display: flex;
+    align-items: center;
+    gap: var(--pf-t--global--spacer--sm);
+}
+
 /* Stacked, PatternFly puts a table's actions cell in a column beside the labelled cells, sized for a kebab; with a
    row's main button in it, the cells keep some 40 px at 375 px. The cell takes a row of its own under them instead.
    The query is the table's own stacking condition. */

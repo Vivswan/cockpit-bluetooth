@@ -320,7 +320,12 @@ function AdapterSettings({
             toggleContent={(expanded: boolean) => (
                 <span data-action="adapter-settings">
                     {_("Adapter settings")}
-                    {!expanded && <span className="pf-v6-u-ml-md pf-v6-u-text-color-subtle">{summary}</span>}
+                    {/* Off, the two readings mean nothing, and the Power switch on the title's line says off already. */}
+                    {!expanded && adapter.Powered && (
+                        <span className="pf-v6-u-ml-md pf-v6-u-text-color-subtle" data-testid="adapter-summary">
+                            {summary}
+                        </span>
+                    )}
                 </span>
             )}
         >

@@ -2,17 +2,19 @@
 // another program keeps running read as the page's own; the bar names it, offers no countdown and no Stop for it, and
 // keeps Scan; the page's own scan has the countdown and Stop; once the page's own scan ends under the other program's,
 // the name comes back; and a scan of the page's own whose Stop BlueZ refused stays the page's, without the countdown.
+// The bar's own spinner turns beside the words of a running scan, whoever scans; the starting and stopping buttons
+// carry PatternFly's loading spinner alone, and the idle bar none.
 import { expect, mock, test } from "bun:test";
 
 import type { ObjectPath } from "../../../src/bluez/types";
 import { cockpitModule, superuserModule } from "../cockpit-modules";
+import { renderInto } from "../render";
 
 // the bar's module reaches the page's scan store and the BlueZ client at load time
 mock.module("cockpit", cockpitModule);
 mock.module("superuser", superuserModule);
 
-const { act, createElement } = await import("react");
-const { createRoot } = await import("react-dom/client");
+const { createElement } = await import("react");
 const { ScanBar } = await import("../../../src/adapter/scan-bar");
 const { INITIAL, SCAN_DURATION_MS, apply, scanDisplay } = await import("../../../src/adapter/scan");
 type CallKind = import("../../../src/adapter/scan").CallKind;
@@ -21,15 +23,19 @@ type ScanState = import("../../../src/adapter/scan").ScanState;
 
 const HCI0 = "/org/bluez/hci0" as ObjectPath;
 const ERROR = { sentence: "x", tier: "try-again", detail: "x" } as const;
-/** BlueZ's Discovering as rendered, true at every stage: another program's scan, the page's own, or a held one of the page's. */
+/** BlueZ's Discovering as rendered, the stages' default: another program's scan, the page's own, or a held one of the page's. */
 const DISCOVERING = { discovering: true, powered: true };
 const noop = (): void => undefined;
 
-/** What a reader of the bar sees: each item's text in order, and each button by its action, ":disabled" when it is. */
+/** Where a spinner turns: in the bar beside the words of a running scan, or inside a transition's loading button. */
+type SpinnerPlace = "bar" | "button";
+
+/** What a reader of the bar sees: each item's text in order, each button by its action, ":disabled" when it is, and every spinner by its place. */
 interface BarShape {
     readonly ours: string | null;
     readonly items: readonly string[];
     readonly buttons: readonly string[];
+    readonly spinners: readonly SpinnerPlace[];
 }
 
 /** One stage: the events since the last, the clock reading of the render, the calls those events sent, and the bar. */
@@ -37,6 +43,8 @@ interface Stage {
     readonly name: string;
     readonly events: readonly ScanEvent[];
     readonly now: number;
+    /** BlueZ's Discovering as rendered; on at every stage but the one whose start is on the wire. */
+    readonly seen?: typeof DISCOVERING;
     readonly calls: readonly CallKind[];
     readonly bar: BarShape;
 }
@@ -45,9 +53,19 @@ const EXTERNAL: BarShape = {
     ours: "false",
     items: ["Scanning, started by another program", "Scan for devices"],
     buttons: ["scan"],
+    spinners: ["bar"],
 };
-const OWN: BarShape = { ours: "true", items: ["Scanning", "5:00 left", "Stop scan"], buttons: ["stop-scan"] };
-const HELD: BarShape = { ours: "true", items: ["Scanning", "Scan for devices"], buttons: ["scan"] };
+const OWN: BarShape = {
+    ours: "true",
+    items: ["Scanning", "5:00 left", "Stop scan"],
+    buttons: ["stop-scan"],
+    spinners: ["bar"],
+};
+const HELD: BarShape = { ours: "true", items: ["Scanning", "Scan for devices"], buttons: ["scan"], spinners: ["bar"] };
+// the transitions: PatternFly's loading button with its own spinner, nothing to press, none of the bar's own
+const STARTING: BarShape = { ours: null, items: ["Starting scan..."], buttons: [], spinners: ["button"] };
+const STOPPING: BarShape = { ours: null, items: ["Stopping scan..."], buttons: [], spinners: ["button"] };
+const NOT_DISCOVERING = { discovering: false, powered: true };
 
 const seen = (discovering: boolean, now: number): ScanEvent => ({
     type: "adapter-changed",
@@ -61,6 +79,8 @@ const want = (desired: boolean, now: number): ScanEvent => ({ type: "desired-cha
 
 /** The fourth stage's clock: after the third stage's deadline tick, so time runs forward through the table. */
 const HELD_AT = 2000 + SCAN_DURATION_MS;
+/** The fifth stage's clock: BlueZ has ended the held scan and the user presses Scan again. */
+const STARTING_AT = HELD_AT + 2000;
 
 const STAGES: readonly Stage[] = [
     {
@@ -98,7 +118,33 @@ const STAGES: readonly Stage[] = [
         calls: ["start", "stop"],
         bar: HELD,
     },
+    {
+        name: "Scan pressed while BlueZ does not scan: the start is on the wire, the button loads",
+        events: [seen(false, STARTING_AT), want(true, STARTING_AT)],
+        now: STARTING_AT,
+        seen: NOT_DISCOVERING,
+        calls: ["start"],
+        bar: STARTING,
+    },
+    {
+        name: "Stop pressed on the page's own scan: the stop is on the wire, the button loads",
+        events: [
+            { type: "reply", adapter: HCI0, id: 2, outcome: { result: "ok" }, now: STARTING_AT + 10 },
+            seen(true, STARTING_AT + 20),
+            want(false, STARTING_AT + 1000),
+        ],
+        now: STARTING_AT + 1000,
+        calls: ["stop"],
+        bar: STOPPING,
+    },
 ];
+
+/** Every spinner under `root` by its place, the bar's own first. */
+function spinnersOf(root: ParentNode): SpinnerPlace[] {
+    return [...root.querySelectorAll(".pf-v6-c-spinner")]
+        .map((spinner): SpinnerPlace => (spinner.closest("button") === null ? "bar" : "button"))
+        .sort();
+}
 
 function shape(host: HTMLElement): BarShape {
     const bar = host.querySelector<HTMLElement>('[data-testid="scan-bar"]');
@@ -110,12 +156,12 @@ function shape(host: HTMLElement): BarShape {
         buttons: [...bar.querySelectorAll<HTMLButtonElement>("button[data-action]")].map(
             (button) => `${button.dataset.action}${button.disabled ? ":disabled" : ""}`,
         ),
+        spinners: spinnersOf(bar),
     };
 }
 
 test("the bar names a scan another program started; a scan of the page's own stays its own, countdown or not", () => {
-    const host = document.createElement("div");
-    const root = createRoot(host);
+    using rendered = renderInto(null);
     let state: ScanState = INITIAL;
     const observed: Record<string, Pick<Stage, "calls" | "bar">> = {};
 
@@ -126,12 +172,11 @@ test("the bar names a scan another program started; a scan of the page's own sta
             state = step.state;
             calls.push(...step.effects.map((effect) => effect.effect));
         }
-        const display = scanDisplay(state.entries.get(HCI0), DISCOVERING, stage.now);
+        const display = scanDisplay(state.entries.get(HCI0), stage.seen ?? DISCOVERING, stage.now);
         const scan = { display, error: null, start: noop, stop: noop };
-        act(() => root.render(createElement(ScanBar, { scan, powered: true })));
-        observed[stage.name] = { calls, bar: shape(host) };
+        rendered.render(createElement(ScanBar, { scan, powered: true }));
+        observed[stage.name] = { calls, bar: shape(rendered.host) };
     }
-    act(() => root.unmount());
 
     expect(observed).toEqual(
         Object.fromEntries(STAGES.map((stage) => [stage.name, { calls: stage.calls, bar: stage.bar }])),
@@ -141,32 +186,34 @@ test("the bar names a scan another program started; a scan of the page's own sta
 // What drifts silently: Try again on a failed start while the adapter is off. The store refuses a Scan then (it could
 // wait only for the power), so the Scan button is disabled, and a Try again would be that same refused press.
 test("a failed start's alert offers Try again only while the adapter is powered; its sentence stays either way", () => {
-    const host = document.createElement("div");
-    const root = createRoot(host);
+    using rendered = renderInto(null);
     const scan = {
         display: { kind: "idle" } as const,
         error: { error: ERROR, retry: noop, dismiss: noop },
         start: noop,
         stop: noop,
     };
-    const observed: Record<string, { readonly sentence: boolean; readonly tryAgain: boolean }> = {};
+    const observed: Record<
+        string,
+        { readonly sentence: boolean; readonly tryAgain: boolean; readonly spinners: readonly SpinnerPlace[] }
+    > = {};
 
     for (const [adapter, powered] of [
         ["off", false],
         ["on", true],
     ] as const) {
-        act(() => root.render(createElement(ScanBar, { scan, powered })));
-        const alert = host.querySelector('[data-testid="action-alert"]');
+        rendered.render(createElement(ScanBar, { scan, powered }));
+        const alert = rendered.host.querySelector('[data-testid="action-alert"]');
         if (alert === null) throw new Error(`no alert rendered with the adapter ${adapter}`);
         observed[adapter] = {
             sentence: alert.textContent?.includes(`Scan: ${ERROR.sentence}`) ?? false,
             tryAgain: [...alert.querySelectorAll("button")].some((button) => button.textContent === "Try again"),
+            spinners: spinnersOf(rendered.host),
         };
     }
-    act(() => root.unmount());
 
     expect(observed).toEqual({
-        off: { sentence: true, tryAgain: false },
-        on: { sentence: true, tryAgain: true },
+        off: { sentence: true, tryAgain: false, spinners: [] },
+        on: { sentence: true, tryAgain: true, spinners: [] },
     });
 });

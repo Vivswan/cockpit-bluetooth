@@ -299,6 +299,71 @@ test("a Stop BlueZ refuses leaves the scan the page's own: the bar says Scanning
     await expect.poll(() => mock.property(ADAPTER_PATH, ADAPTER_IFACE, "Discovering")).toBe("b false");
 });
 
+// A running scan has the bar's spinner turning beside its words, whoever started it: words alone read as a scan at rest.
+test("a spinner turns beside Scanning, centred on its line, for the page's own scan and for another program's", async ({
+    page,
+    mock,
+}) => {
+    skipOnReal("Discovering set from outside is the fake's");
+    const bar = pageFrame(page).getByTestId("scan-bar");
+    const spinner = bar.locator(".pf-v6-c-spinner");
+    // one decorative spinner, centred on the line of the words naming the scan
+    const spinnerBeside = async (words: Locator): Promise<void> => {
+        await expect(spinner).toHaveCount(1);
+        await expect(spinner).toHaveAttribute("aria-hidden", "true");
+        expect(Math.abs((await centreY(spinner)) - (await centreY(words)))).toBeLessThanOrEqual(1);
+    };
+    await expect(bar).toHaveAttribute("data-status", "idle");
+    await expect(spinner).toHaveCount(0);
+
+    await bar.locator('[data-action="scan"]').click();
+    await expect(bar).toHaveAttribute("data-ours", "true");
+    await spinnerBeside(bar.getByText("Scanning", { exact: true }));
+    await bar.locator('[data-action="stop-scan"]').click();
+    await expect(bar).toHaveAttribute("data-status", "idle");
+    await expect(spinner).toHaveCount(0);
+
+    mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "true");
+    await expect(bar).toHaveAttribute("data-ours", "false");
+    await spinnerBeside(bar.getByText(EXTERNAL_LABEL, { exact: true }));
+    mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "false");
+    await expect(bar).toHaveAttribute("data-status", "idle");
+});
+
+// The collapsed toggle's summary names Discoverable and Pairable, two readings that mean nothing while the adapter is
+// off: the toggle stands alone then, the settings stay reachable behind it, and the summary returns with the power.
+test("the settings summary leaves with the power, the settings stay reachable, and it comes back with it", async ({
+    page,
+    bluez,
+}) => {
+    const frame = pageFrame(page);
+    const card = frame.getByTestId("adapter-card");
+    const toggle = card.locator('[data-action="adapter-settings"]');
+    const summary = card.getByTestId("adapter-summary");
+    const rename = card.getByTestId("rename-adapter");
+    // the summary shows beside the collapsed toggle; the expander goes back to how this row found it
+    const wasOpen = await rename.isVisible();
+    if (wasOpen) await toggle.click();
+    await expect(rename).toBeHidden();
+    await expect(card).toHaveAttribute("data-powered", "true");
+    await expect(summary).toContainText("Discoverable");
+    await expect(summary).toContainText("Pairable");
+
+    bluez.setAdapterProperty(ADAPTER, "Powered", false);
+    await expect(card).toHaveAttribute("data-powered", "false");
+    await expect(summary).toHaveCount(0);
+    await expect(toggle).toHaveText("Adapter settings");
+    await toggle.click();
+    await expect(rename).toBeVisible();
+    await toggle.click();
+    await expect(rename).toBeHidden();
+
+    bluez.setAdapterProperty(ADAPTER, "Powered", true);
+    await expect(card).toHaveAttribute("data-powered", "true");
+    await expect(summary).toContainText("Pairable");
+    if (wasOpen) await openSettings(card);
+});
+
 test("powering off while scanning returns the bar to idle without an alert, from the switch and from outside", async ({
     page,
     bluez,

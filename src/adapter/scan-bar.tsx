@@ -3,6 +3,7 @@
 // life; ScanBar draws what the BlueZ store shows.
 
 import { Button } from "@patternfly/react-core/dist/esm/components/Button/index.js";
+import { Spinner } from "@patternfly/react-core/dist/esm/components/Spinner/index.js";
 import { Flex, FlexItem } from "@patternfly/react-core/dist/esm/layouts/Flex/index.js";
 import cockpit from "cockpit";
 import { useCallback, useSyncExternalStore } from "react";
@@ -82,6 +83,16 @@ export function useScan(adapters: ReadonlyMap<ObjectPath, Adapter1>, adapter: Ob
     return { display, error: scanError(adapter, entry, display, { start, stop }, store.dispatch), start, stop };
 }
 
+/** The word for a running scan with a spinner turning before it; the word carries the meaning, the spinner is decoration. */
+function ScanningItem({ text }: { readonly text: string }): JSX.Element {
+    return (
+        <FlexItem className="scan-state">
+            <Spinner size="sm" aria-hidden="true" />
+            {text}
+        </FlexItem>
+    );
+}
+
 function ScanControls({ scan, powered }: { readonly scan: Scan; readonly powered: boolean }): JSX.Element {
     const { display } = scan;
 
@@ -91,7 +102,7 @@ function ScanControls({ scan, powered }: { readonly scan: Scan; readonly powered
             if (display.kind === "scanning" && display.ours && display.secondsLeft !== null) {
                 return (
                     <>
-                        <FlexItem>{_("Scanning")}</FlexItem>
+                        <ScanningItem text={_("Scanning")} />
                         <FlexItem data-testid="scan-countdown">
                             {cockpit.format(_("$0 left"), minutesAndSeconds(display.secondsLeft))}
                         </FlexItem>
@@ -106,7 +117,7 @@ function ScanControls({ scan, powered }: { readonly scan: Scan; readonly powered
             return (
                 <>
                     {display.kind === "scanning" && (
-                        <FlexItem>{display.ours ? _("Scanning") : _("Scanning, started by another program")}</FlexItem>
+                        <ScanningItem text={display.ours ? _("Scanning") : _("Scanning, started by another program")} />
                     )}
                     <FlexItem>
                         <Button variant="secondary" onClick={scan.start} isDisabled={!powered} data-action="scan">
