@@ -41,6 +41,8 @@ jobs:
       - run: bun run check
 
   # The browser suite against a real Cockpit: one container per distro and per spec file (test/harness/container).
+  # Every image runs the whole suite twice: as root, and as a plain user without administrative access, which proves
+  # the admin-access tier on every action it gates under each distro's own bluez bus policy.
   e2e:
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 30
@@ -48,11 +50,7 @@ jobs:
       fail-fast: false
       matrix:
         image: [ubuntu, debian, fedora]
-        user: [root]
-        include:
-          # The whole suite once more as a plain user without administrative access: the admin-access tier on every action it gates.
-          - image: ubuntu
-            user: limited
+        user: [root, limited]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
