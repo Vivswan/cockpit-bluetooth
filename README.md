@@ -2,7 +2,11 @@
 
 Manage Bluetooth from [Cockpit](https://cockpit-project.org): scan, pair, trust, connect, block, rename and forget devices from the browser.
 
-![The Bluetooth page in Cockpit: the adapter card and the device list](docs/screenshot.png)
+![The Bluetooth page in Cockpit: the adapter card, the paired devices, and a scan running in the other devices card with the nearby devices it found](docs/screenshot.png)
+
+A device's name opens its details beside the cards:
+
+![The details of a paired keyboard open beside the device cards](docs/screenshot-details.png)
 
 ## Install
 
@@ -53,7 +57,7 @@ Then reload Cockpit and open "Bluetooth" in the menu.
 - **`uv sync`** installs the Python test environment alone; building it needs `build-essential`, `pkg-config`, `libdbus-1-dev`, `libgirepository-2.0-dev` and `libcairo2-dev`
 - **`uv run pytest`** runs the Python unit tests
 - **`bun run e2e`** builds the page and runs the browser tests against a real Cockpit in a container with a fake BlueZ
-- **`bun run test:packages`** builds the RPM and the DEB and installs them into clean `fedora:42`, `debian:trixie` and `centos:stream9` containers, then loads the page from each; `HARNESS_PACKAGE_IMAGES=fedora:42,debian:trixie` picks a subset
+- **`bun run test:packages`** builds the RPM and the DEB, renders the PKGBUILD, and installs each into a clean `fedora:42`, `debian:trixie`, `centos:stream9` or `archlinux:base` container (where `makepkg -si` builds the package from the PKGBUILD and the two tarballs beside it), then loads the page from each; `HARNESS_PACKAGE_IMAGES=fedora:42,debian:trixie` picks a subset
 - **`bun run dev`** keeps the page built on every source change, runs that container behind Cockpit's login page and serves a control panel for the fake world on the loopback (reach it by port forward from another machine), printing both URLs and the login, with Ctrl-C removing the container; verified on Linux podman, unverified on macOS podman machine and Docker, which publish the container's port
 - **`make devel-install`** links the built page into `~/.local/share/cockpit` for a running Cockpit
 - **`make clean-containers`** removes every container of this checkout, a running `make rpm` or `make deb` build or browser run included, so a build a killed make left behind goes too
