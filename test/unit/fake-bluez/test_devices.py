@@ -126,6 +126,12 @@ def discovering_off(args: tuple) -> bool:
     return args[0] == ADAPTER_IFACE and "Discovering" in args[1] and not args[1]["Discovering"]
 
 
+def discoverable_off(args: tuple) -> bool:
+    """A PropertiesChanged that carries Adapter1.Discoverable going false."""
+
+    return args[0] == ADAPTER_IFACE and "Discoverable" in args[1] and not args[1]["Discoverable"]
+
+
 class Signals:
     """Every ObjectManager and Properties signal on the bus since the recorder started, in arrival order.
 
@@ -153,17 +159,21 @@ class Signals:
             context.iteration(False)
             time.sleep(0.01)
 
-    def wait(self, name: str, path: str, matches: Callable[[tuple], bool] = every) -> tuple:
-        """The arguments of the first such signal, pumping the loop until it arrives; fails after WAIT_SECONDS."""
+    def wait(self, name: str, path: str, matches: Callable[[tuple], bool] = every, times: int = 1) -> tuple:
+        """The arguments of the times-th such signal, pumping the loop until it arrives. Fails after WAIT_SECONDS."""
 
         deadline = time.monotonic() + WAIT_SECONDS
         while True:
-            for seen_name, seen_path, args in self.seen:
-                if (seen_name, seen_path) == (name, path) and matches(args):
-                    return args
+            found = [
+                args
+                for seen_name, seen_path, args in self.seen
+                if (seen_name, seen_path) == (name, path) and matches(args)
+            ]
+            if len(found) >= times:
+                return found[times - 1]
 
             if time.monotonic() > deadline:
-                raise AssertionError(f"no {name} on {path} within {WAIT_SECONDS}s; seen: {self.seen}")
+                raise AssertionError(f"no {name} number {times} on {path} within {WAIT_SECONDS}s; seen: {self.seen}")
 
             self.pump(0.01)
 
@@ -233,6 +243,11 @@ class FakeBluezDevices(DBusTestCase):
 
     def set_powered(self, powered: bool) -> None:
         self.adapter_props.Set(ADAPTER_IFACE, "Powered", dbus.Boolean(powered))
+
+    def deadline(self) -> float:
+        """The fake's armed discoverable deadline, or -1 with none."""
+
+        return float(self.mock.DiscoverableDeadline(ADAPTER))
 
     def assert_raises_dbus(
         self, name: str, call: Callable[..., object], *args: object
@@ -394,6 +409,11 @@ class FakeBluezDevices(DBusTestCase):
                 self.assertIn(name, exception.get_dbus_message())
         self.assertEqual(
             (bool(self.props(path)["Connected"]), int(self.props(path, BATTERY_IFACE)["Percentage"])), (False, 50)
+        )
+
+        # an interface the object lacks is dbusmock's refusal (named after the object's interface), not the fake's
+        self.assert_raises_dbus(
+            "org.bluez.Device1.UnknownInterface", device_props.Set, ADAPTER_IFACE, "Powered", dbus.Boolean(True)
         )
 
         # The template's adapter carries DiscoverableTimeout 180: discoverable while off is refused until the timeout is 0.
@@ -946,6 +966,98 @@ class FakeBluezDevices(DBusTestCase):
         self.assertEqual(
             (bool(self.props(ADAPTER_PATH, ADAPTER_IFACE)["Discovering"]), bool(self.props(path)["Connected"])),
             (False, False),
+        )
+
+    def test_discoverable_goes_with_the_power_under_a_timeout_and_stays_without_one(self) -> None:
+        """BlueZ 5.85 recorded: under a timeout, Discoverable is false after power off and still false after power on."""
+
+        adapter = self.adapter_props
+        adapter.Set(ADAPTER_IFACE, "Discoverable", dbus.Boolean(True))
+        self.set_powered(False)
+        self.signals.wait("PropertiesChanged", ADAPTER_PATH, discoverable_off)
+        props = self.props(ADAPTER_PATH, ADAPTER_IFACE)
+        self.assertEqual((bool(props["Powered"]), bool(props["Discoverable"])), (False, False))
+        self.set_powered(True)
+        props = self.props(ADAPTER_PATH, ADAPTER_IFACE)
+        self.assertEqual((bool(props["Powered"]), bool(props["Discoverable"]), self.deadline()), (True, False, -1.0))
+
+        # without a timeout the kernel keeps the flag across the toggle; a timeout written while off arms nothing,
+        # power-on arms nothing, a repeated on changes nothing, a timeout write while powered and discoverable arms
+        adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(0))
+        adapter.Set(ADAPTER_IFACE, "Discoverable", dbus.Boolean(True))
+        self.set_powered(False)
+        adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(2))
+        self.set_powered(True)
+        adapter.Set(ADAPTER_IFACE, "Discoverable", dbus.Boolean(True))
+        props = self.props(ADAPTER_PATH, ADAPTER_IFACE)
+        self.assertEqual((bool(props["Discoverable"]), self.deadline()), (True, -1.0))
+        adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(2))
+        self.assertGreater(self.deadline(), 0)
+        self.signals.wait("PropertiesChanged", ADAPTER_PATH, discoverable_off, times=2)
+
+        # a repeated Powered=false clears nothing: discoverability kept across a toggle (timeout 0), a timeout written
+        # while off, then a second off
+        adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(0))
+        adapter.Set(ADAPTER_IFACE, "Discoverable", dbus.Boolean(True))
+        self.set_powered(False)
+        adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(180))
+        self.set_powered(False)
+        props = self.props(ADAPTER_PATH, ADAPTER_IFACE)
+        self.assertEqual((bool(props["Powered"]), bool(props["Discoverable"])), (False, True))
+
+    def test_the_discoverable_timeout_is_the_kernel_s_sixteen_bit_one(self) -> None:
+        """adapter.c hands DiscoverableTimeout to the kernel as 16 bits: 65536 arms no timer yet still clears at power-off."""
+
+        adapter = self.adapter_props
+        adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(65536))
+        adapter.Set(ADAPTER_IFACE, "Discoverable", dbus.Boolean(True))
+        self.assertEqual((bool(self.props(ADAPTER_PATH, ADAPTER_IFACE)["Discoverable"]), self.deadline()), (True, -1.0))
+        self.set_powered(False)
+        self.set_powered(True)
+        self.assertFalse(self.props(ADAPTER_PATH, ADAPTER_IFACE)["Discoverable"])
+
+        adapter.Set(ADAPTER_IFACE, "Discoverable", dbus.Boolean(True))
+        adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(65537))
+        self.signals.wait("PropertiesChanged", ADAPTER_PATH, discoverable_off, times=2)
+        props = self.props(ADAPTER_PATH, ADAPTER_IFACE)
+        self.assertEqual((bool(props["Discoverable"]), int(props["DiscoverableTimeout"])), (False, 65537))
+
+    def test_the_discoverable_timeout_ends_it_keeps_its_deadline_and_outlives_a_scan(self) -> None:
+        """BlueZ 5.85 recorded: Discoverable is false once DiscoverableTimeout ran out.
+
+        adapter.c keeps a repeated enable's deadline and re-arms on a timeout write.
+        """
+
+        adapter = self.adapter_props
+        adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(1))
+        adapter.Set(ADAPTER_IFACE, "Discoverable", dbus.Boolean(True))
+        self.assertTrue(self.props(ADAPTER_PATH, ADAPTER_IFACE)["Discoverable"])
+        self.signals.wait("PropertiesChanged", ADAPTER_PATH, discoverable_off)
+        props = self.props(ADAPTER_PATH, ADAPTER_IFACE)
+        self.assertEqual(
+            (bool(props["Discoverable"]), int(props["DiscoverableTimeout"]), self.deadline()), (False, 1, -1.0)
+        )
+
+        # a repeated on leaves the deadline; a timeout write moves it; 0 disarms it
+        adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(180))
+        adapter.Set(ADAPTER_IFACE, "Discoverable", dbus.Boolean(True))
+        first = self.deadline()
+        adapter.Set(ADAPTER_IFACE, "Discoverable", dbus.Boolean(True))
+        self.assertEqual(self.deadline(), first)
+        adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(180))
+        self.assertGreater(self.deadline(), first)
+        adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(0))
+        self.assertEqual((bool(self.props(ADAPTER_PATH, ADAPTER_IFACE)["Discoverable"]), self.deadline()), (True, -1.0))
+
+        # an armed scan runs its own clocks: the deadline survives the scan's start and the timeout still ends it
+        adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(1))
+        armed = self.deadline()
+        self.mock.ArmNearby(1, 50, 30_000)
+        self.adapter.StartDiscovery()
+        self.assertEqual(self.deadline(), armed)
+        self.signals.wait("PropertiesChanged", ADAPTER_PATH, discoverable_off, times=2)
+        self.assertEqual(
+            (bool(self.props(ADAPTER_PATH, ADAPTER_IFACE)["Discoverable"]), len(self.nearby_paths())), (False, 1)
         )
 
     def test_blocking_a_device_ends_its_connection(self) -> None:

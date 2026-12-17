@@ -18,6 +18,7 @@ to show a device in any state the page renders and to make one operation fail th
     ArmNearby(uuu count, delay_ms, expire_ms)        while discovering, count nearby devices arrive one per delay_ms, their RSSI wandering;
                                                      expire_ms after discovery ends, those bluetoothd would drop go
     DisarmNearby()                                   no more arrivals; the present ones still expire
+    DiscoverableDeadline(s adapter) -> d             the monotonic time the armed discoverable timeout fires at, -1 with none armed
 
 The template's own org.bluez.Mock methods stay on /: AddAdapter, AddDevice, PairDevice, ConnectDevice, DisconnectDevice,
 BlockDevice. AddDeviceFull creates through AddDevice, so a hook another harness file puts on it applies to these
@@ -38,6 +39,7 @@ dbus-python, PyGObject (GLib's clock) and dbusmock only. Idempotent: a second ru
 from __future__ import annotations
 
 import sys
+import time
 from collections.abc import Callable, Iterable
 from functools import partial
 from pathlib import Path
@@ -481,13 +483,75 @@ def refuse_write(obj: DBusMockObject, iface: str, name: str) -> None:
         raise error("org.bluez.Error.Failed", "Not Powered")
 
 
-def follow(obj: DBusMockObject, iface: str, name: str, value: object) -> None:
-    """What bluetoothd changes alongside a write: Powered off ends discovery and every connection, Blocked ends the device's."""
+def stop_discoverable_timer(adapter: DBusMockObject) -> None:
+    stop_clock(adapter, "discoverable_timer")
+    adapter.discoverable_deadline = None
 
-    if iface == ADAPTER_IFACE and name == "Powered" and not value:
-        set_discovering(obj, False)
-        for device in devices_of(obj):
-            set_connected(device, False)
+
+def expire_discoverable(adapter: DBusMockObject) -> bool:
+    """DiscoverableTimeout ran out: the kernel ends discoverability and bluetoothd reports it."""
+
+    adapter.discoverable_timer = None
+    adapter.discoverable_deadline = None
+    if still_registered(adapter) and adapter.props[ADAPTER_IFACE]["Discoverable"]:
+        publish(adapter, ADAPTER_IFACE, {"Discoverable": dbus.Boolean(False)})
+
+    return GLib.SOURCE_REMOVE
+
+
+def discoverable_seconds(adapter: DBusMockObject) -> int:
+    """The timeout the kernel runs: bluetoothd hands DiscoverableTimeout over as 16 bits (adapter.c, property_set_mode)."""
+
+    return int(adapter.props[ADAPTER_IFACE]["DiscoverableTimeout"]) & 0xFFFF
+
+
+def time_discoverable(adapter: DBusMockObject) -> None:
+    """Arm the kernel's discoverable timeout, ending any earlier one.
+
+    A timer runs only while the adapter is powered and discoverable with a non-zero effective timeout. The kernel
+    refuses the timed mode while unpowered, and adapter.c's adapter_start re-applies no mode on power-on.
+    """
+
+    stop_discoverable_timer(adapter)
+    props = adapter.props[ADAPTER_IFACE]
+    seconds = discoverable_seconds(adapter)
+    if props["Powered"] and props["Discoverable"] and seconds:
+        adapter.discoverable_deadline = time.monotonic() + seconds
+        adapter.discoverable_timer = GLib.timeout_add(1000 * seconds, expire_discoverable, adapter)
+
+
+def power_off(adapter: DBusMockObject) -> None:
+    """Powered off ends discovery, a timed discoverability and every connection, as the kernel drops them with the power.
+
+    Under a DiscoverableTimeout the flag goes with the power and nothing brings it back on power-on: bluetoothd
+    restores a stored Discoverable only when it registers the adapter (adapter.c, read_info_complete). Without a
+    timeout the kernel keeps the flag across the toggle.
+    """
+
+    set_discovering(adapter, False)
+    stop_discoverable_timer(adapter)
+    props = adapter.props[ADAPTER_IFACE]
+    # the stored value decides here (adapter.c reads the uint32); the timer alone takes the kernel's 16 bits
+    if props["Discoverable"] and int(props["DiscoverableTimeout"]):
+        publish(adapter, ADAPTER_IFACE, {"Discoverable": dbus.Boolean(False)})
+    for device in devices_of(adapter):
+        set_connected(device, False)
+
+
+def follow(obj: DBusMockObject, iface: str, name: str, value: object, previous: object) -> None:
+    """What bluetoothd changes alongside a write.
+
+    A changed Powered or Discoverable has followers and a repeated one none, as adapter.c's property_set_mode returns
+    at once when the mode already matches. A DiscoverableTimeout write re-arms the timeout under time_discoverable's
+    conditions.
+    """
+
+    changed = value != previous
+    if iface == ADAPTER_IFACE and name == "Powered" and changed and not value:
+        power_off(obj)
+
+    if iface == ADAPTER_IFACE and (name == "DiscoverableTimeout" or (name == "Discoverable" and changed)):
+        time_discoverable(obj)
 
     if iface == DEVICE_IFACE and name == "Blocked" and value:
         set_connected(obj, False)
@@ -509,10 +573,11 @@ def set_property(obj: DBusMockObject, interface_name: str, property_name: str, v
     if name == "Alias" and str(value) == "":
         value = dbus.String(alias_fallback(obj.props[iface], iface))
 
+    previous = obj.props.get(iface, {}).get(name)
     DBusMockObject.Set(obj, interface_name, property_name, value)
     if iface == DEVICE_IFACE:
         note_lifetime(obj)
-    follow(obj, iface, name, value)
+    follow(obj, iface, name, value, previous)
 
 
 def connect(device: DBusMockObject) -> None:
@@ -578,6 +643,8 @@ def hook(obj: DBusMockObject) -> None:
         obj.nearby_expiry = None
         obj.nearby_added = 0
         obj.nearby_expire_ms = 0
+        obj.discoverable_timer = None
+        obj.discoverable_deadline = None
         replace_code(obj, ADAPTER_IFACE, "StartDiscovery", start_discovery)
         replace_code(obj, ADAPTER_IFACE, "StopDiscovery", stop_discovery)
         replace_code(obj, ADAPTER_IFACE, "RemoveDevice", remove_device)
@@ -654,6 +721,7 @@ def wrap_root_methods(root_obj: DBusMockObject) -> None:
     def remove_adapter_with_devices(manager: DBusMockObject, adapter_name: str) -> None:
         adapter = adapter_named(adapter_name)
         stop_clocks(adapter)
+        stop_discoverable_timer(adapter)
         for device in devices_of(adapter):
             remove(device)
         remove_adapter_with_devices_template(manager, adapter_name)
@@ -754,8 +822,9 @@ def set_adapter_property(_manager: DBusMockObject, adapter_name: str, name: str,
         set_discovering(adapter, bool(value))
         return
 
+    previous = adapter.props[ADAPTER_IFACE].get(name)
     publish(adapter, ADAPTER_IFACE, {name: value})
-    follow(adapter, ADAPTER_IFACE, name, value)
+    follow(adapter, ADAPTER_IFACE, name, value, previous)
 
 
 def arm_nearby(_manager: DBusMockObject, count: int, delay_ms: int, expire_ms: int) -> None:
@@ -772,6 +841,14 @@ def disarm_nearby(_manager: DBusMockObject) -> None:
     manager().nearby = None
     for adapter in adapters():
         stop_clock(adapter, "nearby_tick")
+
+
+def discoverable_deadline(_manager: DBusMockObject, adapter_name: str) -> float:
+    """A test's read of the armed discoverable timeout: the monotonic time it fires at, or -1 with none armed."""
+
+    deadline = adapter_named(adapter_name).discoverable_deadline
+
+    return -1.0 if deadline is None else float(deadline)
 
 
 def install(bluez: DBusMockObject) -> None:
@@ -806,6 +883,7 @@ def install(bluez: DBusMockObject) -> None:
             ("SetAdapterProperty", "ssv", "", set_adapter_property),
             ("ArmNearby", "uuu", "", arm_nearby),
             ("DisarmNearby", "", "", disarm_nearby),
+            ("DiscoverableDeadline", "s", "d", discoverable_deadline),
         ],
     )
 
