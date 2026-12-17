@@ -21,7 +21,9 @@ const ADAPTER_IFACE = "org.bluez.Adapter1";
 const TEMPLATE_PATH = "/";
 const TEMPLATE_IFACE = "org.bluez.Mock";
 const SYSTEM_NAME = "Test box";
-const COUNTDOWN = /^(\d+) s left$/;
+const COUNTDOWN = /^(\d+):(\d\d) left$/;
+// The least the countdown reads right after Scan: the page's five minutes less its own latency, "4:50 left"
+const FIRST_READING_S = 290;
 const EXTERNAL_LABEL = "Scanning, started by another program";
 // A start the page sent on its own would show well within this: its call and BlueZ's answer take under a second
 const SETTLE_MS = 2000;
@@ -45,8 +47,12 @@ async function openSettings(card: Locator): Promise<void> {
     await expect(rename).toBeVisible();
 }
 
+/** The countdown's minutes and seconds as one number of seconds; NaN when the text is not a countdown. */
 function secondsLeft(text: string | null): number {
-    return Number(COUNTDOWN.exec(text ?? "")?.[1] ?? Number.NaN);
+    const match = COUNTDOWN.exec(text ?? "");
+    if (match === null) return Number.NaN;
+
+    return Number(match[1]) * 60 + Number(match[2]);
 }
 
 /** Runs `check`, which asserts without waiting, every SAMPLE_MS for `ms`: what must not happen had the window. */
@@ -213,6 +219,7 @@ test("Scan starts discovery and counts down; Stop scan ends it", async ({ page, 
     const countdown = bar.getByTestId("scan-countdown");
     await expect(countdown).toHaveText(COUNTDOWN);
     const first = secondsLeft(await countdown.textContent());
+    expect(first).toBeGreaterThanOrEqual(FIRST_READING_S);
     await expect.poll(async () => secondsLeft(await countdown.textContent())).toBeLessThan(first);
 
     await bar.locator('[data-action="stop-scan"]').click();

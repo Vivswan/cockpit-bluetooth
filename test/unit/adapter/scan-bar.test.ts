@@ -46,7 +46,7 @@ const EXTERNAL: BarShape = {
     items: ["Scanning, started by another program", "Scan for devices"],
     buttons: ["scan"],
 };
-const OWN: BarShape = { ours: "true", items: ["Scanning", "30 s left", "Stop scan"], buttons: ["stop-scan"] };
+const OWN: BarShape = { ours: "true", items: ["Scanning", "5:00 left", "Stop scan"], buttons: ["stop-scan"] };
 const HELD: BarShape = { ours: "true", items: ["Scanning", "Scan for devices"], buttons: ["scan"] };
 
 const seen = (discovering: boolean, now: number): ScanEvent => ({
@@ -58,6 +58,9 @@ const seen = (discovering: boolean, now: number): ScanEvent => ({
     now,
 });
 const want = (desired: boolean, now: number): ScanEvent => ({ type: "desired-changed", adapter: HCI0, desired, now });
+
+/** The fourth stage's clock: after the third stage's deadline tick, so time runs forward through the table. */
+const HELD_AT = 2000 + SCAN_DURATION_MS;
 
 const STAGES: readonly Stage[] = [
     {
@@ -84,14 +87,14 @@ const STAGES: readonly Stage[] = [
     {
         name: "the page's own scan, its Stop refused by BlueZ: still ours, without the countdown",
         events: [
-            seen(false, 40000),
-            want(true, 40000),
-            { type: "reply", adapter: HCI0, id: 0, outcome: { result: "ok" }, now: 40010 },
-            seen(true, 40020),
-            want(false, 41000),
-            { type: "reply", adapter: HCI0, id: 1, outcome: { result: "denied", error: ERROR }, now: 41010 },
+            seen(false, HELD_AT),
+            want(true, HELD_AT),
+            { type: "reply", adapter: HCI0, id: 0, outcome: { result: "ok" }, now: HELD_AT + 10 },
+            seen(true, HELD_AT + 20),
+            want(false, HELD_AT + 1000),
+            { type: "reply", adapter: HCI0, id: 1, outcome: { result: "denied", error: ERROR }, now: HELD_AT + 1010 },
         ],
-        now: 41010,
+        now: HELD_AT + 1010,
         calls: ["start", "stop"],
         bar: HELD,
     },

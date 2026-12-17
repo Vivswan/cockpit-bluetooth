@@ -18,7 +18,8 @@ import { dequal } from "dequal/lite";
 import type { ErrorDescription } from "../bluez/errors";
 import type { ObjectPath } from "../bluez/types";
 
-export const SCAN_DURATION_MS = 30000;
+/** How long a Scan from the page runs; the deadline is the page's own, BlueZ's discovery has none. */
+export const SCAN_DURATION_MS = 300000;
 /** How long a failed or fruitless call holds the next one, unless Discovering or Powered changes first. */
 export const GRACE_MS = 3000;
 /** Starts per gap between the intent and Discovering; after the last one's grace the intent is given up. */
@@ -542,9 +543,18 @@ export function apply(state: ScanState, event: ScanEvent): Step {
     }
 }
 
-/** Whole seconds left before the deadline, never below zero. */
+/**
+ * Whole seconds left before the deadline, never below zero and never above the scan's length: a fractional clock
+ * reading can put the difference a rounding hair past the whole length, which would round up to one second more.
+ */
 export function secondsLeft(deadline: number, now: number): number {
-    return Math.max(0, Math.ceil((deadline - now) / 1000));
+    const left = Math.min(Math.max(deadline - now, 0), SCAN_DURATION_MS);
+    return Math.ceil(left / 1000);
+}
+
+/** Seconds as the countdown shows them, minutes and two-digit seconds: 300 is "5:00", 5 is "0:05". */
+export function minutesAndSeconds(seconds: number): string {
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 /**

@@ -31,6 +31,7 @@ import {
     type Seen,
     type Step,
     apply,
+    minutesAndSeconds,
     scanDisplay,
     secondsLeft,
 } from "../../../src/adapter/scan";
@@ -108,15 +109,16 @@ describe("apply: our scan", () => {
 
         const scanning = run([seen(true, 200)], answered.state);
         expect(scanning.effects).toEqual([]);
-        expect(display(scanning.state, ON, 200)).toEqual({ kind: "scanning", ours: true, secondsLeft: 30 });
+        expect(display(scanning.state, ON, 200)).toEqual({ kind: "scanning", ours: true, secondsLeft: 300 });
 
-        const ended = run([tick(200 + SCAN_DURATION_MS)], scanning.state);
+        const over = 200 + SCAN_DURATION_MS;
+        const ended = run([tick(over)], scanning.state);
         expect(ended.effects).toEqual([STOP(1)]);
-        expect(display(ended.state, ON, 200 + SCAN_DURATION_MS)).toEqual({ kind: "stopping" });
-        const released = run([reply(1, OK, 30300), seen(false, 30400)], ended.state);
+        expect(display(ended.state, ON, over)).toEqual({ kind: "stopping" });
+        const released = run([reply(1, OK, over + 100), seen(false, over + 200)], ended.state);
         expect(released.effects).toEqual([]);
         expect(entry(released.state)?.issuer).toBeNull();
-        expect(display(released.state, OFF, 30400)).toEqual({ kind: "idle" });
+        expect(display(released.state, OFF, over + 200)).toEqual({ kind: "idle" });
     });
 
     test("starts BlueZ answered but never acted on: a retry at each grace boundary, then one notice and one stop", () => {
@@ -148,7 +150,9 @@ describe("apply: our scan", () => {
         expect(dismissed.effects).toEqual([]);
         expect(entry(dismissed.state)?.lastError).toBeNull();
     });
+});
 
+describe("apply: our scan's failed and late starts", () => {
     test("a start that timed out and took effect later is still stopped, at the deadline and not before", () => {
         const late = run([seen(false), want(true, 0), reply(0, FAILED, 15000), seen(true, 15100)]);
         expect(late.effects).toEqual([START(0)]);
@@ -333,7 +337,7 @@ describe("apply: refusals and stops", () => {
         // our client may still be registered: the scan stays ours on the bar, with no countdown to show
         expect(display(refused.state, ON)).toEqual({ kind: "scanning", ours: true, secondsLeft: null });
         expect(entry(refused.state)?.lastError).toMatchObject({ call: "stop", error: ERROR, final: true });
-        expect(run([want(false, 30000)], refused.state).effects).toEqual([STOP(2)]);
+        expect(run([want(false, SCAN_DURATION_MS + 100)], refused.state).effects).toEqual([STOP(2)]);
 
         for (const outcome of [FAILED, NOT_READY]) {
             let step = run([want(false, 100), reply(1, outcome, 100)], RUNNING);
@@ -573,9 +577,9 @@ describe("apply: a privilege change swaps the client for the next intent", () =>
         expect(entry(swapped.state)).toEqual(entry(RUNNING));
         const ended = run([tick(SCAN_DURATION_MS)], swapped.state);
         expect(ended.effects).toEqual([STOP(1, 0)]);
-        const released = run([reply(1, OK, 30010), seen(false, 30020)], ended.state);
+        const released = run([reply(1, OK, SCAN_DURATION_MS + 10), seen(false, SCAN_DURATION_MS + 20)], ended.state);
         expect(entry(released.state)?.issuer).toBeNull();
-        const next = run([want(true, 31000)], released.state);
+        const next = run([want(true, SCAN_DURATION_MS + 1000)], released.state);
         expect(next.effects).toEqual([START(2, 1)]);
         expect(entry(next.state)?.issuer?.sender).toBe(1);
     });
@@ -611,7 +615,12 @@ describe("apply: Cockpit closed a client", () => {
         const closed = run([CLOSE(0, 100)], RUNNING);
         expect(closed.effects).toEqual([]);
         expect(closed.state.sender).toBe(1);
-        expect(entry(closed.state)).toMatchObject({ desired: true, issuer: null, deadline: 30000, starts: 0 });
+        expect(entry(closed.state)).toMatchObject({
+            desired: true,
+            issuer: null,
+            deadline: SCAN_DURATION_MS,
+            starts: 0,
+        });
         const fallen = run([seen(false, 200)], closed.state);
         expect(fallen.effects).toEqual([START(1, 1)]);
         expect(entry(fallen.state)?.issuer?.sender).toBe(1);
@@ -832,7 +841,7 @@ describe("apply: other scans, leaving, identity", () => {
 
         const joined = run([want(true, 0)], theirs.state);
         expect(joined.effects).toEqual([]);
-        expect(display(joined.state, ON)).toEqual({ kind: "scanning", ours: true, secondsLeft: 30 });
+        expect(display(joined.state, ON)).toEqual({ kind: "scanning", ours: true, secondsLeft: 300 });
 
         const left = run([want(false, 10)], joined.state);
         expect(left.effects).toEqual([]);
@@ -859,15 +868,33 @@ describe("apply: other scans, leaving, identity", () => {
 
     test("the display follows the rendered snapshot, not the reducer's last observation", () => {
         expect(display(RUNNING, OFF)).toEqual({ kind: "starting" });
-        expect(display(RUNNING, ON, 1000)).toMatchObject({ kind: "scanning", ours: true, secondsLeft: 29 });
+        expect(display(RUNNING, ON, 1000)).toMatchObject({ kind: "scanning", ours: true, secondsLeft: 299 });
     });
 });
 
-describe("secondsLeft", () => {
-    test("rounds up so the label never shows 0 s while time remains, and clamps after the deadline", () => {
-        expect(secondsLeft(30000, 0)).toBe(30);
-        expect(secondsLeft(30000, 29001)).toBe(1);
-        expect(secondsLeft(30000, 30000)).toBe(0);
-        expect(secondsLeft(30000, 31000)).toBe(0);
+describe("secondsLeft and the countdown", () => {
+    test("rounds up so the label never shows 0:00 while time remains, and clamps after the deadline", () => {
+        expect(secondsLeft(SCAN_DURATION_MS, 0)).toBe(300);
+        expect(secondsLeft(SCAN_DURATION_MS, SCAN_DURATION_MS - 999)).toBe(1);
+        expect(secondsLeft(SCAN_DURATION_MS, SCAN_DURATION_MS)).toBe(0);
+        expect(secondsLeft(SCAN_DURATION_MS, SCAN_DURATION_MS + 1000)).toBe(0);
+        // a fractional clock reading puts the difference a rounding hair past the whole length: capped, never 5:01,
+        // with the deadline still to be established and with one set
+        const fractional = 270000.3;
+        expect(secondsLeft(fractional + SCAN_DURATION_MS, fractional)).toBe(300);
+        const pending = run([seen(false), want(true, 0)]);
+        expect(display(pending.state, ON, fractional)).toEqual({ kind: "scanning", ours: true, secondsLeft: 300 });
+        const set = run([seen(true, fractional)], pending.state);
+        expect(display(set.state, ON, fractional)).toEqual({ kind: "scanning", ours: true, secondsLeft: 300 });
+    });
+
+    test.each([
+        [61, "1:01"],
+        [60, "1:00"],
+        [59, "0:59"],
+        [5, "0:05"],
+        [0, "0:00"],
+    ])("%i seconds read %s", (seconds, shown) => {
+        expect(minutesAndSeconds(seconds)).toBe(shown);
     });
 });

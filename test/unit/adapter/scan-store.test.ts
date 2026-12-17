@@ -9,6 +9,8 @@
 // at once, nothing goes through it again, and a surviving intent starts through a fresh client.
 import { expect, mock, test } from "bun:test";
 
+import { SCAN_DURATION_MS } from "../../../src/adapter/scan";
+
 // The store reaches the BlueZ client module through the effect runner; that module's import of Cockpit's superuser
 // would open an internal bus proxy at load time, and the page store would read the page's clock and events.
 mock.module("cockpit", () => ({
@@ -153,7 +155,7 @@ test("effects go through the client of their generation and are answered; the cl
     expect(h.registrations()).toBe(1);
     h.seen(true);
     expect(h.registrations()).toBe(1);
-    h.advance(30000);
+    h.advance(SCAN_DURATION_MS);
     expect(h.clients[0]?.calls).toEqual(["StartDiscovery", "StartDiscovery", "StopDiscovery"]);
     await h.settle();
     // the ok stop came before BlueZ's Discovering false: the entry settles for one more tick, then the clock stops
@@ -349,7 +351,7 @@ test("a swap moves the next intent to a new client; the running scan stops throu
     h.store.dispatch({ type: "client-swap", now: 100 });
     expect(h.clients.length).toBe(1);
     expect(h.clients[0]?.calls).toEqual(["StartDiscovery"]);
-    h.advance(30000);
+    h.advance(SCAN_DURATION_MS);
     expect(h.clients[0]?.calls).toEqual(["StartDiscovery", "StopDiscovery"]);
     expect(h.clients[0]?.closed).toBe(false);
     await h.settle();

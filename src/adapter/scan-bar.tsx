@@ -10,7 +10,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import type { ErrorDescription } from "../bluez/errors";
 import type { Adapter1, ObjectPath } from "../bluez/types";
 import { ErrorAlert } from "../ui/action-alert";
-import { type AdapterScan, type ScanDisplay, type ScanEvent, scanDisplay } from "./scan";
+import { type AdapterScan, minutesAndSeconds, type ScanDisplay, type ScanEvent, scanDisplay } from "./scan";
 import { pageScanStore } from "./scan-store";
 
 const _ = cockpit.gettext;
@@ -93,7 +93,7 @@ function ScanControls({ scan, powered }: { readonly scan: Scan; readonly powered
                     <>
                         <FlexItem>{_("Scanning")}</FlexItem>
                         <FlexItem data-testid="scan-countdown">
-                            {cockpit.format(_("$0 s left"), display.secondsLeft)}
+                            {cockpit.format(_("$0 left"), minutesAndSeconds(display.secondsLeft))}
                         </FlexItem>
                         <FlexItem>
                             <Button variant="secondary" onClick={scan.stop} data-action="stop-scan">
