@@ -6,7 +6,8 @@ to show a device in any state the page renders and to make one operation fail th
 
     org.bluez.Mock on /org/bluez                     what it does
     AddDeviceFull(sssa{sv} adapter, address, alias, properties) -> s   a Device1 with exactly the optional properties given;
-                                                     alias "" leaves no Name unless one is given; Alias is then the Name, else the dashed address
+                                                     alias "" leaves no Name unless one is given; Alias is then the Name, else the dashed address;
+                                                     Bonded follows Paired unless given, CablePairing false by default, as on every device here
     AddFixtureSet(s adapter) -> as                   the five devices the kind badge tells apart: speaker, LE keyboard, phone, watch, unknown
     AddBattery(sys device, percentage, source)       org.bluez.Battery1 on the device, or a new reading; "" leaves Source out
     RemoveBattery(s device)                          the Battery1 interface goes
@@ -78,6 +79,7 @@ DEVICE_TYPES: dict[str, Converter] = {
     "UUIDs": strings,
     "Paired": dbus.Boolean,
     "Bonded": dbus.Boolean,
+    "CablePairing": dbus.Boolean,
     "Connected": dbus.Boolean,
     "Trusted": dbus.Boolean,
     "Blocked": dbus.Boolean,
@@ -276,6 +278,21 @@ def note_lifetime(device: DBusMockObject) -> None:
         device.temporary = False
 
 
+def bonding_properties(props: Properties) -> Properties:
+    """Bonded and CablePairing where a device lacks them.
+
+    bluetoothd shows both on every device; a paired device counts as bonded unless said otherwise.
+    """
+
+    added: Properties = {}
+    if "Bonded" not in props:
+        added["Bonded"] = dbus.Boolean(bool(props["Paired"]))
+    if "CablePairing" not in props:
+        added["CablePairing"] = dbus.Boolean(False)
+
+    return added
+
+
 def publish(obj: DBusMockObject, iface: str, changed: Properties, invalidated: Iterable[str] = ()) -> None:
     """Store the changes and signal them once. dbusmock's UpdateProperties cannot name invalidated properties."""
 
@@ -327,6 +344,8 @@ def add_device_full(
     _manager: DBusMockObject, adapter_name: str, address: str, alias: str, properties: Properties
 ) -> str:
     values = {str(name): typed(DEVICE_TYPES, DEVICE_IFACE, name, value) for name, value in properties.items()}
+    if "Paired" in values and "Bonded" not in values:
+        values["Bonded"] = dbus.Boolean(bool(values["Paired"]))
     invalidated = [name for name in TEMPLATE_EXTRAS if name not in values]
 
     # The live AddDevice, so a later harness file's hook on it covers this device too.
@@ -651,6 +670,7 @@ def hook(obj: DBusMockObject) -> None:
     if DEVICE_IFACE in obj.props:
         obj.temporary = True
         obj.nearby = False
+        publish(obj, DEVICE_IFACE, bonding_properties(obj.props[DEVICE_IFACE]))
         replace_code(obj, DEVICE_IFACE, "Connect", connect)
         replace_code(obj, DEVICE_IFACE, "Disconnect", disconnect)
 
@@ -726,6 +746,20 @@ def wrap_root_methods(root_obj: DBusMockObject) -> None:
             remove(device)
         remove_adapter_with_devices_template(manager, adapter_name)
 
+    pair_device_template = root_obj.methods[BLUEZ_MOCK_IFACE]["PairDevice"][3]
+
+    @dbus.service.method(BLUEZ_MOCK_IFACE, in_signature="ss", out_signature="")
+    def pair_device(obj: DBusMockObject, adapter_name: str, address: str) -> None:
+        pair_device_template(obj, adapter_name, address)
+        device = device_of(adapter_name, address)
+        if not device.props[DEVICE_IFACE]["Bonded"]:
+            publish(device, DEVICE_IFACE, {"Bonded": dbus.Boolean(True)})
+
+    # A completed pairing stores keys, and bluetoothd sets Bonded as they arrive (adapter.c's new_link_key_callback and
+    # new_long_term_key_callback, through device.c's device_set_bonded, which returns early once bonded). The template's
+    # Pair reaches PairDevice through the class attribute dbusmock set, a bus caller through the table: both get it.
+    type(root_obj).PairDevice = pair_device
+    replace_method(root_obj, BLUEZ_MOCK_IFACE, "PairDevice", pair_device)
     replace_method(root_obj, BLUEZ_MOCK_IFACE, "AddAdapter", add_adapter)
     replace_method(root_obj, BLUEZ_MOCK_IFACE, "AddDevice", add_device)
     replace_method(root_obj, BLUEZ_MOCK_IFACE, "RemoveAdapterWithDevices", remove_adapter_with_devices)

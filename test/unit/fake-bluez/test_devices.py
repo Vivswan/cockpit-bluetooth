@@ -968,6 +968,50 @@ class FakeBluezDevices(DBusTestCase):
             (False, False),
         )
 
+    def test_every_device_carries_bonded_and_cable_pairing_and_a_pairing_bonds(self) -> None:
+        """BlueZ 5.85 recorded: a found device always shows Bonded and CablePairing; the fake's pairing keeps Paired through a disconnect only as bonded."""
+
+        # the template's own AddDevice knows neither property; the hook adds them and says so
+        example = str(self.root.AddDevice(ADAPTER, FIRST, "Template one"))
+        changed = self.signals.wait(
+            "PropertiesChanged", example, lambda args: args[0] == DEVICE_IFACE and "CablePairing" in args[1]
+        )
+        self.assertEqual(
+            {str(name): bool(value) for name, value in changed[1].items()}, {"Bonded": False, "CablePairing": False}
+        )
+
+        bare = self.add(SECOND, "Bare one", {})
+        paired = self.add(THIRD, "Paired one", {"Paired": True})
+        unbonded = self.add("AA:BB:CC:DD:EE:14", "Unbonded one", {"Paired": True, "Bonded": False})
+        cabled = self.add("AA:BB:CC:DD:EE:15", "Cabled one", {"Paired": True, "CablePairing": True})
+        bonding = {
+            path: (
+                bool(self.props(path)["Paired"]),
+                bool(self.props(path)["Bonded"]),
+                bool(self.props(path)["CablePairing"]),
+            )
+            for path in (example, bare, paired, unbonded, cabled)
+        }
+        self.assertEqual(
+            bonding,
+            {
+                example: (False, False, False),
+                bare: (False, False, False),
+                paired: (True, True, False),
+                unbonded: (True, False, False),
+                cabled: (True, True, True),
+            },
+        )
+
+        # the template's Pair and the mock's PairDevice bond the device, so a disconnect keeps the pairing
+        self.interface(bare, DEVICE_IFACE).Pair()
+        self.root.PairDevice(ADAPTER, FIRST)
+        for path in (bare, example):
+            self.root.ConnectDevice(ADAPTER, str(self.props(path)["Address"]))
+            self.interface(path, DEVICE_IFACE).Disconnect()
+        after = {path: (bool(self.props(path)["Paired"]), bool(self.props(path)["Bonded"])) for path in (bare, example)}
+        self.assertEqual(after, {bare: (True, True), example: (True, True)})
+
     def test_discoverable_goes_with_the_power_under_a_timeout_and_stays_without_one(self) -> None:
         """BlueZ 5.85 recorded: under a timeout, Discoverable is false after power off and still false after power on."""
 

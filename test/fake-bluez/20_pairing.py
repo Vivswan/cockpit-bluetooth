@@ -8,7 +8,7 @@ to drive the page's pairing agent the way bluetoothd would:
     ArmNextPair(sss device, prompt, value) the next Pair on the device asks the agent that prompt, then pairs or fails as the agent answered;
                                            for RequestPinCode a non-empty value is the PIN that pairs, any other answer fails the Pair;
                                            a Display* prompt is shown and the Pair then waits for FinishPair or CancelPairing
-    MarkPaired(s device)                   Device1.Paired turns true on a device whose Pair waits, as it does once the bond is stored
+    MarkPaired(s device)                   Device1.Paired and Bonded turn true on a device whose Pair waits, as they do once the bond is stored
     FinishPair(s device)                   the waiting Pair on the device ends as paired
     FailNextPair(ss device, error_name)    the next Pair on the device fails with that org.bluez.Error.* name
     Simulate<Agent1 method>(...)           calls that Agent1 method on the default agent, as an incoming request would
@@ -566,11 +566,11 @@ def install(bluez: DBusMockObject, objects: dict[str, DBusMockObject]) -> None:
         return path, held
 
     def mark_paired(_manager: DBusMockObject, device_path: str) -> None:
-        """The bond is stored while the Pair still runs: the property turns true; the Pair remembers it was marked."""
+        """The bond is stored while the Pair still runs: Paired and Bonded turn true; the Pair remembers it was marked."""
 
         path, held = waiting_pair(device_path)
         held["marked"] = True
-        objects[path].UpdateProperties(device_iface, {"Paired": dbus.Boolean(True)})
+        objects[path].UpdateProperties(device_iface, {"Paired": dbus.Boolean(True), "Bonded": dbus.Boolean(True)})
 
     def finish_pair(_manager: DBusMockObject, device_path: str) -> None:
         path, held = waiting_pair(device_path)

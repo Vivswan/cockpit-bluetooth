@@ -27,6 +27,7 @@ from pathlib import Path
 
 try:
     import dbus
+    import dbus.mainloop.glib
     import gi
     from dbusmock import DBusTestCase
 
@@ -238,6 +239,7 @@ class FakeBluezPairing(DBusTestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
         cls.start_system_bus()
         cls.dbus_con = cls.get_dbus(system_bus=True)
 
@@ -311,9 +313,12 @@ class FakeBluezPairing(DBusTestCase):
         return int(self.properties.Get(MOCK_IFACE, "OwnerChangesSeen"))
 
     def paired(self, letter: str) -> bool:
+        return self.flag(letter, "Paired")
+
+    def flag(self, letter: str, name: str) -> bool:
         device = self.dbus_con.get_object("org.bluez", self.path(letter))
 
-        return bool(dbus.Interface(device, dbus.PROPERTIES_IFACE).Get(DEVICE_IFACE, "Paired"))
+        return bool(dbus.Interface(device, dbus.PROPERTIES_IFACE).Get(DEVICE_IFACE, name))
 
     def remove_device(self, letter: str) -> None:
         self.remove_device_at(ADAPTER, self.path(letter))
@@ -496,15 +501,44 @@ class FakeBluezPairing(DBusTestCase):
         self.wait_last_reply("DisplayPasskey:ok")
         self.assertFalse(self.paired("D"))
 
+        bonded_changes: list[bool] = []
+
+        def on_changed(_iface: str, changed: dict, _invalidated: list, path: str | None = None) -> None:
+            if path == self.path("D") and "Bonded" in changed:
+                bonded_changes.append(bool(changed["Bonded"]))
+
+        watch = self.dbus_con.add_signal_receiver(
+            on_changed, signal_name="PropertiesChanged", dbus_interface=dbus.PROPERTIES_IFACE, path_keyword="path"
+        )
+        self.addCleanup(watch.remove)
         self.mock.MarkPaired(self.path("D"))
         self.assertEqual(self.a.next("paired"), {"type": "paired", "id": "p1", "device": self.path("D")})
-        self.assertTrue(self.paired("D"))
+        self.assertEqual((self.paired("D"), self.flag("D", "Bonded")), (True, True))
+        # the bond is stored, so a disconnect while the Pair still waits keeps the pairing
+        self.root.ConnectDevice(ADAPTER, ADDRESSES["D"])
+        dbus.Interface(self.dbus_con.get_object("org.bluez", self.path("D")), DEVICE_IFACE).Disconnect()
+        self.assertEqual((self.paired("D"), self.flag("D", "Bonded")), (True, True))
         self.a.send({"type": "cancel", "id": "c1", "device": self.path("D")})
         self.assertEqual(self.a.next("error")["name"], "org.bluez.Error.AlreadyExists")
 
         self.mock.FinishPair(self.path("D"))
         self.assertEqual(self.a.next("request-cancelled")["req"], request["req"])
         self.assertEqual(self.a.next("result")["id"], "p1")
+        # the bond MarkPaired stored is the one notification; FinishPair's pairing publishes no second Bonded. Signals
+        # from one connection arrive in order, so an RSSI change sent after FinishPair bounds what FinishPair sent.
+        rssi_changes: list[int] = []
+        marker = self.dbus_con.add_signal_receiver(
+            lambda _iface, changed, _invalidated: (
+                rssi_changes.append(int(changed["RSSI"])) if "RSSI" in changed else None
+            ),
+            signal_name="PropertiesChanged",
+            dbus_interface=dbus.PROPERTIES_IFACE,
+            path=self.path("D"),
+        )
+        self.addCleanup(marker.remove)
+        self.mock.SetRSSI(self.path("D"), -50)
+        self.pump_until(lambda: rssi_changes == [-50], "the RSSI marker after FinishPair")
+        self.assertEqual(bonded_changes, [True])
         self.assertEqual(self.agent_calls(), [f"DisplayPasskey {self.a.name} {self.path('D')}"])
         self.assertEqual(self.method_calls(self.path("D"), "CancelPairing"), 0)
         self.assertEqual(self.method_calls(self.path("D"), "Pair"), 1)
