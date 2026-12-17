@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import fc from "fast-check";
 
-import { deviceName } from "../../../../src/bluez/decode/alias";
+import { deviceName, shownName } from "../../../../src/bluez/decode/alias";
 import { fuzz } from "../../fuzz";
 
 const property = fuzz(import.meta.path);
@@ -25,6 +25,16 @@ describe("deviceName", () => {
 
     test("an alias that merely looks like another address is a name", () => {
         expect(deviceName({ Alias: "00-11-22-33-44-99", Address: "00:11:22:33:44:05" })).toBe("00-11-22-33-44-99");
+    });
+});
+
+describe("shownName", () => {
+    test.each([
+        ["a named device reads by its alias", "Test phone", "00:11:22:33:44:03", "Test phone"],
+        ["the dashed fallback reads as the address with colons", "00-11-22-33-44-05", "00:11:22:33:44:05", "00:11:22:33:44:05"],
+        ["a read with no alias at all reads as the address too", "", "00:11:22:33:44:05", "00:11:22:33:44:05"],
+    ])("%s", (_name, alias, address, shown) => {
+        expect(shownName({ Alias: alias, Address: address })).toBe(shown);
     });
 });
 

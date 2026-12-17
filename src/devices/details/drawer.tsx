@@ -30,13 +30,14 @@ import cockpit from "cockpit";
 import { type JSX, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { type Bluez, DEVICE_IFACE, useBluez } from "../../bluez/client";
+import { shownName } from "../../bluez/decode/alias";
 import type { ErrorDescription } from "../../bluez/errors";
 import type { Battery1, Device1, ObjectPath } from "../../bluez/types";
 import { type Action, ActionAlert, ErrorAlert, useAction } from "../../ui/action-alert";
 import { RowMenu } from "../../ui/row-menu";
 import { TruncatedText } from "../../ui/truncated-text";
 import { keepFocus } from "../focus";
-import { shownName } from "../row-state";
+
 import { detailRows, type ProfileMethod, profileOutcome, profiles, type Service, services } from "./model";
 
 const _ = cockpit.gettext;

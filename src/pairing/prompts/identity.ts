@@ -1,6 +1,8 @@
 // Who a device and its adapter are, read once through org.freedesktop.DBus.Properties.GetAll when a prompt opens.
 // A Cockpit D-Bus call keeps variants as {t, v}, so every property is unwrapped here and nowhere else.
 
+import { shownName } from "../../bluez/decode/alias";
+
 const DEVICE_IFACE = "org.bluez.Device1";
 const ADAPTER_IFACE = "org.bluez.Adapter1";
 const PROPERTIES_IFACE = "org.freedesktop.DBus.Properties";
@@ -41,17 +43,20 @@ async function getAll(call: DBusCall, path: string, iface: string): Promise<Reco
 /**
  * Read the device's alias and address and its adapter's alias and address.
  *
- * @returns the identity; when the read fails, the object path stands in for the alias and the rest is empty
+ * @returns the identity, the alias as the page shows it (a device BlueZ named by its address is called by the
+ *   address with colons, as its row is); when the read fails, the object path stands in for the alias and the rest
+ *   is empty
  */
 export async function readIdentity(call: DBusCall, device: string): Promise<DeviceIdentity> {
     try {
         const deviceProps = await getAll(call, device, DEVICE_IFACE);
         const adapterPath = text(deviceProps, "Adapter");
         const adapterProps = adapterPath === "" ? {} : await getAll(call, adapterPath, ADAPTER_IFACE);
+        const address = text(deviceProps, "Address");
 
         return {
-            alias: text(deviceProps, "Alias") || text(deviceProps, "Address") || device,
-            address: text(deviceProps, "Address"),
+            alias: shownName({ Alias: text(deviceProps, "Alias"), Address: address }) || device,
+            address,
             adapterAlias: text(adapterProps, "Alias"),
             adapterAddress: text(adapterProps, "Address"),
         };

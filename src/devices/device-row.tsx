@@ -13,6 +13,7 @@ import { type Dialogs, useDialogs } from "dialogs";
 import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 
 import { ADAPTER_IFACE, type Bluez, DEVICE_IFACE } from "../bluez/client";
+import { shownName } from "../bluez/decode/alias";
 import { deviceKind } from "../bluez/decode/kind";
 import type { Battery1, Device1, ObjectPath } from "../bluez/types";
 import { ErrorAlert } from "../ui/action-alert";
@@ -23,7 +24,7 @@ import { TruncatedText } from "../ui/truncated-text";
 import type { DeviceActionState, DeviceActions } from "./device-actions";
 import { focusReturns, keepFocus } from "./focus";
 import { KindBadge } from "./kind-badge";
-import { type MainAction, mainAction, type RowContext, shownName, type StatusWords, statusWords } from "./row-state";
+import { type MainAction, mainAction, type RowContext, type StatusWords, statusWords } from "./row-state";
 
 const _ = cockpit.gettext;
 const CONNECTION_TIMEOUT_MS = 60000;

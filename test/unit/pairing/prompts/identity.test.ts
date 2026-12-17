@@ -60,6 +60,19 @@ describe("readIdentity", () => {
         });
     });
 
+    test("a device BlueZ named by its dashed address is called by the address with colons, as its row is", async () => {
+        const dashed: DBusCall = async (path) => [
+            path === DEVICE ? boxed({ Alias: ["s", "00-11-22-33-44-03"], Address: ["s", "00:11:22:33:44:03"] }) : {},
+        ];
+
+        await expect(readIdentity(dashed, DEVICE)).resolves.toEqual({
+            alias: "00:11:22:33:44:03",
+            address: "00:11:22:33:44:03",
+            adapterAlias: "",
+            adapterAddress: "",
+        });
+    });
+
     test("a GetAll that answers with no properties at all names the device by its path, nothing else", async () => {
         const empty: DBusCall = async () => [{}];
 

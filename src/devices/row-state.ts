@@ -1,13 +1,10 @@
 // What one device row says and offers, from the device's properties and the page's own state.
-//   shown name: the alias, else the address; BlueZ's dashed fallback alias is no name (the filter's unnamed rule),
-//   a colon-form alias is a name a user chose
 //   main action, first match: adapter off -> Details; pairing here -> Cancel pairing (Details once the device is
 //   bonded and the pairing only finishes, or once a cancel is on its way or done); Blocked -> Unblock;
 //   Connected -> Disconnect; Paired -> Connect; else Pair
 
 import cockpit from "cockpit";
 
-import { deviceName } from "../bluez/decode/alias";
 import type { Device1 } from "../bluez/types";
 
 const _ = cockpit.gettext;
@@ -47,11 +44,6 @@ function pairingWords(context: Pick<RowContext, "pairingFinishing" | "pairingCan
     if (context.pairingCancelling === true) return _("Cancelling...");
 
     return _("Pairing...");
-}
-
-/** The name a device's row, its details title and the row's dialogs and alerts show: the alias, else the address. */
-export function shownName(device: Pick<Device1, "Alias" | "Address">): string {
-    return deviceName(device) ?? device.Address;
 }
 
 /** The first matching main action in the design's order. */
