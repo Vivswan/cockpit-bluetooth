@@ -1,12 +1,15 @@
 // What drifts silently. Which rows appear is a presence rule no BlueZ property states. The rows are where the
-// decoders' identifiers become words. Connect is offered only for the services BlueZ connects one at a time. Three
+// decoders' words are shown, translated. Connect is offered only for the services BlueZ connects one at a time. Three
 // BlueZ versions spell "nothing serves this service" differently, and all read as one plain answer.
 import { describe, expect, mock, test } from "bun:test";
 
 import type { Device1, ObjectPath } from "../../../../src/bluez/types";
 import type { ProfileOutcome } from "../../../../src/devices/details/model";
+import { format } from "../../cockpit-format";
 
-mock.module("cockpit", () => ({ default: { gettext: (text: string) => text, message: (problem: string) => problem } }));
+mock.module("cockpit", () => ({
+    default: { gettext: (text: string) => text, format, message: (problem: string) => problem },
+}));
 
 const { detailRows, profileOutcome, profiles, services } = await import("../../../../src/devices/details/model");
 
@@ -49,7 +52,7 @@ describe("detailRows", () => {
             { term: "Address", value: "00:11:22:33:44:01", monospace: true },
             { term: "Address type", value: "Public" },
             { term: "Type", value: "Phone" },
-            { term: "Class", value: "phone, smartphone (networking, capturing, object transfer, telephony)" },
+            { term: "Class", value: "Phone, smartphone (networking, capturing, object transfer, telephony)" },
             { term: "Vendor and product", value: "Broadcom (000f:1200, Bluetooth SIG)" },
             { term: "Battery", value: "80% (HFP 1.7)" },
             { term: "Signal strength", value: "-79 dBm" },
@@ -62,20 +65,31 @@ describe("detailRows", () => {
             { term: "Address", value: "00:11:22:33:44:02", monospace: true },
             { term: "Address type", value: "Random" },
             { term: "Type", value: "Input device" },
-            { term: "Appearance", value: "hid, keyboard" },
+            { term: "Appearance", value: "HID, keyboard" },
             { term: "Vendor and product", value: "1d6b:0246 (USB)" },
         ]);
     });
 
     test.each([
-        ["keyboard and pointing combo", 0x0005c0, "peripheral, keyboard, pointing"],
-        ["gamepad", 0x000508, "peripheral, gamepad"],
-        ["uncategorized major keeps its raw minor", 0x001f04, "uncategorized, minor 1"],
-        ["loudspeaker with its service bits", 0x240414, "audio video, loudspeaker (rendering, audio)"],
+        ["keyboard and pointing combo", 0x0005c0, "Peripheral, keyboard, pointing"],
+        ["gamepad", 0x000508, "Peripheral, gamepad"],
+        ["uncategorized major keeps its raw minor", 0x001f04, "Uncategorized, minor 1"],
+        ["loudspeaker with its service bits", 0x240414, "Audio video, loudspeaker (rendering, audio)"],
+        ["LAN access point, an acronym the SIG spells in capitals", 0x000300, "LAN"],
     ])("class row for a %s", (_name, cod, expected) => {
         const rows = detailRows({ ...LE_KEYBOARD, Class: cod }, undefined);
 
         expect(rows.find((row) => row.term === "Class")?.value).toBe(expected);
+    });
+
+    test.each([
+        ["HVAC", 0x0600, "HVAC"],
+        ["AV equipment", 0x09c0, "AV equipment"],
+        ["generic watch", 0x00c0, "Watch"],
+    ] as const)("the appearance row reads the category's word: %s", (_name, appearance, expected) => {
+        const rows = detailRows({ ...LE_KEYBOARD, Appearance: appearance }, undefined);
+
+        expect(rows.find((row) => row.term === "Appearance")?.value).toBe(expected);
     });
 
     test("a battery without a source, and a class of zero, are a bare percentage and no class row", () => {

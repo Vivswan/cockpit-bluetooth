@@ -1,11 +1,11 @@
 // What the details drawer shows about one device, computed from its Device1 and Battery1 records, and what a
 // profile call's failure means for that one service: pure, so both are unit-tested here and drawer.tsx only renders.
-// The decoders' identifiers (the SIG's names) show as words in English; the terms and the kind labels are translated.
+// The decoders carry the words the page shows for their names; the rows translate them beside the terms and kind labels.
 
 import cockpit from "cockpit";
 
-import { decodeAppearance } from "../../bluez/decode/appearance";
-import { type DeviceClass, decodeClass } from "../../bluez/decode/class";
+import { categoryWord, decodeAppearance, hidWord } from "../../bluez/decode/appearance";
+import { type DeviceClass, decodeClass, deviceWord, majorWord, minorWord, serviceWord } from "../../bluez/decode/class";
 import { companyName } from "../../bluez/decode/companies";
 import { type DeviceKind, deviceKind } from "../../bluez/decode/kind";
 import { normalizeUuid, uuidName } from "../../bluez/decode/uuids";
@@ -106,25 +106,20 @@ export type ProfileOutcome =
     | { readonly kind: "already-down" }
     | { readonly kind: "unavailable"; readonly answer: ErrorDescription };
 
-/** The SIG's identifier as words: "audio-video" reads "audio video". */
-function words(identifier: string): string {
-    return identifier.replaceAll("-", " ");
-}
-
 function classValue(cls: DeviceClass): string {
-    const parts = [words(cls.major)];
+    const parts = [_(majorWord(cls.major))];
 
     if (cls.major === "peripheral") {
-        if (cls.keyboard) parts.push("keyboard");
-        if (cls.pointing) parts.push("pointing");
-        if (cls.device !== null) parts.push(words(cls.device));
+        if (cls.keyboard) parts.push(_("keyboard"));
+        if (cls.pointing) parts.push(_("pointing"));
+        if (cls.device !== null) parts.push(_(deviceWord(cls.device)));
     } else if (typeof cls.minor === "string") {
-        parts.push(words(cls.minor));
+        parts.push(_(minorWord(cls.minor)));
     } else if (typeof cls.minor === "number" && cls.minor !== 0) {
-        parts.push(`minor ${cls.minor}`);
+        parts.push(cockpit.format(_("minor $0"), cls.minor));
     }
 
-    const services = cls.services.map(words).join(", ");
+    const services = cls.services.map((service) => _(serviceWord(service))).join(", ");
 
     return services === "" ? parts.join(", ") : `${parts.join(", ")} (${services})`;
 }
@@ -138,10 +133,10 @@ function appearanceValue(value: number): string | null {
     }
 
     if (appearance.category === "hid" && appearance.hid !== null) {
-        return `${words(appearance.category)}, ${words(appearance.hid)}`;
+        return `${_(categoryWord(appearance.category))}, ${_(hidWord(appearance.hid))}`;
     }
 
-    return words(appearance.category);
+    return _(categoryWord(appearance.category));
 }
 
 /**
