@@ -47,6 +47,18 @@ const PHONE_WIDTH = { width: 375, height: 800 };
 
 test.describe.configure({ mode: "serial" });
 
+// A timed notice can disappear during the next row's indexed control walk. Each row starts without pairing
+// notices, and a notice that stays fails the check. Before the first row the page is not open, so there is nothing
+// to close.
+test.beforeEach(async ({ page }) => {
+    const frame = pageFrame(page);
+    if ((await frame.locator("#app").count()) === 0) return;
+    const notices = frame.getByTestId("pairing-notice");
+    await notices.getByRole("button", { name: /^Close / }).evaluateAll((buttons) => {
+        for (const button of buttons) (button as HTMLElement).click();
+    });
+    await expect(notices).toHaveCount(0);
+});
 /** The shared axe check over the page frame, then this spec's own: every exposed control has an accessible name. */
 async function expectAccessibleAndNamed(page: Page): Promise<void> {
     await expectAccessible(page);
