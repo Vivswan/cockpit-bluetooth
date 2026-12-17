@@ -1,4 +1,6 @@
-# Runs this repository's release acceptance tests: the NixOS VM test and the sandboxed Nix build of the page. The managed
+# Runs this repository's release acceptance tests: the NixOS VM test and the sandboxed Nix build of the page. The VM test's
+# log reaches the vm-test artifact red or green, and its per-spec table the step summary whenever the run printed one;
+# the reports under result/e2e and the recording under result/contract come with a green build alone. The managed
 # ci.yml calls it on the release PR and on a dispatch, where all-green blocks on it; the nightly starter calls it on the
 # schedule (docs/all-green.md, "The release-gate hook"). A dispatch of this file alone runs it on any branch.
 #
@@ -47,8 +49,27 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ secrets.REPO_PLATFORM_TOKEN || github.token }}
+      # bash with pipefail: the build's status survives the tee that keeps the log for the summary and the artifact.
       - name: Run the NixOS VM test
-        run: nix build .#checks.x86_64-linux.vm --print-build-logs
+        shell: bash
+        run: nix build .#checks.x86_64-linux.vm --print-build-logs 2>&1 | tee vm-test.log
+      # The test script prints the table between these markers (test/harness/nixos-vm/test.nix); nix prefixes each build
+      # log line with the derivation's name, which the second sed strips. bash with pipefail: a missing log fails the step.
+      - name: Put the per-spec table in the step summary
+        if: always()
+        shell: bash
+        run: sed -n '/<!-- e2e-summary -->/,/<!-- \/e2e-summary -->/p' vm-test.log | sed 's/^[^>]*> //' >> "$GITHUB_STEP_SUMMARY"
+      # result/ exists on a green build alone: the JSON report per run and summary.md under e2e, the contract recording
+      # under contract once the test records one; the log is there either way, and a missing path is no failure.
+      - name: Keep the log, the reports and the recording
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-test
+          path: |
+            vm-test.log
+            result/e2e
+            result/contract
 
   # The sandboxed build is the purity proof a local build cannot give: nothing outside the flake's inputs reaches the page.
   nix-package:
