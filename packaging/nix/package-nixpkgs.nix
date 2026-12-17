@@ -1,4 +1,4 @@
-# The release fills version and the src hash.
+# release-please bumps the version default with each release; the src hash is filled when the nixpkgs PR is prepared.
 {
   lib,
   stdenv,
@@ -11,7 +11,7 @@
   bluez,
   util-linux,
   nix-update-script,
-  version ? "0.0.0",
+  version ? "0.0.0", # x-release-please-version
   packageSrc ? null,
   cockpitCommit ? "755d9b71e39fdfafa50e6535efe349740dfc5974",
   cockpitLibHash ? "sha256-s+PSjgIz4vMt7tI6mi/p42xnJKi36MC8B90rVmPev8E=",

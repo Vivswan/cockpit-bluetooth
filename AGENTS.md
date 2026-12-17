@@ -38,6 +38,7 @@ Cockpit Bluetooth: Manage Bluetooth from Cockpit: scan, pair, trust, connect, bl
 - `bun run check`: the static gates; the pre-commit hook runs the same gates on the staged tree.
 - `bun run e2e`: the browser suite, one harness container per `test/e2e/*.spec.ts` (`HARNESS_IMAGE`: ubuntu, debian, fedora).
 - `make devel-install`: symlinks `dist/` into `~/.local/share/cockpit/bluetooth` for a local Cockpit.
+- Commit types: `feat` and `fix` are for what a user of the page or the packages sees; the harness, the fakes, the dev panel and the CI tooling take `test`, `build`, `ci` or `chore`, which release-please keeps out of the changelog.
 
 Decisions a reader would otherwise reverse:
 
