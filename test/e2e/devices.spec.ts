@@ -5,6 +5,7 @@ import type { FrameLocator, Locator } from "@playwright/test";
 import {
     addDevice,
     atViewport,
+    devicePath,
     expect,
     expectAccessible,
     expectNoHorizontalScroll,
@@ -16,7 +17,6 @@ import {
 } from "./fixtures";
 
 const ADAPTER = "hci0";
-const ADAPTER_PATH = "/org/bluez/hci0";
 const DEVICE_IFACE = "org.bluez.Device1";
 // AddFixtureSet's devices, by what they are to the page
 const SPEAKER = "AA:BB:CC:DD:EE:01";
@@ -43,10 +43,6 @@ skipOnReal("the fixture set is the fake's");
 test.beforeAll(async ({ sharedPage }) => {
     await sharedPage.goto("/bluetooth");
 });
-
-function devicePath(address: string): string {
-    return `${ADAPTER_PATH}/dev_${address.replaceAll(":", "_")}`;
-}
 
 /** The row of the device at `address`. */
 function row(frame: FrameLocator, address: string): Locator {

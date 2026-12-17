@@ -10,7 +10,7 @@ import { readFileSync, readlinkSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import * as v from "valibot";
 import type { Peer } from "../harness/nixos-vm/knobs";
-import { expect, expectAccessible, lane, pageFrame, skipOnReal, test, toggleOf } from "./fixtures";
+import { answerHere, anyPairingDialog, deviceRow, devicePath, expect, expectAccessible, lane, pageFrame, pairingDialog, skipOnReal, test, toggleOf } from "./fixtures";
 
 const ROOT = "/";
 const MANAGER = "/org/bluez";
@@ -130,22 +130,6 @@ function killHelper(): void {
     }
 }
 
-function devicePath(address: string): string {
-    return `/org/bluez/${ADAPTER}/dev_${address.replaceAll(":", "_")}`;
-}
-
-function row(page: Page, address: string): Locator {
-    return pageFrame(page).locator(`[data-testid="device-row"][data-address="${address}"]`);
-}
-
-function dialog(page: Page, kind: string): Locator {
-    return pageFrame(page).locator(`[data-testid="pairing-dialog"][data-kind="${kind}"]`);
-}
-
-function anyDialog(page: Page): Locator {
-    return pageFrame(page).locator('[data-testid="pairing-dialog"]');
-}
-
 function notices(page: Page, variant: string): Locator {
     return pageFrame(page).locator(`[data-testid="pairing-notice"][data-variant="${variant}"]`);
 }
@@ -156,10 +140,6 @@ function notice(page: Page, variant: string, text: string): Locator {
 
 function progress(page: Page, address: string): Locator {
     return pageFrame(page).locator(`[data-testid="pairing-progress"][data-device="${devicePath(address)}"]`);
-}
-
-function answerHere(page: Page): Locator {
-    return pageFrame(page).getByTestId("answer-here");
 }
 
 /** A danger notice stays until closed; closed here, it does not cover the adapter card for the next case. */
@@ -221,9 +201,9 @@ test("our Pair registers the agent for its duration, asks to confirm the passkey
     skipOnReal("armed prompts and dbusmock's call counts are the fake's");
     mock.harness("ArmNextPair", "sss", devicePath(PHONE.address), "RequestConfirmation", "42817");
 
-    await row(page, PHONE.address).locator('[data-action="pair"]').click();
+    await deviceRow(page, PHONE.address).locator('[data-action="pair"]').click();
 
-    const confirm = dialog(page, "confirm");
+    const confirm = pairingDialog(page, "confirm");
     await expect(confirm).toBeVisible();
     await expect(confirm.getByTestId("pairing-code")).toContainText("042 817");
     await expect(confirm).toContainText(PHONE.alias);
@@ -234,7 +214,7 @@ test("our Pair registers the agent for its duration, asks to confirm the passkey
     expect(calls(mock, MANAGER, "UnregisterAgent")).toBe(0);
     await confirm.locator('[data-action="confirm"]').click();
 
-    await expect(row(page, PHONE.address)).toHaveAttribute("data-paired", "true");
+    await expect(deviceRow(page, PHONE.address)).toHaveAttribute("data-paired", "true");
     await expect(notice(page, "success", `${PHONE.alias} paired.`)).toBeVisible();
     expect(lastAgentReply(mock)).toBe('s "RequestConfirmation:ok"');
     await expect.poll(() => calls(mock, MANAGER, "UnregisterAgent")).toBe(1);
@@ -245,12 +225,12 @@ test("Reject answers Rejected and the page says the request was rejected", async
     skipOnReal("armed prompts are the fake's");
     mock.harness("ArmNextPair", "sss", devicePath(KEYBOARD.address), "RequestConfirmation", "42817");
 
-    await row(page, KEYBOARD.address).locator('[data-action="pair"]').click();
-    await dialog(page, "confirm").locator('[data-action="reject"]').click();
+    await deviceRow(page, KEYBOARD.address).locator('[data-action="pair"]').click();
+    await pairingDialog(page, "confirm").locator('[data-action="reject"]').click();
 
     const rejected = notice(page, "danger", "The pairing request was rejected.");
     await expect(rejected).toBeVisible();
-    await expect(row(page, KEYBOARD.address)).toHaveAttribute("data-paired", "false");
+    await expect(deviceRow(page, KEYBOARD.address)).toHaveAttribute("data-paired", "false");
     expect(lastAgentReply(mock)).toBe('s "RequestConfirmation:org.bluez.Error.Rejected"');
     await close(rejected);
 });
@@ -259,12 +239,12 @@ test("Enter PIN sends the PIN as typed, zeros included", async ({ page, mock }) 
     skipOnReal("armed prompts are the fake's");
     mock.harness("ArmNextPair", "sss", devicePath(KEYBOARD.address), "RequestPinCode", "");
 
-    await row(page, KEYBOARD.address).locator('[data-action="pair"]').click();
-    const prompt = dialog(page, "request-pin");
+    await deviceRow(page, KEYBOARD.address).locator('[data-action="pair"]').click();
+    const prompt = pairingDialog(page, "request-pin");
     await prompt.locator("#pairing-dialog-input").fill("0042");
     await prompt.locator('[data-action="submit"]').click();
 
-    await expect(row(page, KEYBOARD.address)).toHaveAttribute("data-paired", "true");
+    await expect(deviceRow(page, KEYBOARD.address)).toHaveAttribute("data-paired", "true");
     expect(lastAgentReply(mock)).toBe('s "RequestPinCode:0042"');
 });
 
@@ -272,18 +252,18 @@ test("Cancel on our own prompt sends CancelPairing once and ends quietly", async
     skipOnReal("armed prompts and dbusmock's call counts are the fake's");
     mock.harness("ArmNextPair", "sss", devicePath(SPEAKER.address), "RequestPasskey", "");
 
-    await row(page, SPEAKER.address).locator('[data-action="pair"]').click();
-    const prompt = dialog(page, "request-passkey");
+    await deviceRow(page, SPEAKER.address).locator('[data-action="pair"]').click();
+    const prompt = pairingDialog(page, "request-passkey");
     await expect(prompt).toBeVisible();
     // the prompt's backdrop covers the row and the toasts; the prompt's own Cancel runs CancelPairing
     await prompt.locator('[data-action="cancel"]').click();
 
-    await expect(anyDialog(page)).toHaveCount(0);
+    await expect(anyPairingDialog(page)).toHaveCount(0);
     await expect(notice(page, "info", "Pairing was cancelled.")).toBeVisible();
     // the Pair and the cancel have both settled once the device's progress notice is gone
     await expect(progress(page, SPEAKER.address)).toHaveCount(0);
     await expect(notices(page, "danger")).toHaveCount(0);
-    await expect(row(page, SPEAKER.address)).toHaveAttribute("data-paired", "false");
+    await expect(deviceRow(page, SPEAKER.address)).toHaveAttribute("data-paired", "false");
     expect(calls(mock, devicePath(SPEAKER.address), "CancelPairing")).toBe(1);
 });
 
@@ -291,17 +271,17 @@ test("a stored pin behaviour asks for the PIN on every Pair, and pairs on 0000 o
     skipOnReal("SetPairingBehaviour is the fake's");
     mock.harness("SetPairingBehaviour", "os", devicePath(TABLET.address), "pin");
 
-    await row(page, TABLET.address).locator('[data-action="pair"]').click();
-    const prompt = dialog(page, "request-pin");
+    await deviceRow(page, TABLET.address).locator('[data-action="pair"]').click();
+    const prompt = pairingDialog(page, "request-pin");
     await prompt.locator("#pairing-dialog-input").fill("1234");
     await prompt.locator('[data-action="submit"]').click();
     await close(notice(page, "danger", "The devices could not verify each other."));
-    await expect(row(page, TABLET.address)).toHaveAttribute("data-paired", "false");
+    await expect(deviceRow(page, TABLET.address)).toHaveAttribute("data-paired", "false");
 
-    await row(page, TABLET.address).locator('[data-action="pair"]').click();
-    await dialog(page, "request-pin").locator("#pairing-dialog-input").fill("0000");
-    await dialog(page, "request-pin").locator('[data-action="submit"]').click();
-    await expect(row(page, TABLET.address)).toHaveAttribute("data-paired", "true");
+    await deviceRow(page, TABLET.address).locator('[data-action="pair"]').click();
+    await pairingDialog(page, "request-pin").locator("#pairing-dialog-input").fill("0000");
+    await pairingDialog(page, "request-pin").locator('[data-action="submit"]').click();
+    await expect(deviceRow(page, TABLET.address)).toHaveAttribute("data-paired", "true");
     expect(lastAgentReply(mock)).toBe('s "RequestPinCode:0000"');
     mock.harness("SetPairingBehaviour", "os", devicePath(TABLET.address), "just-works");
 });
@@ -310,11 +290,11 @@ test("a failed pairing shows why and leaves the device unpaired", async ({ page,
     skipOnReal("FailNextPair is the fake's");
     mock.harness("FailNextPair", "ss", devicePath(SPEAKER.address), "org.bluez.Error.AuthenticationFailed");
 
-    await row(page, SPEAKER.address).locator('[data-action="pair"]').click();
+    await deviceRow(page, SPEAKER.address).locator('[data-action="pair"]').click();
 
     const failure = notice(page, "danger", "The devices could not verify each other.");
     await expect(failure).toBeVisible();
-    await expect(row(page, SPEAKER.address)).toHaveAttribute("data-paired", "false");
+    await expect(deviceRow(page, SPEAKER.address)).toHaveAttribute("data-paired", "false");
     await close(failure);
 });
 
@@ -325,12 +305,12 @@ test("once the device is paired, the prompt and the toast only wait for the fini
     skipOnReal("armed prompts, MarkPaired and FinishPair are the fake's");
     mock.harness("ArmNextPair", "sss", devicePath(SPEAKER.address), "DisplayPasskey", "123456");
 
-    await row(page, SPEAKER.address).locator('[data-action="pair"]').click();
-    const prompt = dialog(page, "display-passkey");
+    await deviceRow(page, SPEAKER.address).locator('[data-action="pair"]').click();
+    const prompt = pairingDialog(page, "display-passkey");
     await expect(prompt.getByTestId("pairing-code")).toContainText("123 456");
     await expect(prompt.locator('[data-action="cancel-pairing"]')).toBeEnabled();
     await expect(progress(page, SPEAKER.address)).toHaveAttribute("data-phase", "pairing");
-    const speaker = row(page, SPEAKER.address);
+    const speaker = deviceRow(page, SPEAKER.address);
     await expect(speaker.getByTestId("device-status")).toContainText("Pairing...");
     await expect(speaker.locator('[data-action="cancel-pairing"]')).toHaveCount(1);
 
@@ -352,9 +332,9 @@ test("once the device is paired, the prompt and the toast only wait for the fini
 
     mock.harness("FinishPair", "s", devicePath(SPEAKER.address));
 
-    await expect(anyDialog(page)).toHaveCount(0);
+    await expect(anyPairingDialog(page)).toHaveCount(0);
     await expect(notice(page, "success", `${SPEAKER.alias} paired.`)).toBeVisible();
-    await expect(row(page, SPEAKER.address)).toHaveAttribute("data-paired", "true");
+    await expect(deviceRow(page, SPEAKER.address)).toHaveAttribute("data-paired", "true");
     expect(calls(mock, devicePath(SPEAKER.address), "CancelPairing")).toBe(1);
 });
 
@@ -375,7 +355,7 @@ test("Answer pairing requests here registers the agent as default, and an incomi
 
     mock.harness("SimulateRequestAuthorization", "s", devicePath(HEADSET.address));
 
-    const prompt = dialog(page, "authorize");
+    const prompt = pairingDialog(page, "authorize");
     await expect(prompt).toContainText(`Allow pairing with ${HEADSET.alias}?`);
     await prompt.locator('[data-action="confirm"]').click();
     await expect.poll(() => lastAgentReply(mock)).toBe('s "RequestAuthorization:ok"');
@@ -388,7 +368,7 @@ test("a display passkey updates in the same prompt, and Cancel from bluetoothd e
     skipOnReal("SimulateDisplayPasskey is the fake's");
     mock.harness("SimulateDisplayPasskey", "suq", devicePath(HEADSET.address), "123456", "0");
 
-    const prompt = dialog(page, "display-passkey");
+    const prompt = pairingDialog(page, "display-passkey");
     await expect(prompt.getByTestId("pairing-code")).toContainText("123 456");
     await expect(prompt.getByTestId("pairing-entered")).toHaveText("0 of 6 digits entered");
     const opened = await prompt.elementHandle();
@@ -398,7 +378,7 @@ test("a display passkey updates in the same prompt, and Cancel from bluetoothd e
 
     mock.harness("SimulateCancel", "s", devicePath(HEADSET.address));
 
-    await expect(anyDialog(page)).toHaveCount(0);
+    await expect(anyPairingDialog(page)).toHaveCount(0);
     await expect(notice(page, "info", "Request ended")).toBeVisible();
 });
 
@@ -526,18 +506,18 @@ test.describe("with the peer", () => {
         await bar.locator('[data-action="scan"]').click();
         await expect(bar).toHaveAttribute("data-status", "scanning");
 
-        await expect(row(page, thePeer().address)).toBeVisible({ timeout: 60_000 });
+        await expect(deviceRow(page, thePeer().address)).toBeVisible({ timeout: 60_000 });
     });
 
     test("a DisplayYesNo peer asks to confirm the passkey, and Confirm pairs", async ({ page, bluez }) => {
         const peer = thePeer();
         test.skip(peer.capability !== "DisplayYesNo", "needs a peer whose agent confirms a passkey");
-        const device = row(page, peer.address);
+        const device = deviceRow(page, peer.address);
         const name = (await device.getByTestId("device-name").textContent()) ?? "";
         await armPromptSensor(page);
 
         await device.locator('[data-action="pair"]').click();
-        const confirm = dialog(page, "confirm");
+        const confirm = pairingDialog(page, "confirm");
         await expect(confirm).toBeVisible({ timeout: 60_000 });
         await expect(confirm.getByTestId("pairing-code")).toContainText(/\d{3} \d{3}/);
         await confirm.locator('[data-action="confirm"]').click();
@@ -552,7 +532,7 @@ test.describe("with the peer", () => {
     test("a NoInputNoOutput peer pairs with no prompt at all", async ({ page, bluez }) => {
         const peer = thePeer();
         test.skip(peer.capability !== "NoInputNoOutput", "needs a peer whose agent can answer nothing");
-        const device = row(page, peer.address);
+        const device = deviceRow(page, peer.address);
         const name = (await device.getByTestId("device-name").textContent()) ?? "";
         await armPromptSensor(page);
 
@@ -570,7 +550,7 @@ test.describe("with the paired peer", () => {
     test.setTimeout(PEER_TEST_TIMEOUT);
 
     test("Trust through the menu is written to the paired peer", async ({ page, bluez }) => {
-        const device = row(page, thePeer().address);
+        const device = deviceRow(page, thePeer().address);
 
         await device.locator('[data-action="menu"]').click();
         await pageFrame(page).locator('[data-action="trust"]').click();
@@ -580,7 +560,7 @@ test.describe("with the paired peer", () => {
     });
 
     test("Connect to a peer with the input profile ends connected, with no alert", async ({ page, bluez }) => {
-        const device = row(page, thePeer().address);
+        const device = deviceRow(page, thePeer().address);
         const uuids = v.parse(v.array(v.string()), bluez.value(devicePath(thePeer().address), DEVICE_IFACE, "UUIDs"));
         test.skip(!uuids.includes(HID_UUID), `the peer offers no profile this system connects to: ${uuids.join(", ")}`);
 
@@ -594,7 +574,7 @@ test.describe("with the paired peer", () => {
 
     test("Forget removes the peer, from the list and from bluetoothd", async ({ page, bluez }) => {
         const frame = pageFrame(page);
-        const device = row(page, thePeer().address);
+        const device = deviceRow(page, thePeer().address);
         const bar = frame.getByTestId("scan-bar");
         // a scan still on would find the forgotten peer again at once
         if ((await bar.getAttribute("data-status")) === "scanning")

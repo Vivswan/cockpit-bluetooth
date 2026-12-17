@@ -6,14 +6,15 @@
 // one mirrors src/.
 
 import { expect, test } from "bun:test";
-import { type Dirent, existsSync, mkdirSync, mkdtempDisposableSync, readdirSync, writeFileSync } from "node:fs";
+import { type Dirent, existsSync, mkdirSync, mkdtempDisposableSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
+import ts from "typescript";
 
 const ROOT = join(import.meta.dir, "..", "..");
 
-// e2e specs that cover the whole page rather than one src/ folder
-const WHOLE_PAGE_SPECS = new Set(["smoke", "a11y", "gallery"]);
+// e2e specs that cover the whole page rather than one src/ folder; dev drives the whole page through the developer session's panel (scripts/dev.mts), which no src/ folder owns
+const WHOLE_PAGE_SPECS = new Set(["smoke", "a11y", "gallery", "dev"]);
 // What a pytest, ruff or uv run leaves in the tree and git ignores. Counted, it fails the cap and the mirror for
 // whoever ran the tool last (src/pairing/__pycache__ did). The pre-commit hook checks a scratch copy that is no git
 // repository, so the names are listed here rather than asked of git.
@@ -90,8 +91,29 @@ test("every test/unit/<path>.test.ts mirrors src/<path>.ts or .tsx; harness/ mir
     expect(orphanTests(ROOT)).toEqual([]);
 });
 
+/** The relative imports of the files directly under test/e2e that resolve outside test/, as `<file>: <specifier>`; TypeScript's own scanner reads the imports, every form of them. */
+function e2eImportsOutsideTest(root: string): string[] {
+    const e2e = join(root, "test", "e2e");
+    const outside: string[] = [];
+    for (const file of readdirSync(e2e).filter((name) => name.endsWith(".ts"))) {
+        for (const { fileName } of ts.preProcessFile(readFileSync(join(e2e, file), "utf8"), true, false).importedFiles) {
+            if (fileName.startsWith(".") && !resolve(e2e, fileName).startsWith(join(root, "test") + sep)) {
+                outside.push(`${file}: ${fileName}`);
+            }
+        }
+    }
+
+    return outside;
+}
+
+// The VM lane's suite is test/ with package.json, playwright.config.ts and tsconfig.json (test/harness/nixos-vm/test.nix),
+// so a spec importing from anywhere else fails at collection there, before any skip of its own runs.
+test("every relative import of a file under test/e2e resolves inside test/, the VM lane's whole suite", () => {
+    expect(e2eImportsOutsideTest(ROOT)).toEqual([]);
+});
+
 // run.mts runs the specs directly under test/e2e, so a spec in a subfolder would never run: it is a stray too.
-test("every test/e2e/<name>.spec.ts sits directly under test/e2e and is a src/ folder, smoke, a11y, or gallery", () => {
+test("every test/e2e/<name>.spec.ts sits directly under test/e2e and is a src/ folder or a whole-page spec", () => {
     expect(straySpecs(ROOT)).toEqual([]);
 });
 

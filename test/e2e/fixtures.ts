@@ -151,6 +151,31 @@ export function toggleOf(input: Locator): Locator {
     return input.locator("..");
 }
 
+/** The page's pairing prompt of `kind` (confirm, request-pin, authorize, ...), as the pairing flow raises it. */
+export function pairingDialog(page: Page, kind: string): Locator {
+    return pageFrame(page).locator(`[data-testid="pairing-dialog"][data-kind="${kind}"]`);
+}
+
+/** Any pairing prompt the page shows, whatever its kind. */
+export function anyPairingDialog(page: Page): Locator {
+    return pageFrame(page).locator('[data-testid="pairing-dialog"]');
+}
+
+/** The switch that makes the page answer pairing requests itself (`toggleOf` for a click). */
+export function answerHere(page: Page): Locator {
+    return pageFrame(page).getByTestId("answer-here");
+}
+
+/** The object path of the device at `address` on the start-up adapter, as the fake and BlueZ form it. */
+export function devicePath(address: string): string {
+    return `/org/bluez/hci0/dev_${address.replaceAll(":", "_")}`;
+}
+
+/** The page's row of the device at `address`. */
+export function deviceRow(page: Page, address: string): Locator {
+    return pageFrame(page).locator(`[data-testid="device-row"][data-address="${address}"]`);
+}
+
 /** The device rows of a group's row group; its label row, which names the group, is not one of them. */
 export function rowsOf(group: Locator): Locator {
     return group.getByTestId("device-row");
@@ -335,11 +360,19 @@ function rfkillOnServer(): Rfkill {
     };
 }
 
-/** Cockpit's login, with administrative access preselected: what the container's root session has from the start. */
-async function logIn(page: Page, login: Login): Promise<void> {
-    await page.goto("/");
+/** Where a login goes and what it asks for: an origin other than BASE_URL's, and administrative access preselected, as the container's root session has it from the start. */
+export interface LoginAt {
+    readonly origin?: string;
+    readonly administrative: boolean;
+}
+
+/** Cockpit's login page at the origin, filled and submitted; resolves once the shell is up. */
+export async function logIn(page: Page, login: Login, at: LoginAt): Promise<void> {
+    await page.goto(`${at.origin ?? ""}/`);
     await page.locator("#login-user-input").waitFor();
-    await page.evaluate((user) => localStorage.setItem(`superuser:${user}`, "any"), login.user);
+    if (at.administrative) {
+        await page.evaluate((user) => localStorage.setItem(`superuser:${user}`, "any"), login.user);
+    }
     await page.locator("#login-user-input").fill(login.user);
     await page.locator("#login-password-input").fill(login.password);
     await page.locator("#login-button").click();
@@ -359,7 +392,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     sharedPage: [
         async ({ sharedContext }, use) => {
             const page = await sharedContext.newPage();
-            if (lane.real) await logIn(page, lane.login);
+            if (lane.real) await logIn(page, lane.login, { administrative: true });
             await use(page);
         },
         { scope: "worker" },
