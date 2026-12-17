@@ -1,6 +1,7 @@
 // The opt-in that makes this session bluetoothd's default agent, so incoming requests prompt here.
 // The adapter settings area places it under Pairable.
 
+import { FormHelperText } from "@patternfly/react-core/dist/esm/components/Form/index.js";
 import { HelperText, HelperTextItem } from "@patternfly/react-core/dist/esm/components/HelperText/index.js";
 import { Switch } from "@patternfly/react-core/dist/esm/components/Switch/index.js";
 import cockpit from "cockpit";
@@ -22,23 +23,26 @@ export function AnswerHereSwitch(): JSX.Element {
                 id={SWITCH_ID}
                 data-testid="answer-here"
                 label={_("Answer pairing requests here")}
+                hasCheckIcon
                 isChecked={answerHere}
                 isDisabled={state !== "ready" || answerHereBusy}
                 onChange={(_event, on) => setAnswerHere(on)}
                 aria-describedby={HELP_ID}
             />
-            <HelperText id={HELP_ID}>
-                <HelperTextItem>
-                    {_(
-                        "Requests from other devices then prompt in this browser instead of on the computer's desktop. Leaving or hiding this page turns it off.",
-                    )}
-                </HelperTextItem>
-                {state === "unavailable" && (
-                    <HelperTextItem variant="warning">
-                        {_("The Bluetooth service is not running; the setting resumes when it is back.")}
+            <FormHelperText>
+                <HelperText id={HELP_ID}>
+                    <HelperTextItem>
+                        {_(
+                            "Requests from other devices then prompt in this browser instead of on the computer's desktop. Leaving or hiding this page turns it off.",
+                        )}
                     </HelperTextItem>
-                )}
-            </HelperText>
+                    {state === "unavailable" && (
+                        <HelperTextItem variant="warning">
+                            {_("The Bluetooth service is not running; the setting resumes when it is back.")}
+                        </HelperTextItem>
+                    )}
+                </HelperText>
+            </FormHelperText>
         </>
     );
 }

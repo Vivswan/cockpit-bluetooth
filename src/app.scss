@@ -1,6 +1,7 @@
 @use "page.scss";
 @use "ct-card.scss";
-// PatternFly's utility classes (pf-v6-u-*) are not in Cockpit's page.scss; the page uses spacing and text ones.
+// PatternFly's utility classes (pf-v6-u-*) are not in Cockpit's page.scss; the page uses flex, spacing and text ones.
+@use "@patternfly/patternfly/utilities/Flex/flex";
 @use "@patternfly/patternfly/utilities/Spacing/spacing";
 @use "@patternfly/patternfly/utilities/Text/text";
 
@@ -19,4 +20,10 @@
 /* PatternFly's overlay drawer lays the panel out past the pane and slides it back by a transform; a focus inside it would scroll a hidden-overflow main. */
 .bluetooth-page .pf-v6-c-drawer__main {
     overflow: clip;
+}
+
+/* The adapter picker is the card's title: it takes the title's face, which ct-card.scss sets on the title text, so the
+   menu toggle's own body size would replace it. */
+.bluetooth-page .adapter-picker {
+    font: inherit;
 }

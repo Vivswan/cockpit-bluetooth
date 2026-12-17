@@ -22,25 +22,18 @@ import { DeviceList, radioModeOf } from "./devices/device-list";
 import { focusFell, landFocus, PAGE_TITLE_ID } from "./devices/focus";
 import { installBluez, useInstallAvailable } from "./host/install";
 import { type RadioReading, type RadioState, type SoftBlocked, unblockRadio, useRadioState } from "./host/rfkill";
-import { type BluetoothService, useBluetoothService, viewServiceLogs } from "./host/service";
+import { type BluetoothService, useBluetoothService } from "./host/service";
 import { type HostState, hostState, type ServiceOffer } from "./host/state";
 import { AnswerHereSwitch } from "./pairing/answer-here";
 import { PairingProvider, usePairing } from "./pairing/pairing";
 import { ActionAlert, useAction } from "./ui/action-alert";
+import { ViewLogsLink } from "./ui/view-logs";
 
 const _ = cockpit.gettext;
 
 function radioSwitchedOff(adapter: Adapter1, radio: RadioState | null): boolean {
     if (adapter.PowerState === "off-blocked") return true;
     return radio !== null && (radio.kind === "soft-blocked" || radio.kind === "hard-blocked");
-}
-
-function logsLink(): JSX.Element {
-    return (
-        <Button variant="link" onClick={viewServiceLogs} data-action="view-logs">
-            {_("View logs")}
-        </Button>
-    );
 }
 
 interface OfferProps {
@@ -59,7 +52,7 @@ function OfferPanel({ offer, busy, installAvailable, onStart, onInstall, onCheck
             paragraph={paragraph}
             action={_("Check again")}
             onAction={onCheck}
-            secondary={logsLink()}
+            secondary={<ViewLogsLink />}
         />
     );
 
@@ -78,7 +71,7 @@ function OfferPanel({ offer, busy, installAvailable, onStart, onInstall, onCheck
                     action={_("Start Bluetooth service")}
                     isActionInProgress={busy}
                     onAction={onStart}
-                    secondary={logsLink()}
+                    secondary={<ViewLogsLink />}
                 />
             );
         case "install":
@@ -88,14 +81,14 @@ function OfferPanel({ offer, busy, installAvailable, onStart, onInstall, onCheck
                     paragraph={_("Install the bluez package to manage Bluetooth on this computer.")}
                     {...(installAvailable === true && { action: _("Install Bluetooth support"), onAction: onInstall })}
                     isActionInProgress={busy}
-                    secondary={logsLink()}
+                    secondary={<ViewLogsLink />}
                 />
             );
         case "masked":
             return (
                 <EmptyStatePanel
                     title={_("The Bluetooth service is disabled by system policy.")}
-                    secondary={logsLink()}
+                    secondary={<ViewLogsLink />}
                 />
             );
         case "unreachable":
@@ -202,7 +195,7 @@ function HostPanel({
                     paragraph={_("Connect an adapter to this computer.")}
                     action={_("Check again")}
                     onAction={() => bluez.reopen()}
-                    secondary={logsLink()}
+                    secondary={<ViewLogsLink />}
                 />
             );
     }

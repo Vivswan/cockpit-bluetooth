@@ -5,11 +5,13 @@ import type { FrameLocator, Locator } from "@playwright/test";
 import {
     addDevice,
     atViewport,
+    centreY,
     devicePath,
     deviceRow,
     expect,
     expectAccessible,
     expectNoHorizontalScroll,
+    leftOf,
     pageFrame,
     rowsOf,
     skipOnReal,
@@ -78,11 +80,6 @@ async function openDetails(frame: FrameLocator, device: Locator): Promise<void> 
 async function closeDetails(frame: FrameLocator): Promise<void> {
     await frame.getByRole("button", { name: "Close details" }).click();
     await expect(frame.locator("#device-details-title")).toHaveCount(0);
-}
-
-/** An element's left edge in the page frame's own coordinates. */
-function leftOf(element: Locator): Promise<number> {
-    return element.evaluate((node) => node.getBoundingClientRect().left);
 }
 
 /** The adapter card and the device's first cell start inside the page frame's own viewport, whatever the drawer did. */
@@ -565,8 +562,6 @@ test("the Hide unnamed checkbox is centred on the search field and stays put whe
     const search = frame.getByTestId("device-search");
     const hide = frame.getByTestId("hide-unnamed");
     const rows = frame.getByTestId("device-row");
-    const centreY = (element: Locator): Promise<number> =>
-        element.evaluate((node) => node.getBoundingClientRect().y + node.getBoundingClientRect().height / 2);
     const shown = await rows.count();
 
     expect(Math.abs((await centreY(hide)) - (await centreY(search)))).toBeLessThanOrEqual(2);

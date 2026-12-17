@@ -5,19 +5,21 @@ import { Card, CardBody, CardHeader, CardTitle } from "@patternfly/react-core/di
 import { ExpandableSection } from "@patternfly/react-core/dist/esm/components/ExpandableSection/index.js";
 import { Form, FormGroup } from "@patternfly/react-core/dist/esm/components/Form/index.js";
 import { FormSelect, FormSelectOption } from "@patternfly/react-core/dist/esm/components/FormSelect/index.js";
+import { MenuToggle } from "@patternfly/react-core/dist/esm/components/MenuToggle/index.js";
+import { Select, SelectList, SelectOption } from "@patternfly/react-core/dist/esm/components/Select/index.js";
 import { Switch } from "@patternfly/react-core/dist/esm/components/Switch/index.js";
 import { Flex, FlexItem } from "@patternfly/react-core/dist/esm/layouts/Flex/index.js";
 import cockpit from "cockpit";
 import { FormHelper } from "cockpit-components-form-helper";
 import { useDialogs } from "dialogs";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ADAPTER_IFACE, type Bluez } from "../bluez/client";
 import type { Adapter1, ObjectPath } from "../bluez/types";
-import { viewServiceLogs } from "../host/service";
 import { ActionAlert, useAction } from "../ui/action-alert";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { NameDialog } from "../ui/name-dialog";
+import { ViewLogsLink } from "../ui/view-logs";
 
 const _ = cockpit.gettext;
 const TIMEOUT_CHOICES: readonly (readonly [seconds: number, label: string])[] = [
@@ -68,29 +70,83 @@ function customTimeoutLabel(seconds: number): string {
     return cockpit.format(cockpit.ngettext("$0 second", "$0 seconds", seconds), seconds);
 }
 
-function AdapterPicker({
-    adapters,
-    selected,
-    onSelect,
-}: Pick<AdapterCardProps, "adapters" | "selected" | "onSelect">): JSX.Element {
-    const adapter = adapters.get(selected);
+interface PickerProps extends Pick<AdapterCardProps, "adapters" | "selected" | "onSelect"> {
+    /** the selected adapter's name, the title's text */
+    readonly alias: string;
+}
 
-    if (adapters.size < 2) {
-        return <span data-testid="adapter-name">{adapter?.Alias ?? ""}</span>;
-    }
+/**
+ * The menu of two or more adapters, in the title's own face: the name alone in the toggle, each adapter's name over
+ * its address in the list, as a device row shows its own.
+ *
+ * The open state lives here, so it leaves with the second adapter.
+ *
+ * The menu is open over one set of adapters, the one it lists. When the set changes under it, the menu closes and the
+ * toggle takes the focus. While the menu is open, the focus is on the toggle or on an option, and that option can be
+ * the adapter leaving the set.
+ */
+function AdapterMenu({ adapters, selected, alias, onSelect }: PickerProps): JSX.Element {
+    const members = [...adapters.keys()].join(" ");
+    // the adapter paths captured when the menu opened
+    const [openFor, setOpenFor] = useState<string | null>(null);
+    const open = openFor === members;
+    const toggle = useRef<HTMLButtonElement>(null);
+    useEffect(() => {
+        if (openFor === null || openFor === members) return;
+        setOpenFor(null);
+        toggle.current?.focus();
+    }, [members, openFor]);
 
     return (
-        <FormSelect
-            value={selected}
-            onChange={(_event, value) => onSelect(value as ObjectPath)}
-            aria-label={_("Adapter")}
-            data-testid="adapter-picker"
+        <Select
+            isOpen={open}
+            selected={selected}
+            onOpenChange={(isOpen) => setOpenFor(isOpen ? members : null)}
+            onSelect={(_event, value) => {
+                onSelect(value as ObjectPath);
+                setOpenFor(null);
+            }}
+            shouldFocusToggleOnSelect
+            toggle={{
+                toggleRef: toggle,
+                toggleNode: (
+                    <MenuToggle
+                        ref={toggle}
+                        variant="plainText"
+                        className="adapter-picker pf-v6-u-py-0 pf-v6-u-pl-0"
+                        aria-label={cockpit.format(_("Adapter: $0"), alias)}
+                        aria-haspopup="listbox"
+                        isExpanded={open}
+                        onClick={() => setOpenFor(open ? null : members)}
+                        data-testid="adapter-picker"
+                    >
+                        {alias}
+                    </MenuToggle>
+                ),
+            }}
         >
-            {[...adapters.entries()].map(([path, each]) => (
-                <FormSelectOption key={path} value={path} label={`${each.Alias} (${each.Address})`} />
-            ))}
-        </FormSelect>
+            <SelectList aria-label={_("Adapter")}>
+                {[...adapters.entries()].map(([path, each]) => (
+                    <SelectOption
+                        key={path}
+                        value={path}
+                        description={<span className="pf-v6-u-font-family-monospace">{each.Address}</span>}
+                    >
+                        {each.Alias}
+                    </SelectOption>
+                ))}
+            </SelectList>
+        </Select>
     );
+}
+
+/** The card's title: the adapter's name, a picker once there are two or more adapters. */
+function AdapterPicker(props: PickerProps): JSX.Element {
+    if (props.adapters.size < 2) {
+        return <span data-testid="adapter-name">{props.alias}</span>;
+    }
+
+    return <AdapterMenu {...props} />;
 }
 
 function PowerSwitch({
@@ -135,6 +191,7 @@ function PowerSwitch({
             <Switch
                 id="adapter-power"
                 label={_("Power")}
+                hasCheckIcon
                 isChecked={adapter.Powered}
                 isDisabled={radioBlocked || action.state.kind === "busy"}
                 onChange={(_event, on) => void (on ? setPowered(true) : turnOff())}
@@ -163,7 +220,7 @@ function NameSetting({ adapter, path, bluez }: SettingProps): JSX.Element {
     };
 
     return (
-        <FormGroup label={_("Name")} fieldId="adapter-alias">
+        <FormGroup label={_("Name")} fieldId="adapter-alias" className="pf-v6-u-align-items-baseline">
             <Flex alignItems={{ default: "alignItemsCenter" }}>
                 <FlexItem id="adapter-alias" data-testid="adapter-alias">
                     {adapter.Alias}
@@ -285,7 +342,8 @@ function AdapterSettings({
                     label={_("Pairable")}
                     help={_("Allow pairing requests from other devices.")}
                 />
-                {pairableExtra}
+                {/* A group of its own puts the switch in the control column with the two above, its help under it. */}
+                <FormGroup>{pairableExtra}</FormGroup>
             </Form>
         </ExpandableSection>
     );
@@ -308,13 +366,17 @@ export function AdapterCard({
         return null;
     }
 
-    // Keyed by the adapter so another adapter never inherits this one's pending or failed actions.
+    // The parts that hold an action are keyed by the adapter, so another adapter never inherits a pending or failed
+    // one; the card itself stays, and with it the picker's toggle and the focus on it.
     return (
-        <Card key={selected} className="ct-card" data-testid="adapter-card" data-powered={String(adapter.Powered)}>
+        <Card className="ct-card" data-testid="adapter-card" data-powered={String(adapter.Powered)}>
             <CardHeader
+                className="pf-v6-u-align-items-baseline"
                 actions={{
+                    className: "pf-v6-u-align-self-baseline",
                     actions: (
                         <PowerSwitch
+                            key={selected}
                             adapter={adapter}
                             path={selected}
                             bluez={bluez}
@@ -328,7 +390,7 @@ export function AdapterCard({
                 {/* The address sits under the name, as a device row shows its address under the device's name. */}
                 <div>
                     <CardTitle>
-                        <AdapterPicker adapters={adapters} selected={selected} onSelect={onSelect} />
+                        <AdapterPicker adapters={adapters} selected={selected} alias={adapter.Alias} onSelect={onSelect} />
                     </CardTitle>
                     <div className="pf-v6-u-font-family-monospace pf-v6-u-text-color-subtle" data-testid="adapter-address">
                         {adapter.Address}
@@ -336,13 +398,15 @@ export function AdapterCard({
                 </div>
             </CardHeader>
             <CardBody>
-                {/* Baseline: the link lines up with the toggle's text, however tall the expanded settings get. */}
+                {/* Baseline: the link lines up with the toggle's text, however tall the expanded settings get. A flex
+                    basis of zero keeps the link on the toggle's line: the settings' own basis is a help sentence wide. */}
                 <Flex
                     justifyContent={{ default: "justifyContentSpaceBetween" }}
                     alignItems={{ default: "alignItemsBaseline" }}
                 >
-                    <FlexItem grow={{ default: "grow" }}>
+                    <FlexItem flex={{ default: "flex_1" }}>
                         <AdapterSettings
+                            key={selected}
                             adapter={adapter}
                             path={selected}
                             bluez={bluez}
@@ -350,9 +414,7 @@ export function AdapterCard({
                         />
                     </FlexItem>
                     <FlexItem>
-                        <Button variant="link" isInline onClick={viewServiceLogs} data-action="view-logs">
-                            {_("View logs")}
-                        </Button>
+                        <ViewLogsLink />
                     </FlexItem>
                 </Flex>
             </CardBody>

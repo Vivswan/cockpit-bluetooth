@@ -6,8 +6,10 @@ import type { FrameLocator, Locator } from "@playwright/test";
 import * as v from "valibot";
 import {
     type BluezMock,
+    centreY,
     expect,
     expectAccessible,
+    leftOf,
     methodCallCount,
     pageFrame,
     skipOnReal,
@@ -21,6 +23,9 @@ const ADAPTER_IFACE = "org.bluez.Adapter1";
 const TEMPLATE_PATH = "/";
 const TEMPLATE_IFACE = "org.bluez.Mock";
 const SYSTEM_NAME = "Test box";
+// a second adapter, which brings the picker in place of the name, and a third, which arrives and leaves under it
+const SECOND_ADAPTER = { name: "hci1", alias: "Second box" };
+const THIRD_ADAPTER = { name: "hci2", alias: "Third box" };
 const COUNTDOWN = /^(\d+):(\d\d) left$/;
 // The least the countdown reads right after Scan: the page's five minutes less its own latency, "4:50 left"
 const FIRST_READING_S = 290;
@@ -419,6 +424,114 @@ test("org.bluez released and reclaimed under the page's scan: the page recovers 
 
     mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "false");
     await expect(bar).toHaveAttribute("data-status", "idle");
+});
+
+/** The font size and weight an element renders with. */
+function fontOf(element: Locator): Promise<string> {
+    return element.evaluate((node) => `${getComputedStyle(node).fontSize} ${getComputedStyle(node).fontWeight}`);
+}
+
+// The settings' layout, measured in the browser: no unit test sees a box.
+test("the settings' switches share one column and one look, Name sits level with its value, and View logs is the plain link", async ({
+    page,
+}) => {
+    const frame = pageFrame(page);
+    const card = frame.getByTestId("adapter-card");
+    const viewLogs = card.locator('[data-action="view-logs"]');
+    const settingsToggle = card.getByRole("button", { name: /^Adapter settings/ });
+    await openSettings(card);
+    const toggle = (id: string): Locator => toggleOf(card.locator(`#${id}`)).locator(".pf-v6-c-switch__toggle");
+
+    const lefts = await Promise.all(["adapter-discoverable", "adapter-pairable", "pairing-answer-here"].map((id) => leftOf(toggle(id))));
+    expect(new Set(lefts).size).toBe(1);
+    const nameLabel = card.locator('label[for="adapter-alias"]');
+    expect(Math.abs((await centreY(nameLabel)) - (await centreY(card.getByTestId("adapter-alias"))))).toBeLessThanOrEqual(2);
+    await expect(card.locator(".pf-v6-c-switch__toggle-icon")).toHaveCount(4);
+    await expect(viewLogs).toContainClass("pf-m-link");
+    await expect(viewLogs).not.toContainClass("pf-m-inline");
+    await expect(viewLogs).toHaveCSS("text-decoration-line", "none");
+    expect(Math.abs((await centreY(viewLogs)) - (await centreY(settingsToggle)))).toBeLessThanOrEqual(2);
+});
+
+// The picker in the title's place, measured and driven in the browser. The fake's AddAdapter brings the second and
+// third adapters.
+test("two adapters: the picker keeps the title's face and the focus, the address shows once, and the Power switch sits on the title's line", async ({
+    page,
+    mock,
+}) => {
+    skipOnReal("AddAdapter is the fake's");
+    const frame = pageFrame(page);
+    const card = frame.getByTestId("adapter-card");
+    const picker = card.getByTestId("adapter-picker");
+    const power = toggleOf(card.locator("#adapter-power"));
+    // the picker's own options: the timeout selects' native options carry the role too, without the attribute
+    const options = frame.locator('[role="option"]');
+    const monoAddresses = options.locator(".pf-v6-c-menu__item-description .pf-v6-u-font-family-monospace");
+    const addAdapter = (adapter: { name: string; alias: string }): void => {
+        mock.call(TEMPLATE_PATH, TEMPLATE_IFACE, "AddAdapter", "ss", adapter.name, adapter.alias);
+    };
+    const removeAdapter = (adapter: { name: string }): void => {
+        mock.call(TEMPLATE_PATH, TEMPLATE_IFACE, "RemoveAdapterWithDevices", "s", adapter.name);
+    };
+    const titleFont = await fontOf(card.getByTestId("adapter-name"));
+    const titleLeft = await leftOf(card.getByTestId("adapter-name"));
+    const address = (await card.getByTestId("adapter-address").textContent()) ?? "";
+
+    addAdapter(SECOND_ADAPTER);
+    const secondAddress = v.parse(v.string(), mock.value(`/org/bluez/${SECOND_ADAPTER.name}`, ADAPTER_IFACE, "Address"));
+    await expect(picker).toHaveText(SYSTEM_NAME);
+    await expect(picker).toHaveAccessibleName(`Adapter: ${SYSTEM_NAME}`);
+    expect(await fontOf(picker)).toBe(titleFont);
+    expect(Math.abs((await leftOf(picker)) - titleLeft)).toBeLessThanOrEqual(1);
+    await expect(card.getByText(address)).toHaveCount(1);
+    // the switch's 14 px text sits on the baseline of the picker's 24 px text, which puts their centres 2 px apart
+    expect(Math.abs((await centreY(power)) - (await centreY(picker)))).toBeLessThanOrEqual(3);
+    await expect(picker).toHaveAttribute("aria-haspopup", "listbox");
+
+    await picker.click();
+    await expect(frame.getByRole("listbox", { name: "Adapter" })).toBeVisible();
+    await expect(options.locator(".pf-v6-c-menu__item-text")).toHaveText([SYSTEM_NAME, SECOND_ADAPTER.alias]);
+    await expect(monoAddresses).toHaveText([address, secondAddress]);
+
+    await options.nth(1).click();
+    await expect(picker).toHaveText(SECOND_ADAPTER.alias);
+    await expect(picker).toHaveAccessibleName(`Adapter: ${SECOND_ADAPTER.alias}`);
+    await expect(card.getByTestId("adapter-address")).toHaveText(secondAddress);
+    await expect(picker).toBeFocused();
+    await picker.click();
+    await options.nth(0).click();
+    await expect(picker).toHaveText(SYSTEM_NAME);
+    await expect(picker).toBeFocused();
+
+    // an adapter arriving under the open menu closes it
+    await picker.click();
+    await expect(options).toHaveCount(2);
+    addAdapter(THIRD_ADAPTER);
+    await expect(options).toHaveCount(0);
+
+    // the selected adapter leaves under the open menu while its own option holds the focus
+    await picker.click();
+    await options.nth(2).click();
+    await expect(picker).toHaveText(THIRD_ADAPTER.alias);
+    await picker.click();
+    await page.keyboard.press("ArrowUp");
+    await expect(options.nth(2)).toBeFocused();
+    removeAdapter(THIRD_ADAPTER);
+    await expect(options).toHaveCount(0);
+    await expect(picker).toHaveText(SYSTEM_NAME);
+    await expect(picker).toBeFocused();
+
+    // the open state goes with the second adapter: back, the picker starts closed
+    await picker.click();
+    await expect(options).toHaveCount(2);
+    removeAdapter(SECOND_ADAPTER);
+    await expect(picker).toHaveCount(0);
+    addAdapter(SECOND_ADAPTER);
+    await expect(picker).toBeVisible();
+    await expect(options).toHaveCount(0);
+
+    removeAdapter(SECOND_ADAPTER);
+    await expect(picker).toHaveCount(0);
 });
 
 test("the ready page, settings open, has no serious or critical axe violations", async ({ page }) => {

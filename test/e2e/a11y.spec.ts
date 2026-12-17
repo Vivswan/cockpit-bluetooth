@@ -80,6 +80,22 @@ test("Tab reaches the adapter card's controls and the scan button", async ({ pag
     expect([...waiting].map(String), "Tab never reached these controls").toEqual([]);
 });
 
+// The two-adapter picker: its toggle, the open listbox and its options are controls the one-adapter page never shows.
+test("ready: two adapters, the picker open", async ({ page, mock }) => {
+    skipOnReal("AddAdapter is the fake's");
+    const frame = pageFrame(page);
+    const picker = frame.getByTestId("adapter-picker");
+    mock.call("/", BLUEZ_MOCK_IFACE, "AddAdapter", "ss", "hci1", "Second box");
+    await picker.click();
+    await expect(frame.getByRole("listbox", { name: "Adapter" })).toBeVisible();
+
+    await expectAccessibleAndNamed(page);
+
+    await page.keyboard.press("Escape");
+    mock.call("/", BLUEZ_MOCK_IFACE, "RemoveAdapterWithDevices", "s", "hci1");
+    await expect(picker).toHaveCount(0);
+});
+
 /** The name button of the row of the device at `address`, which opens its details. */
 function nameButton(frame: FrameLocator, address: string): Locator {
     return frame.locator(`[data-testid="device-row"][data-address="${address}"]`).getByTestId("device-name");

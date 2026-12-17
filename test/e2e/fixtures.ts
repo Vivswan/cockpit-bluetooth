@@ -188,6 +188,16 @@ export function rowsOf(group: Locator): Locator {
     return group.getByTestId("device-row");
 }
 
+/** An element's left edge in the page frame's own coordinates. */
+export function leftOf(element: Locator): Promise<number> {
+    return element.evaluate((node) => node.getBoundingClientRect().left);
+}
+
+/** An element's vertical centre in the page frame's own coordinates. */
+export function centreY(element: Locator): Promise<number> {
+    return element.evaluate((node) => node.getBoundingClientRect().y + node.getBoundingClientRect().height / 2);
+}
+
 /** Runs `body` with the page's viewport at `size`, then restores it whatever `body` did: the tests of a spec file share one page. */
 export async function atViewport(
     page: Page,
