@@ -35,6 +35,6 @@ test-results/gallery/ubuntu-root/devices-1280-dark.png
 | 4 | No overlap or clipping | every state; `details-*` inside the drawer, `details-closed` for the list after it | text under a button, a badge over an address, a drawer row clipped, the list shifted after the drawer closed; the drawer covering the columns at 1280 and up is today's overlay design, a decision with the owner |
 | 5 | No horizontal scroll | every state at 900 | a scrollbar at the bottom of the frame; a column cut at the right edge |
 | 6 | Empty states centred | `service-*`, `bluez-missing`, `no-adapter`, `empty-list`, `search-no-match` | the icon, the title and the buttons off the frame's centre line |
-| 7 | Button sizes consistent | `devices*`, `details-*`, `confirm-dialog`, `name-dialog`, `pairing-*`, `admin-access-alert` | a Connect taller than a Pair; a kebab misaligned with the button beside it |
+| 7 | Button sizes consistent | `devices*`, `details-*`, `scanning-bar`, `external-scan`, `confirm-dialog`, `name-dialog`, `pairing-*`, `admin-access-alert` | a Connect taller than a Pair; a kebab misaligned with the button beside it |
 | 8 | Focus rings visible | `keyboard-focus`, `details-closed` | no ring on the focused control; a ring clipped by its cell |
 | 9 | Contrast in both themes | every `*-dark` beside its `*-light` | subtle text unreadable; a badge, alert or code whose colours did not change with the theme |

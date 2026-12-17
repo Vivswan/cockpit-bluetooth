@@ -11,8 +11,10 @@ import { join } from "node:path";
 import type { FrameLocator, Locator, Page } from "@playwright/test";
 import {
     addDevice,
-    test as base,
     type BluezMock,
+    test as base,
+    devicePath,
+    deviceRow,
     expect,
     harnessVariable,
     pageFrame,
@@ -22,14 +24,15 @@ import {
 } from "./fixtures";
 
 const ADAPTER = "hci0";
-const ADAPTER_PATH = "/org/bluez/hci0";
 const SYSTEM_NAME = "Test box";
 const TEMPLATE_PATH = "/";
 const BLUEZ_MOCK_IFACE = "org.bluez.Mock";
 // AddFixtureSet's devices this spec drives: the connected keyboard (the wake switch, and a battery here), the paired
-// speaker (Connect as its main action, the menu, the dialogs), the unpaired watch (the incoming requests' device)
+// speaker (Connect as its main action, the menu, the dialogs), the phone (Audio Source, a connectable service, so
+// the drawer offers Advanced), the unpaired watch (the incoming requests' device)
 const KEYBOARD = "CA:BB:CC:DD:EE:02";
 const SPEAKER = "AA:BB:CC:DD:EE:01";
+const PHONE = "AA:BB:CC:DD:EE:03";
 const WATCH = "CA:BB:CC:DD:EE:04";
 // a second adapter, which brings the adapter picker
 const SECOND_ADAPTER = { name: "hci1", alias: "Second box" };
@@ -174,14 +177,6 @@ test.beforeAll(async ({ sharedPage }) => {
     await sharedPage.goto("/bluetooth");
 });
 
-function devicePath(address: string): string {
-    return `${ADAPTER_PATH}/dev_${address.replaceAll(":", "_")}`;
-}
-
-function row(frame: FrameLocator, address: string): Locator {
-    return frame.locator(`[data-testid="device-row"][data-address="${address}"]`);
-}
-
 async function hostStateReached(frame: FrameLocator, state: string): Promise<void> {
     await frame.locator(`[data-testid="host-state"][data-state="${state}"]`).waitFor();
 }
@@ -203,9 +198,9 @@ async function blockRadio(
 }
 
 /** Opens the details of the device at `address` from its row, until the drawer's title shows; returns the title. */
-async function openDetails(frame: FrameLocator, address: string): Promise<Locator> {
-    await row(frame, address).getByTestId("device-name").click();
-    const title = frame.getByTestId("device-details").getByRole("heading", { level: 2 });
+async function openDetails(page: Page, address: string): Promise<Locator> {
+    await deviceRow(page, address).getByTestId("device-name").click();
+    const title = pageFrame(page).getByTestId("device-details").getByRole("heading", { level: 2 });
     await title.waitFor();
 
     return title;
@@ -325,9 +320,9 @@ test("devices", async ({ page, mock, capture }) => {
     mock.harness("AddBattery", "sys", devicePath(KEYBOARD), "77", "");
     await expect(frame.getByTestId("device-row")).toHaveCount(SHOWN_ROWS);
     await frame.getByText("Hide unnamed devices (1 hidden)").waitFor();
-    await row(frame, KEYBOARD).getByTestId("device-battery").waitFor();
+    await deviceRow(page, KEYBOARD).getByTestId("device-battery").waitFor();
 
-    await capture("devices", row(frame, LONG_NAME.address));
+    await capture("devices", deviceRow(page, LONG_NAME.address));
 });
 
 test("devices-unnamed-shown", async ({ page, capture }) => {
@@ -335,11 +330,11 @@ test("devices-unnamed-shown", async ({ page, capture }) => {
     const hide = frame.getByTestId("hide-unnamed");
 
     await toggleOf(hide).click();
-    await row(frame, NAMELESS).waitFor();
-    await capture("devices-unnamed-shown", row(frame, NAMELESS));
+    await deviceRow(page, NAMELESS).waitFor();
+    await capture("devices-unnamed-shown", deviceRow(page, NAMELESS));
 
     await toggleOf(hide).click();
-    await row(frame, NAMELESS).waitFor({ state: "detached" });
+    await deviceRow(page, NAMELESS).waitFor({ state: "detached" });
 });
 
 test("long-name-row", async ({ page, capture }) => {
@@ -348,7 +343,7 @@ test("long-name-row", async ({ page, capture }) => {
 
     await search.fill("Conference");
     await expect(frame.getByTestId("device-row")).toHaveCount(1);
-    await capture("long-name-row", row(frame, LONG_NAME.address));
+    await capture("long-name-row", deviceRow(page, LONG_NAME.address));
 
     await search.fill("");
     await expect(frame.getByTestId("device-row")).toHaveCount(SHOWN_ROWS);
@@ -382,6 +377,22 @@ test("keyboard-focus", async ({ page, capture }) => {
     await capture("keyboard-focus", scan);
 });
 
+test("scanning-bar", async ({ page, capture }) => {
+    const frame = pageFrame(page);
+    const bar = frame.getByTestId("scan-bar");
+
+    await bar.locator('[data-action="scan"]').click();
+    await frame.locator('[data-testid="scan-bar"][data-status="scanning"][data-ours="true"]').waitFor();
+    await bar
+        .getByTestId("scan-countdown")
+        .filter({ hasText: /\d:\d\d left/ })
+        .waitFor();
+    await capture("scanning-bar", bar);
+
+    await bar.locator('[data-action="stop-scan"]').click();
+    await frame.locator('[data-testid="scan-bar"][data-status="idle"]').waitFor();
+});
+
 test("scanning-nearby", async ({ page, mock, capture }) => {
     const frame = pageFrame(page);
     const bar = frame.getByTestId("scan-bar");
@@ -396,8 +407,19 @@ test("scanning-nearby", async ({ page, mock, capture }) => {
     await expect(frame.getByTestId("device-row")).toHaveCount(SHOWN_ROWS);
 });
 
+test("external-scan", async ({ page, mock, capture }) => {
+    const frame = pageFrame(page);
+
+    mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "true");
+    await frame.locator('[data-testid="scan-bar"][data-status="scanning"][data-ours="false"]').waitFor();
+    await capture("external-scan", frame.getByTestId("scan-bar"));
+
+    mock.harness("SetAdapterProperty", "ssv", ADAPTER, "Discovering", "b", "false");
+    await frame.locator('[data-testid="scan-bar"][data-status="idle"]').waitFor();
+});
+
 test("details-open", async ({ page, capture }) => {
-    const title = await openDetails(pageFrame(page), KEYBOARD);
+    const title = await openDetails(page, KEYBOARD);
 
     await capture("details-open", title);
 });
@@ -405,12 +427,24 @@ test("details-open", async ({ page, capture }) => {
 test("details-closed", async ({ page, capture }) => {
     await closeDetails(page);
 
-    await capture("details-closed", row(pageFrame(page), KEYBOARD).getByTestId("device-name"));
+    await capture("details-closed", deviceRow(page, KEYBOARD).getByTestId("device-name"));
 });
 
 test("details-long-name", async ({ page, capture }) => {
-    const title = await openDetails(pageFrame(page), LONG_NAME.address);
+    const title = await openDetails(page, LONG_NAME.address);
     await capture("details-long-name", title);
+
+    await closeDetails(page);
+});
+
+test("details-advanced", async ({ page, capture }) => {
+    const drawer = pageFrame(page).getByTestId("device-details");
+    const advanced = drawer.getByTestId("service-actions");
+    await openDetails(page, PHONE);
+
+    await advanced.getByRole("button", { name: "Advanced" }).click();
+    await drawer.locator('[data-action="connect-profile"]').waitFor();
+    await capture("details-advanced", advanced);
 
     await closeDetails(page);
 });
@@ -436,7 +470,7 @@ test("row-menu", async ({ page, capture }) => {
     const frame = pageFrame(page);
     const menu = frame.getByRole("menu");
 
-    await row(frame, SPEAKER).locator('[data-action="menu"]').click();
+    await deviceRow(page, SPEAKER).locator('[data-action="menu"]').click();
     await menu.waitFor();
     await capture("row-menu", menu);
 
@@ -449,7 +483,7 @@ for (const { state, item, testId } of DIALOGS) {
         const frame = pageFrame(page);
         const dialog = frame.getByTestId(testId);
 
-        await row(frame, SPEAKER).locator('[data-action="menu"]').click();
+        await deviceRow(page, SPEAKER).locator('[data-action="menu"]').click();
         await frame.locator(`[data-action="${item}"]`).click();
         await dialog.waitFor();
         await capture(state, dialog);
@@ -464,7 +498,7 @@ test("connect-refused", async ({ page, mock, capture }) => {
     const alert = frame.getByTestId("action-alert");
 
     mock.harness("FailNext", "ssss", devicePath(SPEAKER), "Connect", "org.bluez.Error.Busy", "Busy");
-    await row(frame, SPEAKER).locator('[data-action="connect"]').click();
+    await deviceRow(page, SPEAKER).locator('[data-action="connect"]').click();
     await alert.waitFor();
     await capture("connect-refused", alert);
 
