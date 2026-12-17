@@ -85,6 +85,15 @@ type RowViewProps = Pick<
     readonly onMain: () => void;
 };
 
+/** The row's calls to BlueZ: the flags and the connection through the list's action, and the three that ask first. */
+interface RowCalls {
+    readonly setFlag: (what: string, property: "Trusted" | "Blocked", value: boolean) => Promise<void>;
+    readonly callDevice: (what: string, method: "Connect" | "Disconnect") => Promise<void>;
+    readonly block: () => Promise<void>;
+    readonly rename: () => Promise<void>;
+    readonly forget: () => Promise<void>;
+}
+
 /** How many cells a row has: Device, Status and the actions, plus the optional columns the table shows. */
 function columnCount(columns: RowColumns): number {
     return 3 + Number(columns.battery) + Number(columns.signal);
@@ -209,6 +218,36 @@ function NameCell({
     );
 }
 
+/** The actions cell: the main button and the menu, at the end of the row. */
+function ActionsCell({
+    busy,
+    main,
+    onMain,
+    name,
+    menuRef,
+    menu,
+}: Pick<RowViewProps, "main" | "onMain" | "name" | "menu"> & {
+    readonly busy: boolean;
+    readonly menuRef: RefObject<HTMLDivElement>;
+}): JSX.Element {
+    return (
+        <Td isActionCell>
+            <Flex flexWrap={{ default: "nowrap" }} justifyContent={{ default: "justifyContentFlexEnd" }}>
+                <FlexItem>
+                    <Button variant="secondary" isDisabled={busy} onClick={onMain} data-action={main}>
+                        {MAIN_ACTION_LABELS[main]}
+                    </Button>
+                </FlexItem>
+                <FlexItem>
+                    <RowMenu label={cockpit.format(_("Actions for $0"), name)} menuRef={menuRef}>
+                        {menu}
+                    </RowMenu>
+                </FlexItem>
+            </Flex>
+        </Td>
+    );
+}
+
 function RowView({
     row,
     failure,
@@ -259,20 +298,7 @@ function RowView({
                         testId="device-signal"
                     />
                 )}
-                <Td isActionCell>
-                    <Flex flexWrap={{ default: "nowrap" }} justifyContent={{ default: "justifyContentFlexEnd" }}>
-                        <FlexItem>
-                            <Button variant="secondary" isDisabled={busy} onClick={onMain} data-action={main}>
-                                {MAIN_ACTION_LABELS[main]}
-                            </Button>
-                        </FlexItem>
-                        <FlexItem>
-                            <RowMenu label={cockpit.format(_("Actions for $0"), name)} menuRef={menuRef}>
-                                {menu}
-                            </RowMenu>
-                        </FlexItem>
-                    </Flex>
-                </Td>
+                <ActionsCell busy={busy} main={main} onMain={onMain} name={name} menuRef={menuRef} menu={menu} />
             </Tr>
             {action.kind === "failed" && (
                 <Tr ref={failure}>
@@ -326,38 +352,22 @@ function useRowFocus(path: ObjectPath): {
     return { row, failure, menu, ask };
 }
 
-/** One device's rows in its group's table body: its own, and a second for its failure alert when there is one. */
-export function DeviceRow(props: DeviceRowProps): JSX.Element {
-    const { path, device, radioActions, pairingBusy, pairingFinishing, pairingCancelling } = props;
-    const { onPair, onCancelPairing, onDetails, actions, bluez } = props;
-    const dialogs = useDialogs();
-    const name = shownName(device);
-    const context: RowContext = { radioActions, pairingHere: pairingBusy, pairingFinishing, pairingCancelling };
-    const main = mainAction(device, context);
-    const busy = props.action.kind === "busy";
-    const { row, failure, menu: menuRef, ask } = useRowFocus(path);
-
-    // every attempt is a closed call: the same path, method and value whenever it is repeated
+/**
+ * The row's calls to BlueZ. Every attempt is a closed call, the same path, method and value whenever the list repeats
+ * it; Block, Rename and Forget ask first through `ask`, which books the focus's return.
+ */
+function rowCalls(
+    { path, device, actions, bluez }: Pick<DeviceRowProps, "path" | "device" | "actions" | "bluez">,
+    name: string,
+    dialogs: Dialogs,
+    ask: <T>(open: () => Promise<T>) => Promise<T>,
+): RowCalls {
     const run = (what: string, task: () => Promise<unknown>): Promise<void> =>
         actions.run(path, { label: cockpit.format(_("$0 $1"), what, name), task });
     const setFlag = (what: string, property: "Trusted" | "Blocked", value: boolean): Promise<void> =>
         run(what, () => bluez.setProperty(path, DEVICE_IFACE, property, cockpit.variant("b", value)));
     const callDevice = (what: string, method: "Connect" | "Disconnect"): Promise<void> =>
         run(what, () => bluez.call(path, DEVICE_IFACE, method, [], CONNECTION_TIMEOUT_MS));
-
-    // The main Details button is its own return; the menu's item is gone once the menu closes, so its return is the
-    // row's menu toggle, as a dialog's is.
-    const detailsFrom = (control: Element | null): void => {
-        onDetails(path, control ?? row.current?.querySelector('[data-action="menu"]') ?? document.body);
-    };
-    const mainHandlers: Readonly<Record<MainAction, () => unknown>> = {
-        details: () => detailsFrom(row.current?.querySelector('[data-action="details"]') ?? null),
-        "cancel-pairing": () => onCancelPairing(path),
-        pair: () => onPair(path),
-        unblock: () => setFlag(_("Unblock"), "Blocked", false),
-        connect: () => callDevice(_("Connect"), "Connect"),
-        disconnect: () => callDevice(_("Disconnect"), "Disconnect"),
-    };
 
     const block = async (): Promise<void> => {
         if (device.Blocked) {
@@ -379,29 +389,61 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
         }
     };
 
-    const menu = [
-        <DropdownItem key="details" onClick={() => detailsFrom(null)} data-action="details">
+    return { setFlag, callDevice, block, rename, forget };
+}
+
+/** The kebab menu's items, a function of their own so the row stays under the function cap. */
+function rowMenuItems(device: Device1, busy: boolean, calls: RowCalls, onDetails: () => void): readonly JSX.Element[] {
+    return [
+        <DropdownItem key="details" onClick={() => onDetails()} data-action="details">
             {_("Details")}
         </DropdownItem>,
         <DropdownItem
             key="trust"
             isDisabled={busy}
-            onClick={() => void setFlag(device.Trusted ? _("Untrust") : _("Trust"), "Trusted", !device.Trusted)}
+            onClick={() => void calls.setFlag(device.Trusted ? _("Untrust") : _("Trust"), "Trusted", !device.Trusted)}
             data-action="trust"
         >
             {device.Trusted ? _("Untrust") : _("Trust")}
         </DropdownItem>,
-        <DropdownItem key="block" isDisabled={busy} onClick={() => void block()} data-action="block">
+        <DropdownItem key="block" isDisabled={busy} onClick={() => void calls.block()} data-action="block">
             {device.Blocked ? _("Unblock") : _("Block")}
         </DropdownItem>,
-        <DropdownItem key="rename" isDisabled={busy} onClick={() => void rename()} data-action="rename">
+        <DropdownItem key="rename" isDisabled={busy} onClick={() => void calls.rename()} data-action="rename">
             {_("Rename")}
         </DropdownItem>,
         <Divider key="divider" />,
-        <DropdownItem key="forget" isDanger isDisabled={busy} onClick={() => void forget()} data-action="forget">
+        <DropdownItem key="forget" isDanger isDisabled={busy} onClick={() => void calls.forget()} data-action="forget">
             {_("Forget")}
         </DropdownItem>,
     ];
+}
+
+/** One device's rows in its group's table body: its own, and a second for its failure alert when there is one. */
+export function DeviceRow(props: DeviceRowProps): JSX.Element {
+    const { path, device, radioActions, pairingBusy, pairingFinishing, pairingCancelling } = props;
+    const { onPair, onCancelPairing, onDetails, actions, bluez } = props;
+    const dialogs = useDialogs();
+    const name = shownName(device);
+    const context: RowContext = { radioActions, pairingHere: pairingBusy, pairingFinishing, pairingCancelling };
+    const main = mainAction(device, context);
+    const busy = props.action.kind === "busy";
+    const { row, failure, menu: menuRef, ask } = useRowFocus(path);
+    const calls = rowCalls({ path, device, actions, bluez }, name, dialogs, ask);
+
+    // The main Details button is its own return; the menu's item is gone once the menu closes, so its return is the
+    // row's menu toggle, as a dialog's is.
+    const detailsFrom = (control: Element | null): void => {
+        onDetails(path, control ?? row.current?.querySelector('[data-action="menu"]') ?? document.body);
+    };
+    const mainHandlers: Readonly<Record<MainAction, () => unknown>> = {
+        details: () => detailsFrom(row.current?.querySelector('[data-action="details"]') ?? null),
+        "cancel-pairing": () => onCancelPairing(path),
+        pair: () => onPair(path),
+        unblock: () => calls.setFlag(_("Unblock"), "Blocked", false),
+        connect: () => calls.callDevice(_("Connect"), "Connect"),
+        disconnect: () => calls.callDevice(_("Disconnect"), "Disconnect"),
+    };
 
     return (
         <RowView
@@ -418,7 +460,7 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
             name={name}
             status={statusWords(device, context)}
             main={main}
-            menu={menu}
+            menu={rowMenuItems(device, busy, calls, () => detailsFrom(null))}
             onMain={() => void mainHandlers[main]()}
         />
     );
