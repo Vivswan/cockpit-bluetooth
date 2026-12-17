@@ -5,13 +5,14 @@ sorted list of strings, so a recording and a fresh run diff line by line. State 
 which makes the order part of the contract.
 
     scenario              what it asks
-    introspection         the org.bluez.* interfaces and their method names on /, /org/bluez and the adapter
+    introspection         the page's interfaces and their page-used methods on /, /org/bluez and the adapter
     power                 Powered off with Discoverable set, then on again: Powered, Discovering, Discoverable
     discoverable-timeout  Discoverable under a short DiscoverableTimeout, and once it ran out
     pairable              Pairable off and on
     alias                 Alias set, and reset with "" (bluetoothd shows Name again)
     discovery             StartDiscovery, the peer the scan finds, a second StartDiscovery, StopDiscovery
-    device                the found peer: Device1's methods, the properties always shown, its state, its refusals, RemoveDevice
+    device                the found peer: the Device1 methods the page calls, the page-read properties every device carries
+                          (RSSI, WakeAllowed and the other conditional ones apart, Battery1 apart), its state, its refusals, RemoveDevice
     refusals              StopDiscovery with none started, RemoveDevice on an unknown path
     rfkill                Powered on under a software block, where the session can set one
 
@@ -25,7 +26,7 @@ second btvirt controller on a runner, the peer node in the release VM.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import dbus
 from rfkill import soft_blocked
@@ -76,6 +77,72 @@ CONDITIONAL_DEVICE_PROPERTIES = frozenset(
 STATE_PROPERTIES = ("Paired", "Bonded", "Connected", "Trusted", "Blocked")
 
 
+class PageUse(NamedTuple):
+    """What src/ touches on one org.bluez interface: the methods it calls and the properties it reads."""
+
+    methods: frozenset[str]
+    properties: frozenset[str]
+
+
+# The org.bluez names src/ reads or calls, kept by hand; test/unit/contract/test_scenarios.py holds each to a member
+# access or a quoted key outside src/bluez/types.ts, which declares more than the page reads. The contract compares
+# these alone.
+#
+# Outside by construction: HealthManager1 (5.85's --enable-health build; upstream removed the health plugin in
+# e2551c5b9809, "build: Remove health profiles support", in 5.86), Media1 and NetworkServer1 (the audio and network
+# plugins' build), LEAdvertisingManager1 (LE controllers, 5.87 src/adapter.c:9424), AdvertisementMonitorManager1
+# (experimental mode on an LE controller, :9426-9439), managers the page never touches (GattManager1,
+# BatteryProviderManager1, ProfileManager1) and Adapter1 methods it never calls (GetDiscoveryFilters, SetDiscoveryFilter).
+PAGE_USES: dict[str, PageUse] = {
+    ADAPTER_IFACE: PageUse(
+        methods=frozenset({"StartDiscovery", "StopDiscovery", "RemoveDevice"}),
+        properties=frozenset(
+            {
+                "Address",
+                "Name",
+                "Alias",
+                "Powered",
+                "PowerState",
+                "Discoverable",
+                "DiscoverableTimeout",
+                "Pairable",
+                "PairableTimeout",
+                "Discovering",
+            }
+        ),
+    ),
+    DEVICE_IFACE: PageUse(
+        methods=frozenset({"Connect", "Disconnect", "ConnectProfile", "DisconnectProfile", "Pair", "CancelPairing"}),
+        properties=frozenset(
+            {
+                "Address",
+                "AddressType",
+                "Name",
+                "Icon",
+                "Class",
+                "Appearance",
+                "UUIDs",
+                "Paired",
+                "Bonded",
+                "Connected",
+                "Trusted",
+                "Blocked",
+                "WakeAllowed",
+                "Alias",
+                "Adapter",
+                "Modalias",
+                "RSSI",
+                "TxPower",
+            }
+        ),
+    ),
+    "org.bluez.Battery1": PageUse(methods=frozenset(), properties=frozenset({"Percentage", "Source"})),
+    "org.bluez.AgentManager1": PageUse(
+        methods=frozenset({"RegisterAgent", "UnregisterAgent", "RequestDefaultAgent"}), properties=frozenset()
+    ),
+}
+
+
 class UnavailableError(Exception):
     """The session lacks what the scenario needs; the scenario answers so instead of failing the run."""
 
@@ -86,13 +153,20 @@ def device_path(adapter: str, address: str) -> str:
     return adapter + "/dev_" + address.replace(":", "_").upper()
 
 
+def page_methods(iface: str, names: list[str]) -> list[str]:
+    """The methods of the interface that the page calls, among the names introspection listed."""
+
+    return sorted(set(names) & PAGE_USES[iface].methods)
+
+
 def introspected(session: Session, label: str, path: str) -> Answers:
-    """The org.bluez.* interfaces at path and each one's methods, as "<label> interfaces" and "<label> <iface> methods"."""
+    """The page's interfaces at path and each one's page-used methods, as "<label> interfaces" and "<label> <iface> methods"."""
 
     methods = session.introspect(path)
-    answers: Answers = {f"{label} interfaces": sorted(methods)}
-    for iface, names in sorted(methods.items()):
-        answers[f"{label} {iface} methods"] = names
+    present = sorted(iface for iface in methods if iface in PAGE_USES)
+    answers: Answers = {f"{label} interfaces": present}
+    for iface in present:
+        answers[f"{label} {iface} methods"] = page_methods(iface, methods[iface])
 
     return answers
 
@@ -193,11 +267,14 @@ def device(session: Session) -> Answers:
     if not session.present(peer):
         raise UnavailableError("the scan left no peer device to ask")
 
-    # Peer profiles determine MediaControl1 (profiles/audio/control.c), and bearers determine Bearer.BREDR1 and
-    # Bearer.LE1 (src/bearer.c, since 5.84).
-    answers: Answers = {"device org.bluez.Device1 methods": session.introspect(peer).get(DEVICE_IFACE, [])}
+    methods = session.introspect(peer).get(DEVICE_IFACE, [])
+    answers: Answers = {"device org.bluez.Device1 methods": page_methods(DEVICE_IFACE, methods)}
     names = session.property_names(peer, DEVICE_IFACE)
-    answers["properties always shown"] = [name for name in names if name not in CONDITIONAL_DEVICE_PROPERTIES]
+    answers["properties always shown"] = [
+        name
+        for name in names
+        if name in PAGE_USES[DEVICE_IFACE].properties and name not in CONDITIONAL_DEVICE_PROPERTIES
+    ]
     for name in STATE_PROPERTIES:
         answers[name] = session.get(peer, DEVICE_IFACE, name) if name in names else "absent"
     answers["Adapter is the adapter"] = session.get(peer, DEVICE_IFACE, "Adapter") == adapter
