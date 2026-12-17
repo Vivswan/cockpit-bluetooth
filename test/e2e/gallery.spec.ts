@@ -68,17 +68,17 @@ const THEME_MARKS = {
 // The unit while nobody owns org.bluez: what each state sets on the fake unit, and the title the page shows for it.
 const UNIT_STATES = [
     { state: "service-stopped", active: "inactive", load: "loaded", title: "Bluetooth service is stopped" },
-    { state: "service-starting", active: "activating", load: "loaded", title: "Starting the Bluetooth service..." },
-    { state: "service-stopping", active: "deactivating", load: "loaded", title: "Bluetooth service is stopping..." },
-    { state: "service-unanswering", active: "active", load: "loaded", title: "The Bluetooth service is unavailable." },
+    { state: "service-starting", active: "activating", load: "loaded", title: "Starting Bluetooth service..." },
+    { state: "service-stopping", active: "deactivating", load: "loaded", title: "Stopping Bluetooth service..." },
+    { state: "service-unanswering", active: "active", load: "loaded", title: "Bluetooth service is unavailable" },
     { state: "bluez-missing", active: "inactive", load: "not-found", title: "Bluetooth support is not installed" },
     {
         state: "service-masked",
         active: "inactive",
         load: "masked",
-        title: "The Bluetooth service is disabled by system policy.",
+        title: "Bluetooth service is disabled by system policy",
     },
-    { state: "service-broken", active: "inactive", load: "error", title: "The Bluetooth service cannot load." },
+    { state: "service-broken", active: "inactive", load: "error", title: "Bluetooth service cannot load" },
 ] as const;
 // The radio's switch as the page reads it: a software block offers Unblock, a hardware block does not.
 const BLOCKS = [

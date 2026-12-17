@@ -63,10 +63,10 @@ Then reload Cockpit and open "Bluetooth" in the menu.
 |---|---|---|
 | Bluetooth service is stopped | bluetoothd is installed and not running; Cockpit requests D-Bus activation when the page opens with no service owner | Start Bluetooth service; this usually needs administrative access |
 | Bluetooth support is not installed | the `bluez` package is missing | Install Bluetooth support, when Cockpit's package dialog offers it, or install `bluez` yourself |
-| The Bluetooth service is disabled by system policy | `bluetooth.service` is masked | `systemctl unmask bluetooth.service` |
-| The Bluetooth service could not be checked | systemd did not answer about `bluetooth.service` | Check again; View logs if it repeats |
-| The Bluetooth service cannot load | the unit has an error | View logs |
-| The Bluetooth service is unavailable | the unit reports running, but nothing answers on the bus | View logs; restart the service |
+| Bluetooth service is disabled by system policy | `bluetooth.service` is masked | `systemctl unmask bluetooth.service` |
+| Bluetooth service could not be checked | systemd did not answer about `bluetooth.service` | Check again; View logs if it repeats |
+| Bluetooth service cannot load | the unit has an error | View logs |
+| Bluetooth service is unavailable | the unit reports running, but nothing answers on the bus | View logs; restart the service |
 | You don't have permission to manage Bluetooth | access to the Bluetooth service was denied, by this host's D-Bus policy or by BlueZ | turn on administrative access, which retries through the privileged bridge; Check again retries as you are |
 | Connection to this computer was lost | Cockpit lost contact with Bluetooth, or the system bus did not reply | Check again, or reconnect the session |
 | No Bluetooth adapter found | no adapter is present | connect one and Check again |

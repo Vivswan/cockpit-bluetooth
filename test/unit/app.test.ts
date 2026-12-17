@@ -14,6 +14,18 @@ const PATTERNFLY = join(ROOT, "node_modules", "@patternfly", "patternfly");
 const UTILITIES = join(PATTERNFLY, "utilities");
 const COMPONENTS_SHEET = join(PATTERNFLY, "components", "_index.css");
 
+// The spinner panels' captions start with one of these verbs and end in "...".
+const CAPTION_VERBS = ["Checking", "Loading", "Starting", "Stopping"];
+
+// The two host titles outside the visual pass keep their sentence shape.
+const SENTENCE_TITLES = new Set(["Connection to this computer was lost.", "You don't have permission to manage Bluetooth."]);
+
+// The distinct titles the EmptyStatePanel reader takes from src/app.tsx; a new panel updates it.
+const PANEL_TITLES = 10;
+
+// The distinct titles the unavailable() reader takes from src/app.tsx; a new unavailable state updates it.
+const UNAVAILABLE_TITLES = 3;
+
 /** Whether `css` has a rule for the class `name` itself, not for one that starts with it. */
 function defines(css: string, name: string): boolean {
     return new RegExp(`\\.${name}(?![\\w-])`).test(css);
@@ -77,6 +89,64 @@ function modalTagsIn(file: string, source: string): ModalTag[] {
     return tags;
 }
 
+/** One empty-state title src/app.tsx translates, and whether it captions a spinner (an EmptyStatePanel `loading`). */
+interface EmptyStateTitle {
+    readonly text: string;
+    readonly caption: boolean;
+}
+
+/** The string a `_("...")` call translates, null for any other expression. */
+function translated(node: ts.Node | undefined, parsed: ts.SourceFile): string | null {
+    if (node === undefined || !ts.isCallExpression(node) || node.expression.getText(parsed) !== "_") return null;
+    const [first] = node.arguments;
+
+    return first !== undefined && ts.isStringLiteral(first) ? first.text : null;
+}
+
+/** The title an EmptyStatePanel element translates (`title={_("...")}`), null for any other node. */
+function panelTitle(node: ts.Node, parsed: ts.SourceFile): EmptyStateTitle | null {
+    const isElement = ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node);
+    if (!isElement || node.tagName.getText(parsed) !== "EmptyStatePanel") return null;
+    const attributes = node.attributes.properties.filter(ts.isJsxAttribute);
+    const title = attributes.find((attribute) => attribute.name.getText(parsed) === "title")?.initializer;
+    const text = title !== undefined && ts.isJsxExpression(title) ? translated(title.expression, parsed) : null;
+    if (text === null) return null;
+
+    return { text, caption: attributes.some((attribute) => attribute.name.getText(parsed) === "loading") };
+}
+
+/** The title an `unavailable(_("..."), ...)` call passes first, null for any other node. */
+function unavailableTitle(node: ts.Node, parsed: ts.SourceFile): string | null {
+    if (!ts.isCallExpression(node) || node.expression.getText(parsed) !== "unavailable") return null;
+
+    return translated(node.arguments[0], parsed);
+}
+
+/** The empty-state titles src/app.tsx translates, by reader: its EmptyStatePanel elements and its `unavailable()` calls. */
+function emptyStateTitles(): { readonly panels: EmptyStateTitle[]; readonly unavailable: string[] } {
+    const parsed = ts.createSourceFile("app.tsx", readFileSync(join(ROOT, "src", "app.tsx"), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const panels: EmptyStateTitle[] = [];
+    const unavailable: string[] = [];
+    const visit = (node: ts.Node): void => {
+        const panel = panelTitle(node, parsed);
+        if (panel !== null) panels.push(panel);
+        const title = unavailableTitle(node, parsed);
+        if (title !== null) unavailable.push(title);
+        ts.forEachChild(node, visit);
+    };
+    visit(parsed);
+
+    return { panels, unavailable };
+}
+
+/** Whether `title` breaks its shape: a caption without its verb or its ellipsis, a phrase with a full stop or a leading "The". */
+function misshapen({ text, caption }: EmptyStateTitle): boolean {
+    if (SENTENCE_TITLES.has(text)) return false;
+    if (caption) return !text.endsWith("...") || !CAPTION_VERBS.some((verb) => text.startsWith(`${verb} `));
+
+    return text.endsWith(".") || text.startsWith("The ");
+}
+
 function modalTags(): ModalTag[] {
     return [...new Bun.Glob("**/*.tsx").scanSync({ cwd: join(ROOT, "src"), absolute: true })].flatMap((file) =>
         modalTagsIn(relative(ROOT, file), readFileSync(file, "utf8")),
@@ -122,4 +192,15 @@ test("the placement reading takes position=\"top\" braced or not, and no look-al
     expect(read('<Modal position={"top"}>x</Modal>')).toEqual(["top"]);
     expect(read('<Modal position="top" />')).toEqual(["top"]);
     expect(read('<ModalHeader position="top" />')).toEqual([]);
+});
+
+// A title's shape is otherwise the eye's to check: a full stop or a leading "The" on a phrase, a caption without its
+// ellipsis. The count per reader fails a reader that finds nothing.
+test("every empty-state title of the page is a short phrase, and every spinner's caption is verb-first and ends in ...", () => {
+    const { panels, unavailable } = emptyStateTitles();
+    expect(new Set(panels.map(({ text }) => text)).size).toBe(PANEL_TITLES);
+    expect(new Set(unavailable).size).toBe(UNAVAILABLE_TITLES);
+
+    const titles = [...panels, ...unavailable.map((text) => ({ text, caption: false }))];
+    expect(titles.filter(misshapen).map(({ text }) => text)).toEqual([]);
 });

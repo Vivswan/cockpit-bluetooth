@@ -160,7 +160,7 @@ test.describe("nobody owns org.bluez", () => {
         await frame.getByRole("button", { name: "Start Bluetooth service" }).click();
 
         // A Type=dbus unit: the start job runs until BlueZ owns its name, which the fake's bluetoothd does here.
-        await expect(frame.getByText("Starting the Bluetooth service...")).toBeVisible();
+        await expect(frame.getByText("Starting Bluetooth service...")).toBeVisible();
         await expect.poll(() => systemd.property(UNIT_PATH, UNIT_IFACE, "ActiveState")).toBe('s "activating"');
         mock.claimName();
         await expect.poll(() => systemd.property(UNIT_PATH, UNIT_IFACE, "ActiveState")).toBe('s "active"');

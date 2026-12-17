@@ -339,7 +339,7 @@ test.describe("nobody owns org.bluez", () => {
     test("the service runs but does not answer", async ({ page, systemd }) => {
         const frame = pageFrame(page);
         setUnit(systemd, "ActiveState", "active");
-        await expect(frame.getByText("The Bluetooth service is unavailable.")).toBeVisible();
+        await expect(frame.getByText("Bluetooth service is unavailable")).toBeVisible();
 
         await expectAccessibleAndNamed(page);
     });

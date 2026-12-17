@@ -58,11 +58,11 @@ function OfferPanel({ offer, busy, installAvailable, onStart, onInstall, onCheck
 
     switch (offer) {
         case "checking":
-            return <EmptyStatePanel loading title={_("Checking the Bluetooth service...")} />;
+            return <EmptyStatePanel loading title={_("Checking Bluetooth service...")} />;
         case "starting":
-            return <EmptyStatePanel loading title={_("Starting the Bluetooth service...")} />;
+            return <EmptyStatePanel loading title={_("Starting Bluetooth service...")} />;
         case "stopping":
-            return <EmptyStatePanel loading title={_("Bluetooth service is stopping...")} />;
+            return <EmptyStatePanel loading title={_("Stopping Bluetooth service...")} />;
         case "start":
             return (
                 <EmptyStatePanel
@@ -87,23 +87,23 @@ function OfferPanel({ offer, busy, installAvailable, onStart, onInstall, onCheck
         case "masked":
             return (
                 <EmptyStatePanel
-                    title={_("The Bluetooth service is disabled by system policy.")}
+                    title={_("Bluetooth service is disabled by system policy")}
                     secondary={<ViewLogsLink />}
                 />
             );
         case "unreachable":
             return unavailable(
-                _("The Bluetooth service could not be checked."),
+                _("Bluetooth service could not be checked"),
                 _("systemd did not answer about bluetooth.service."),
             );
         case "broken":
             return unavailable(
-                _("The Bluetooth service cannot load."),
+                _("Bluetooth service cannot load"),
                 _("Its systemd unit has an error; the logs say which."),
             );
         case "unanswering":
             return unavailable(
-                _("The Bluetooth service is unavailable."),
+                _("Bluetooth service is unavailable"),
                 _("The service reports running, but it does not answer on the bus."),
             );
     }
