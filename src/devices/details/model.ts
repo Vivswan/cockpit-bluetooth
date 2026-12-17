@@ -6,6 +6,7 @@ import cockpit from "cockpit";
 
 import { decodeAppearance } from "../../bluez/decode/appearance";
 import { type DeviceClass, decodeClass } from "../../bluez/decode/class";
+import { companyName } from "../../bluez/decode/companies";
 import { type DeviceKind, deviceKind } from "../../bluez/decode/kind";
 import { normalizeUuid, uuidName } from "../../bluez/decode/uuids";
 import { describeError, type ErrorDescription, errorFields } from "../../bluez/errors";
@@ -137,7 +138,10 @@ function appearanceValue(value: number): string | null {
     return words(appearance.category);
 }
 
-/** The vendor and product IDs of a modalias, lsusb style, with the bus that assigned them; null for another shape. */
+/**
+ * The vendor and product IDs of a modalias, lsusb style, with the namespace the vendor id belongs to: the USB vendor
+ * ids, or the Bluetooth SIG's company identifiers, led by the brand when the page knows the id; null for another shape.
+ */
 function vendorValue(modalias: string): string | null {
     const match = MODALIAS.exec(modalias);
     if (match === null) {
@@ -145,9 +149,13 @@ function vendorValue(modalias: string): string | null {
     }
 
     const [, bus, vendor, product] = match;
-    const assigner = bus.toLowerCase() === "usb" ? _("USB") : _("Bluetooth");
+    const ids = `${vendor.toLowerCase()}:${product.toLowerCase()}`;
+    if (bus.toLowerCase() === "usb") {
+        return `${ids} (${_("USB")})`;
+    }
 
-    return `${vendor.toLowerCase()}:${product.toLowerCase()} (${assigner})`;
+    const brand = companyName(Number.parseInt(vendor, 16));
+    return brand === null ? `${ids} (${_("Bluetooth SIG")})` : `${brand} (${ids}, ${_("Bluetooth SIG")})`;
 }
 
 function batteryValue(battery: Battery1 | undefined): string | null {

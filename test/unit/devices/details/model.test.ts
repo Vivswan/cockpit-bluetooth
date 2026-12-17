@@ -53,7 +53,7 @@ describe("detailRows", () => {
             { term: "Address type", value: "public" },
             { term: "Type", value: "Phone" },
             { term: "Class", value: "phone, smartphone (networking, capturing, object transfer, telephony)" },
-            { term: "Vendor and product", value: "000f:1200 (Bluetooth)" },
+            { term: "Vendor and product", value: "Broadcom (000f:1200, Bluetooth SIG)" },
             { term: "Battery", value: "80% (HFP 1.7)" },
             { term: "Signal strength", value: "-79 dBm" },
             { term: "Transmit power", value: "0 dBm" },
@@ -86,6 +86,12 @@ describe("detailRows", () => {
 
         expect(rows.map((row) => row.term)).not.toContain("Class");
         expect(rows.find((row) => row.term === "Battery")?.value).toBe("15%");
+    });
+
+    test("a SIG company id the page does not name stays a number, labelled as the SIG's", () => {
+        const rows = detailRows({ ...PHONE, Modalias: "bluetooth:v2B8Ap0001d0100" }, undefined);
+
+        expect(rows.find((row) => row.term === "Vendor and product")?.value).toBe("2b8a:0001 (Bluetooth SIG)");
     });
 
     test("the LE report's 127 for an unavailable RSSI is no signal row", () => {
