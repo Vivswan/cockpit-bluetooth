@@ -5,12 +5,15 @@
 // spec checks the first paint for serious and critical violations. The details drawer is scanned open on a device
 // with services, its title holding focus; the device list's own rows are the devices spec's. The ready page with
 // its devices and the radio-off banner with the plain user's Unblock alert are scanned under the dark style too,
-// where axe's colour-contrast rule reads the dark tokens.
+// where axe's colour-contrast rule reads the dark tokens; at a phone's width both device cards keep their titles and
+// nothing scrolls sideways.
 import type { FrameLocator, Locator, Page } from "@playwright/test";
 import {
+    atViewport,
     type BluezMock,
     expect,
     expectAccessible,
+    expectNoHorizontalScroll,
     lane,
     pageFrame,
     setUnit,
@@ -38,6 +41,9 @@ const UUID_AUDIO_SOURCE = "0000110a-0000-1000-8000-00805f9b34fb";
 // The roles the page's controls carry; an exposed element of any of them needs a name.
 const CONTROL_ROLES = ["button", "link", "switch", "checkbox", "combobox", "textbox"] as const;
 const MAX_TABS = 20;
+
+// A phone's width: the shell folds its sidebar away, the page frame takes it all, and the tables stack.
+const PHONE_WIDTH = { width: 375, height: 800 };
 
 test.describe.configure({ mode: "serial" });
 
@@ -107,6 +113,11 @@ test("ready: two adapters, the picker open", async ({ page, mock }) => {
     mock.call("/", BLUEZ_MOCK_IFACE, "RemoveAdapterWithDevices", "s", "hci1");
     await expect(picker).toHaveCount(0);
 });
+
+/** The paired card and the other-devices card, both filled by the fixture set. */
+function deviceCards(frame: FrameLocator): Locator[] {
+    return ["paired", "unpaired"].map((group) => frame.locator(`[data-testid="device-card"][data-group="${group}"]`));
+}
 
 /** The name button of the row of the device at `address`, which opens its details. */
 function nameButton(frame: FrameLocator, address: string): Locator {
@@ -270,12 +281,26 @@ test("dark style: the ready page with both device cards", async ({ page }) => {
     skipOnReal("the fixture set is the fake's");
     const frame = pageFrame(page);
     // a card renders empty too: a row in each is what puts both tables under axe
-    for (const group of ["paired", "unpaired"]) {
-        const card = frame.locator(`[data-testid="device-card"][data-group="${group}"]`);
+    for (const card of deviceCards(frame)) {
         await expect(card.getByTestId("device-row").first()).toBeVisible();
     }
 
     await underTheme(page, "dark", () => expectAccessibleAndNamed(page));
+});
+
+test("375 px: both device cards keep their titles, nothing scrolls sideways, no serious or critical axe violations", async ({
+    page,
+}) => {
+    skipOnReal("the fixture set is the fake's");
+    const frame = pageFrame(page);
+
+    await atViewport(page, PHONE_WIDTH, async () => {
+        for (const card of deviceCards(frame)) {
+            await expect(card.getByTestId("group-count")).toBeVisible();
+        }
+        await expectNoHorizontalScroll(page);
+        await expectAccessibleAndNamed(page);
+    });
 });
 
 test("radio switched off", async ({ page, bluez, rfkill }) => {
