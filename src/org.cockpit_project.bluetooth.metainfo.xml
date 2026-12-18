@@ -13,4 +13,7 @@
   <extends>org.cockpit_project.cockpit</extends>
   <launchable type="cockpit-manifest">bluetooth</launchable>
   <url type="homepage">https://github.com/Vivswan/cockpit-bluetooth</url>
+  <releases>
+    <release version="1.0.0" date="2026-12-17" />
+  </releases>
 </component>
