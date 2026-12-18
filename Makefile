@@ -76,13 +76,15 @@ LINGUAS=$(basename $(notdir $(PO_FILES)))
 po:
 	mkdir -p $@
 
-po/$(PACKAGE_NAME).js.pot: $(JS_SOURCES) | po
+# xgettext's C reader counts a trailing comma as one more argument, and a wrapped call ends in one: each
+# :1,2t and :1,2,4t form takes such a call, which the exact counts beside it would skip
+po/$(PACKAGE_NAME).js.pot: $(JS_SOURCES) Makefile | po
 	xgettext --default-domain=$(PACKAGE_NAME) --output=$@ --language=C --keyword= \
 		--add-comments=Translators: \
-		--keyword=_:1,1t --keyword=_:1c,2,2t --keyword=C_:1c,2 \
+		--keyword=_:1,1t --keyword=_:1,2t --keyword=_:1c,2,2t --keyword=C_:1c,2 \
 		--keyword=N_ --keyword=NC_:1c,2 \
-		--keyword=gettext:1,1t --keyword=gettext:1c,2,2t \
-		--keyword=ngettext:1,2,3t --keyword=ngettext:1c,2,3,4t \
+		--keyword=gettext:1,1t --keyword=gettext:1,2t --keyword=gettext:1c,2,2t \
+		--keyword=ngettext:1,2,3t --keyword=ngettext:1,2,4t --keyword=ngettext:1c,2,3,4t \
 		--keyword=gettextCatalog.getString:1,3c --keyword=gettextCatalog.getPlural:2,3,4c \
 		--from-code=UTF-8 $(JS_SOURCES) && \
 	sed -i '/^#/ s/, c-format//; s/charset=CHARSET/charset=UTF-8/g' $@
@@ -102,6 +104,11 @@ po/$(PACKAGE_NAME).pot: po/$(PACKAGE_NAME).html.pot po/$(PACKAGE_NAME).js.pot po
 
 po/LINGUAS: $(PO_SET) $(PO_FILES) | po
 	echo $(LINGUAS) | tr ' ' '\n' > $@
+
+# every language carries every string the code marks: msgcmp names each msgid of the template a catalog lacks or
+# leaves untranslated; `msgmerge --update po/<lang>.po po/$(PACKAGE_NAME).pot` adds a new string for translation
+check-po: po/$(PACKAGE_NAME).pot
+	status=0; for po in $(PO_FILES); do msgcmp $$po po/$(PACKAGE_NAME).pot || status=1; done; exit $$status
 
 #
 # Build/Install/dist
@@ -171,6 +178,6 @@ $(NODE_MODULES_TEST): package.json bun.lock
 	bun install --frozen-lockfile
 	touch $@
 
-.PHONY: all clean install devel-install devel-uninstall print-version dist watch
+.PHONY: all check-po clean install devel-install devel-uninstall print-version dist watch
 
 -include packaging/packaging.mk

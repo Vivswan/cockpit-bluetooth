@@ -1,0 +1,1633 @@
+# Hindi translations for cockpit-bluetooth.
+# This file is distributed under the same license as cockpit-bluetooth.
+# Automatically generated, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: cockpit-bluetooth\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-18 01:40-0500\n"
+"PO-Revision-Date: 2026-12-18 01:21-0500\n"
+"Last-Translator: Automatically generated\n"
+"Language-Team: none\n"
+"Language: hi\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=n > 1;\n"
+
+#: src/index.html:4 src/app.tsx:390 src/manifest.json:0
+#: src/org.cockpit_project.bluetooth.metainfo.xml:6
+msgid "Bluetooth"
+msgstr "ब्लूटूथ"
+
+#: src/adapter/adapter-card.tsx:27
+msgid "1 minute"
+msgstr "1 मिनट"
+
+#: src/adapter/adapter-card.tsx:28
+msgid "3 minutes"
+msgstr "3 मिनट"
+
+#: src/adapter/adapter-card.tsx:29
+msgid "5 minutes"
+msgstr "5 मिनट"
+
+#: src/adapter/adapter-card.tsx:30
+msgid "Until turned off"
+msgstr "बंद करने तक"
+
+#: src/adapter/adapter-card.tsx:71
+msgid "$0 second"
+msgid_plural "$0 seconds"
+msgstr[0] "$0 सेकंड"
+msgstr[1] "$0 सेकंड"
+
+#: src/adapter/adapter-card.tsx:118
+msgid "Adapter: $0"
+msgstr "अडैप्टर: $0"
+
+#: src/adapter/adapter-card.tsx:129 src/pairing/prompts/dialogs.tsx:114
+msgid "Adapter"
+msgstr "अडैप्टर"
+
+#: src/adapter/adapter-card.tsx:171
+msgid "$0 connected device will disconnect."
+msgid_plural "$0 connected devices will disconnect."
+msgstr[0] "$0 कनेक्ट किया गया डिवाइस डिसकनेक्ट हो जाएगा।"
+msgstr[1] "$0 कनेक्ट किए गए डिवाइस डिसकनेक्ट हो जाएंगे।"
+
+#: src/adapter/adapter-card.tsx:178
+msgid "Turn off Bluetooth?"
+msgstr "ब्लूटूथ बंद करें?"
+
+#: src/adapter/adapter-card.tsx:180
+msgid "Turn off"
+msgstr "बंद करें"
+
+#: src/adapter/adapter-card.tsx:194 src/adapter/adapter-card.tsx:201
+msgid "Power"
+msgstr "पावर"
+
+#: src/adapter/adapter-card.tsx:212
+msgid "Rename adapter"
+msgstr "अडैप्टर का नाम बदलें"
+
+#: src/adapter/adapter-card.tsx:213
+msgid "The system name is $0."
+msgstr "सिस्टम का नाम $0 है।"
+
+#: src/adapter/adapter-card.tsx:215
+msgid "Use system name"
+msgstr "सिस्टम का नाम इस्तेमाल करें"
+
+#: src/adapter/adapter-card.tsx:224 src/ui/name-dialog.tsx:60
+msgid "Name"
+msgstr "नाम"
+
+#: src/adapter/adapter-card.tsx:237 src/adapter/adapter-card.tsx:241
+#: src/devices/device-row.tsx:397 src/devices/device-row.tsx:428
+msgid "Rename"
+msgstr "नाम बदलें"
+
+#: src/adapter/adapter-card.tsx:292
+msgid "$0 timeout"
+msgstr "$0 टाइमआउट"
+
+#: src/adapter/adapter-card.tsx:315
+msgid "Discoverable on"
+msgstr "खोजने योग्य: चालू"
+
+#: src/adapter/adapter-card.tsx:315
+msgid "Discoverable off"
+msgstr "खोजने योग्य: बंद"
+
+#: src/adapter/adapter-card.tsx:316
+msgid "Pairable on"
+msgstr "जोड़ने योग्य: चालू"
+
+#: src/adapter/adapter-card.tsx:316
+msgid "Pairable off"
+msgstr "जोड़ने योग्य: बंद"
+
+#: src/adapter/adapter-card.tsx:324
+msgid "Adapter settings"
+msgstr "अडैप्टर सेटिंग"
+
+#: src/adapter/adapter-card.tsx:341
+msgid "Discoverable"
+msgstr "खोजने योग्य"
+
+#: src/adapter/adapter-card.tsx:342
+msgid "Let nearby devices find this computer."
+msgstr "आस-पास के डिवाइस को यह कंप्यूटर खोजने दें।"
+
+#: src/adapter/adapter-card.tsx:349
+msgid "Pairable"
+msgstr "जोड़ने योग्य"
+
+#: src/adapter/adapter-card.tsx:350
+msgid "Allow pairing requests from other devices."
+msgstr "दूसरे डिवाइस से जोड़ने के अनुरोधों की अनुमति दें।"
+
+#: src/adapter/scan-bar.tsx:21
+msgid "The scan did not start."
+msgstr "स्कैन शुरू नहीं हुआ।"
+
+#: src/adapter/scan-bar.tsx:23
+msgid "Bluetooth never reported scanning."
+msgstr "ब्लूटूथ ने स्कैन चलने की जानकारी कभी नहीं दी।"
+
+#: src/adapter/scan-bar.tsx:112 src/adapter/scan-bar.tsx:127
+msgid "Scanning"
+msgstr "स्कैन हो रहा है"
+
+#: src/adapter/scan-bar.tsx:114
+msgid "$0 left"
+msgstr "$0 बाकी"
+
+#: src/adapter/scan-bar.tsx:118
+msgid "Stop scan"
+msgstr "स्कैन रोकें"
+
+#: src/adapter/scan-bar.tsx:127
+msgid "Scanning, started by another program"
+msgstr "स्कैन हो रहा है, किसी दूसरे प्रोग्राम ने शुरू किया"
+
+#: src/adapter/scan-bar.tsx:131
+msgid "Scan for devices"
+msgstr "डिवाइस स्कैन करें"
+
+#: src/adapter/scan-bar.tsx:140
+msgid "Starting scan..."
+msgstr "स्कैन शुरू हो रहा है..."
+
+#: src/adapter/scan-bar.tsx:148
+msgid "Stopping scan..."
+msgstr "स्कैन रोका जा रहा है..."
+
+#: src/adapter/scan-bar.tsx:171
+msgid "Scan"
+msgstr "स्कैन"
+
+#: src/bluez/decode/appearance.ts:8 src/bluez/decode/class.ts:17
+#: src/devices/details/model.ts:50 src/devices/kind-badge.tsx:19
+msgid "Phone"
+msgstr "फ़ोन"
+
+#: src/bluez/decode/appearance.ts:9 src/bluez/decode/class.ts:16
+#: src/devices/details/model.ts:51 src/devices/kind-badge.tsx:20
+msgid "Computer"
+msgstr "कंप्यूटर"
+
+#: src/bluez/decode/appearance.ts:10
+msgid "Watch"
+msgstr "वॉच"
+
+#: src/bluez/decode/appearance.ts:11
+msgid "Clock"
+msgstr "घड़ी"
+
+#: src/bluez/decode/appearance.ts:12
+msgid "Display"
+msgstr "डिस्प्ले"
+
+#: src/bluez/decode/appearance.ts:13
+msgid "Remote control"
+msgstr "रिमोट कंट्रोल"
+
+#: src/bluez/decode/appearance.ts:14
+msgid "Eye glasses"
+msgstr "चश्मा"
+
+#: src/bluez/decode/appearance.ts:15
+msgid "Tag"
+msgstr "टैग"
+
+#: src/bluez/decode/appearance.ts:16
+msgid "Keyring"
+msgstr "चाबी का छल्ला"
+
+#: src/bluez/decode/appearance.ts:17
+msgid "Media player"
+msgstr "मीडिया प्लेयर"
+
+#: src/bluez/decode/appearance.ts:18
+msgid "Barcode scanner"
+msgstr "बारकोड स्कैनर"
+
+#: src/bluez/decode/appearance.ts:19
+msgid "Thermometer"
+msgstr "थर्मामीटर"
+
+#: src/bluez/decode/appearance.ts:20
+msgid "Heart rate sensor"
+msgstr "हृदय गति सेंसर"
+
+#: src/bluez/decode/appearance.ts:21
+msgid "Blood pressure"
+msgstr "ब्लड प्रेशर"
+
+#: src/bluez/decode/appearance.ts:22
+msgid "HID"
+msgstr "HID"
+
+#: src/bluez/decode/appearance.ts:23
+msgid "Glucose meter"
+msgstr "ग्लूकोज़ मीटर"
+
+#: src/bluez/decode/appearance.ts:24
+msgid "Running or walking sensor"
+msgstr "दौड़ने या चलने का सेंसर"
+
+#: src/bluez/decode/appearance.ts:25
+msgid "Cycling"
+msgstr "साइकलिंग"
+
+#: src/bluez/decode/appearance.ts:26
+msgid "Control device"
+msgstr "कंट्रोल डिवाइस"
+
+#: src/bluez/decode/appearance.ts:27
+msgid "Network device"
+msgstr "नेटवर्क डिवाइस"
+
+#: src/bluez/decode/appearance.ts:28
+msgid "Sensor"
+msgstr "सेंसर"
+
+#: src/bluez/decode/appearance.ts:29
+msgid "Light fixture"
+msgstr "लाइट फ़िक्सचर"
+
+#: src/bluez/decode/appearance.ts:30
+msgid "Fan"
+msgstr "पंखा"
+
+#: src/bluez/decode/appearance.ts:31
+msgid "HVAC"
+msgstr "HVAC"
+
+#: src/bluez/decode/appearance.ts:32
+msgid "Air conditioning"
+msgstr "एयर कंडीशनिंग"
+
+#: src/bluez/decode/appearance.ts:33
+msgid "Humidifier"
+msgstr "ह्यूमिडिफ़ायर"
+
+#: src/bluez/decode/appearance.ts:34
+msgid "Heating"
+msgstr "हीटिंग"
+
+#: src/bluez/decode/appearance.ts:35
+msgid "Access control"
+msgstr "ऐक्सेस कंट्रोल"
+
+#: src/bluez/decode/appearance.ts:36
+msgid "Motorized device"
+msgstr "मोटर वाला डिवाइस"
+
+#: src/bluez/decode/appearance.ts:37
+msgid "Power device"
+msgstr "पावर डिवाइस"
+
+#: src/bluez/decode/appearance.ts:38
+msgid "Light source"
+msgstr "प्रकाश स्रोत"
+
+#: src/bluez/decode/appearance.ts:39
+msgid "Window covering"
+msgstr "खिड़की का पर्दा"
+
+#: src/bluez/decode/appearance.ts:40
+msgid "Audio sink"
+msgstr "ऑडियो सिंक"
+
+#: src/bluez/decode/appearance.ts:41
+msgid "Audio source"
+msgstr "ऑडियो सोर्स"
+
+#: src/bluez/decode/appearance.ts:42
+msgid "Motorized vehicle"
+msgstr "मोटर वाहन"
+
+#: src/bluez/decode/appearance.ts:43
+msgid "Domestic appliance"
+msgstr "घरेलू उपकरण"
+
+#: src/bluez/decode/appearance.ts:44
+msgid "Wearable audio device"
+msgstr "वियरेबल ऑडियो डिवाइस"
+
+#: src/bluez/decode/appearance.ts:45
+msgid "Aircraft"
+msgstr "विमान"
+
+#: src/bluez/decode/appearance.ts:46
+msgid "AV equipment"
+msgstr "AV उपकरण"
+
+#: src/bluez/decode/appearance.ts:47
+msgid "Display equipment"
+msgstr "डिस्प्ले उपकरण"
+
+#: src/bluez/decode/appearance.ts:48
+msgid "Hearing aid"
+msgstr "हियरिंग एड"
+
+#: src/bluez/decode/appearance.ts:49
+msgid "Gaming"
+msgstr "गेमिंग"
+
+#: src/bluez/decode/appearance.ts:50
+msgid "Signage"
+msgstr "साइनेज"
+
+#: src/bluez/decode/appearance.ts:51
+msgid "Pulse oximeter"
+msgstr "पल्स ऑक्सीमीटर"
+
+#: src/bluez/decode/appearance.ts:52
+msgid "Weight scale"
+msgstr "वज़न मशीन"
+
+#: src/bluez/decode/appearance.ts:53
+msgid "Personal mobility device"
+msgstr "निजी आवाजाही डिवाइस"
+
+#: src/bluez/decode/appearance.ts:54
+msgid "Continuous glucose monitor"
+msgstr "लगातार ग्लूकोज़ मॉनिटर"
+
+#: src/bluez/decode/appearance.ts:55
+msgid "Insulin pump"
+msgstr "इंसुलिन पंप"
+
+#: src/bluez/decode/appearance.ts:56
+msgid "Medication delivery"
+msgstr "दवा देने वाला डिवाइस"
+
+#: src/bluez/decode/appearance.ts:57
+msgid "Spirometer"
+msgstr "स्पाइरोमीटर"
+
+#: src/bluez/decode/appearance.ts:58
+msgid "Outdoor sports activity"
+msgstr "आउटडोर खेल गतिविधि"
+
+#: src/bluez/decode/appearance.ts:59
+msgid "Industrial measurement device"
+msgstr "औद्योगिक माप डिवाइस"
+
+#: src/bluez/decode/appearance.ts:60
+msgid "Industrial tools"
+msgstr "औद्योगिक टूल"
+
+#: src/bluez/decode/appearance.ts:61
+msgid "Cookware device"
+msgstr "कुकवेयर डिवाइस"
+
+#: src/bluez/decode/appearance.ts:64 src/devices/details/model.ts:114
+#: src/manifest.json:0
+msgid "keyboard"
+msgstr "कीबोर्ड"
+
+#: src/bluez/decode/appearance.ts:65
+msgid "mouse"
+msgstr "माउस"
+
+#: src/bluez/decode/appearance.ts:66 src/bluez/decode/class.ts:76
+msgid "joystick"
+msgstr "जॉयस्टिक"
+
+#: src/bluez/decode/appearance.ts:67 src/bluez/decode/class.ts:77
+msgid "gamepad"
+msgstr "गेमपैड"
+
+#: src/bluez/decode/appearance.ts:68 src/bluez/decode/class.ts:80
+msgid "digitizer tablet"
+msgstr "डिजिटाइज़र टैबलेट"
+
+#: src/bluez/decode/appearance.ts:69 src/bluez/decode/class.ts:81
+msgid "card reader"
+msgstr "कार्ड रीडर"
+
+#: src/bluez/decode/appearance.ts:70 src/bluez/decode/class.ts:82
+msgid "digital pen"
+msgstr "डिजिटल पेन"
+
+#: src/bluez/decode/appearance.ts:71
+msgid "barcode scanner"
+msgstr "बारकोड स्कैनर"
+
+#: src/bluez/decode/appearance.ts:72
+msgid "touchpad"
+msgstr "टचपैड"
+
+#: src/bluez/decode/appearance.ts:73
+msgid "presentation remote"
+msgstr "प्रज़ेंटेशन रिमोट"
+
+#: src/bluez/decode/class.ts:15
+msgid "Miscellaneous"
+msgstr "विविध"
+
+#: src/bluez/decode/class.ts:18
+msgid "LAN"
+msgstr "LAN"
+
+#: src/bluez/decode/class.ts:19
+msgid "Audio video"
+msgstr "ऑडियो वीडियो"
+
+#: src/bluez/decode/class.ts:20
+msgid "Peripheral"
+msgstr "पेरिफ़ेरल"
+
+#: src/bluez/decode/class.ts:21
+msgid "Imaging"
+msgstr "इमेजिंग"
+
+#: src/bluez/decode/class.ts:22 src/devices/details/model.ts:52
+#: src/devices/kind-badge.tsx:21
+msgid "Wearable"
+msgstr "वियरेबल"
+
+#: src/bluez/decode/class.ts:23
+msgid "Toy"
+msgstr "खिलौना"
+
+#: src/bluez/decode/class.ts:24
+msgid "Health"
+msgstr "स्वास्थ्य"
+
+#: src/bluez/decode/class.ts:25
+msgid "Uncategorized"
+msgstr "बिना श्रेणी"
+
+#: src/bluez/decode/class.ts:28
+msgid "limited discoverable"
+msgstr "सीमित रूप से खोजने योग्य"
+
+#: src/bluez/decode/class.ts:29
+msgid "LE audio"
+msgstr "LE ऑडियो"
+
+#: src/bluez/decode/class.ts:30
+msgid "positioning"
+msgstr "पोज़िशनिंग"
+
+#: src/bluez/decode/class.ts:31
+msgid "networking"
+msgstr "नेटवर्किंग"
+
+#: src/bluez/decode/class.ts:32
+msgid "rendering"
+msgstr "रेंडरिंग"
+
+#: src/bluez/decode/class.ts:33
+msgid "capturing"
+msgstr "कैप्चरिंग"
+
+#: src/bluez/decode/class.ts:34
+msgid "object transfer"
+msgstr "ऑब्जेक्ट ट्रांसफ़र"
+
+#: src/bluez/decode/class.ts:35
+msgid "audio"
+msgstr "ऑडियो"
+
+#: src/bluez/decode/class.ts:36
+msgid "telephony"
+msgstr "टेलीफ़ोनी"
+
+#: src/bluez/decode/class.ts:37
+msgid "information"
+msgstr "जानकारी"
+
+#: src/bluez/decode/class.ts:40
+msgid "desktop"
+msgstr "डेस्कटॉप"
+
+#: src/bluez/decode/class.ts:41
+msgid "server"
+msgstr "सर्वर"
+
+#: src/bluez/decode/class.ts:42
+msgid "laptop"
+msgstr "लैपटॉप"
+
+#: src/bluez/decode/class.ts:43
+msgid "handheld"
+msgstr "हैंडहेल्ड"
+
+#: src/bluez/decode/class.ts:44
+msgid "palm-size PC"
+msgstr "पाम-साइज़ PC"
+
+#: src/bluez/decode/class.ts:45
+msgid "wearable"
+msgstr "वियरेबल"
+
+#: src/bluez/decode/class.ts:46
+msgid "tablet"
+msgstr "टैबलेट"
+
+#: src/bluez/decode/class.ts:49
+msgid "cellular"
+msgstr "सेल्युलर"
+
+#: src/bluez/decode/class.ts:50
+msgid "cordless"
+msgstr "कॉर्डलेस"
+
+#: src/bluez/decode/class.ts:51
+msgid "smartphone"
+msgstr "स्मार्टफ़ोन"
+
+#: src/bluez/decode/class.ts:52
+msgid "wired modem"
+msgstr "वायर्ड मॉडेम"
+
+#: src/bluez/decode/class.ts:53
+msgid "ISDN access"
+msgstr "ISDN ऐक्सेस"
+
+#: src/bluez/decode/class.ts:56 src/manifest.json:0
+msgid "headset"
+msgstr "हेडसेट"
+
+#: src/bluez/decode/class.ts:57
+msgid "hands-free"
+msgstr "हैंड्स-फ़्री"
+
+#: src/bluez/decode/class.ts:58
+msgid "microphone"
+msgstr "माइक्रोफ़ोन"
+
+#: src/bluez/decode/class.ts:59
+msgid "loudspeaker"
+msgstr "लाउडस्पीकर"
+
+#: src/bluez/decode/class.ts:60
+msgid "headphones"
+msgstr "हेडफ़ोन"
+
+#: src/bluez/decode/class.ts:61
+msgid "portable audio"
+msgstr "पोर्टेबल ऑडियो"
+
+#: src/bluez/decode/class.ts:62
+msgid "car audio"
+msgstr "कार ऑडियो"
+
+#: src/bluez/decode/class.ts:63
+msgid "set-top box"
+msgstr "सेट-टॉप बॉक्स"
+
+#: src/bluez/decode/class.ts:64
+msgid "HiFi audio"
+msgstr "HiFi ऑडियो"
+
+#: src/bluez/decode/class.ts:65
+msgid "VCR"
+msgstr "VCR"
+
+#: src/bluez/decode/class.ts:66
+msgid "video camera"
+msgstr "वीडियो कैमरा"
+
+#: src/bluez/decode/class.ts:67
+msgid "camcorder"
+msgstr "कैमकॉर्डर"
+
+#: src/bluez/decode/class.ts:68
+msgid "video monitor"
+msgstr "वीडियो मॉनिटर"
+
+#: src/bluez/decode/class.ts:69
+msgid "video display and loudspeaker"
+msgstr "वीडियो डिस्प्ले और लाउडस्पीकर"
+
+#: src/bluez/decode/class.ts:70
+msgid "video conferencing"
+msgstr "वीडियो कॉन्फ़्रेंसिंग"
+
+#: src/bluez/decode/class.ts:71
+msgid "gaming or toy"
+msgstr "गेमिंग या खिलौना"
+
+#: src/bluez/decode/class.ts:72
+msgid "hearing aid"
+msgstr "हियरिंग एड"
+
+#: src/bluez/decode/class.ts:73 src/bluez/decode/class.ts:91
+msgid "glasses"
+msgstr "चश्मा"
+
+#: src/bluez/decode/class.ts:78
+msgid "remote control"
+msgstr "रिमोट कंट्रोल"
+
+#: src/bluez/decode/class.ts:79
+msgid "sensing device"
+msgstr "सेंसिंग डिवाइस"
+
+#: src/bluez/decode/class.ts:83
+msgid "handheld scanner"
+msgstr "हैंडहेल्ड स्कैनर"
+
+#: src/bluez/decode/class.ts:84
+msgid "handheld gestural input"
+msgstr "हैंडहेल्ड जेस्चर इनपुट"
+
+#: src/bluez/decode/class.ts:87
+msgid "wristwatch"
+msgstr "कलाई घड़ी"
+
+#: src/bluez/decode/class.ts:88
+msgid "pager"
+msgstr "पेजर"
+
+#: src/bluez/decode/class.ts:89
+msgid "jacket"
+msgstr "जैकेट"
+
+#: src/bluez/decode/class.ts:90
+msgid "helmet"
+msgstr "हेलमेट"
+
+#: src/bluez/decode/class.ts:92
+msgid "pin"
+msgstr "पिन"
+
+#: src/bluez/decode/uuids.ts:10
+msgid "Serial Port"
+msgstr "सीरियल पोर्ट"
+
+#: src/bluez/decode/uuids.ts:11
+msgid "OBEX Object Push"
+msgstr "OBEX ऑब्जेक्ट पुश"
+
+#: src/bluez/decode/uuids.ts:12
+msgid "OBEX File Transfer"
+msgstr "OBEX फ़ाइल ट्रांसफ़र"
+
+#: src/bluez/decode/uuids.ts:13
+msgid "Headset"
+msgstr "हेडसेट"
+
+#: src/bluez/decode/uuids.ts:14
+msgid "Audio Source"
+msgstr "ऑडियो सोर्स"
+
+#: src/bluez/decode/uuids.ts:15
+msgid "Audio Sink"
+msgstr "ऑडियो सिंक"
+
+#: src/bluez/decode/uuids.ts:16
+msgid "A/V Remote Control Target"
+msgstr "A/V रिमोट कंट्रोल टारगेट"
+
+#: src/bluez/decode/uuids.ts:17
+msgid "Advanced Audio Distribution"
+msgstr "एडवांस्ड ऑडियो डिस्ट्रिब्यूशन"
+
+#: src/bluez/decode/uuids.ts:18
+msgid "A/V Remote Control"
+msgstr "A/V रिमोट कंट्रोल"
+
+#: src/bluez/decode/uuids.ts:19
+msgid "A/V Remote Control Controller"
+msgstr "A/V रिमोट कंट्रोल कंट्रोलर"
+
+#: src/bluez/decode/uuids.ts:20
+msgid "Headset Audio Gateway"
+msgstr "हेडसेट ऑडियो गेटवे"
+
+#: src/bluez/decode/uuids.ts:21
+msgid "Hands-Free"
+msgstr "हैंड्स-फ़्री"
+
+#: src/bluez/decode/uuids.ts:22
+msgid "Hands-Free Audio Gateway"
+msgstr "हैंड्स-फ़्री ऑडियो गेटवे"
+
+#: src/bluez/decode/uuids.ts:23
+msgid "Human Interface Device"
+msgstr "ह्यूमन इंटरफ़ेस डिवाइस"
+
+#: src/bluez/decode/uuids.ts:24
+msgid "Phonebook Access Client"
+msgstr "फ़ोनबुक ऐक्सेस क्लाइंट"
+
+#: src/bluez/decode/uuids.ts:25
+msgid "Phonebook Access"
+msgstr "फ़ोनबुक ऐक्सेस"
+
+#: src/bluez/decode/uuids.ts:26
+msgid "Headset HS"
+msgstr "हेडसेट HS"
+
+#: src/bluez/decode/uuids.ts:27
+msgid "PnP Information"
+msgstr "PnP जानकारी"
+
+#: src/bluez/decode/uuids.ts:28
+msgid "Generic Access"
+msgstr "जेनेरिक ऐक्सेस"
+
+#: src/bluez/decode/uuids.ts:29
+msgid "Generic Attribute"
+msgstr "जेनेरिक एट्रिब्यूट"
+
+#: src/bluez/decode/uuids.ts:30
+msgid "Device Information"
+msgstr "डिवाइस की जानकारी"
+
+#: src/bluez/decode/uuids.ts:31
+msgid "Heart Rate"
+msgstr "हृदय गति"
+
+#: src/bluez/decode/uuids.ts:32 src/devices/details/model.ts:204
+#: src/devices/device-list.tsx:158 src/devices/device-row.tsx:304
+msgid "Battery"
+msgstr "बैटरी"
+
+#: src/bluez/decode/uuids.ts:33
+msgid "HID over GATT"
+msgstr "GATT पर HID"
+
+#: src/bluez/decode/uuids.ts:34
+msgid "Volume Control"
+msgstr "वॉल्यूम कंट्रोल"
+
+#: src/bluez/decode/uuids.ts:35
+msgid "Published Audio Capabilities"
+msgstr "प्रकाशित ऑडियो क्षमताएं"
+
+#: src/bluez/errors.ts:11
+msgid "Turn Bluetooth on first."
+msgstr "पहले ब्लूटूथ चालू करें।"
+
+#: src/bluez/errors.ts:12 src/app.tsx:236
+msgid "Radio switched off by a hardware or software switch."
+msgstr "रेडियो को हार्डवेयर या सॉफ़्टवेयर स्विच से बंद किया गया है।"
+
+#: src/bluez/errors.ts:13
+msgid "This computer could not reach the device."
+msgstr "यह कंप्यूटर डिवाइस तक नहीं पहुंच सका।"
+
+#: src/bluez/errors.ts:14
+msgid "The device is already connected."
+msgstr "डिवाइस पहले से कनेक्ट है।"
+
+#: src/bluez/errors.ts:15
+msgid "Bluetooth is busy."
+msgstr "ब्लूटूथ व्यस्त है।"
+
+#: src/bluez/errors.ts:16
+msgid "The request was cancelled."
+msgstr "अनुरोध रद्द कर दिया गया।"
+
+#: src/bluez/errors.ts:17
+msgid "This item is no longer available."
+msgstr "यह आइटम अब उपलब्ध नहीं है।"
+
+#: src/bluez/errors.ts:18
+msgid "You don't have permission for this action."
+msgstr "आपको यह कार्रवाई करने की अनुमति नहीं है।"
+
+#: src/bluez/errors.ts:19
+msgid "The computer did not reply in time."
+msgstr "कंप्यूटर ने समय पर जवाब नहीं दिया।"
+
+#: src/bluez/errors.ts:20
+msgid "This device or adapter does not support this action."
+msgstr "यह डिवाइस या अडैप्टर इस कार्रवाई का समर्थन नहीं करता।"
+
+#: src/bluez/errors.ts:21
+msgid "Bluetooth could not use these settings."
+msgstr "ब्लूटूथ इन सेटिंग का इस्तेमाल नहीं कर सका।"
+
+#: src/bluez/errors.ts:22
+msgid "This device offers no service this system can connect to."
+msgstr "यह डिवाइस ऐसी कोई सेवा नहीं देता जिससे यह सिस्टम कनेक्ट हो सके।"
+
+#: src/bluez/errors.ts:23
+msgid "This computer could not read the device's services."
+msgstr "यह कंप्यूटर डिवाइस की सेवाएं नहीं पढ़ सका।"
+
+#: src/bluez/errors.ts:24
+msgid "Bluetooth could not complete this action."
+msgstr "ब्लूटूथ यह कार्रवाई पूरी नहीं कर सका।"
+
+#: src/bluez/errors.ts:28
+msgid "No pairing agent is available on this computer."
+msgstr "इस कंप्यूटर पर जोड़ने वाला कोई एजेंट उपलब्ध नहीं है।"
+
+#: src/bluez/errors.ts:30
+msgid "This device is already paired."
+msgstr "यह डिवाइस पहले से जोड़ा गया है।"
+
+#: src/bluez/errors.ts:31
+msgid "Pairing was cancelled."
+msgstr "जोड़ना रद्द कर दिया गया।"
+
+#: src/bluez/errors.ts:32
+msgid "The devices could not verify each other."
+msgstr "डिवाइस एक-दूसरे की पुष्टि नहीं कर सके।"
+
+#: src/bluez/errors.ts:33
+msgid "The pairing request was rejected."
+msgstr "जोड़ने का अनुरोध अस्वीकार कर दिया गया।"
+
+#: src/bluez/errors.ts:34
+msgid "Pairing timed out."
+msgstr "जोड़ने का समय खत्म हो गया।"
+
+#: src/bluez/errors.ts:41
+msgid "This operation is already in progress."
+msgstr "यह कार्रवाई पहले से चल रही है।"
+
+#: src/bluez/errors.ts:43
+msgid "This adapter is no longer available."
+msgstr "यह अडैप्टर अब उपलब्ध नहीं है।"
+
+#: src/bluez/errors.ts:44
+msgid "You are not allowed to do that."
+msgstr "आपको ऐसा करने की अनुमति नहीं है।"
+
+#: src/bluez/errors.ts:45
+msgid "This operation is unavailable right now."
+msgstr "यह कार्रवाई अभी उपलब्ध नहीं है।"
+
+#: src/bluez/errors.ts:46
+msgid "The device is disconnected."
+msgstr "डिवाइस डिसकनेक्ट है।"
+
+#: src/bluez/errors.ts:47
+msgid "Bluetooth does not allow this action."
+msgstr "ब्लूटूथ इस कार्रवाई की अनुमति नहीं देता।"
+
+#: src/bluez/errors.ts:50
+msgid "The request was refused."
+msgstr "अनुरोध नामंज़ूर कर दिया गया।"
+
+#: src/bluez/errors.ts:57
+msgid "No scan was running."
+msgstr "कोई स्कैन नहीं चल रहा था।"
+
+#: src/bluez/errors.ts:58
+msgid "This device is not paired."
+msgstr "यह डिवाइस जोड़ा नहीं गया है।"
+
+#: src/bluez/errors.ts:64
+msgid ""
+"The device no longer trusts this computer. Forget it here, then pair again."
+msgstr "डिवाइस अब इस कंप्यूटर पर भरोसा नहीं करता। इसे यहां हटाएं, फिर दोबारा जोड़ें।"
+
+#: src/bluez/errors.ts:65
+msgid "The device refused the connection."
+msgstr "डिवाइस ने कनेक्शन अस्वीकार कर दिया।"
+
+#: src/bluez/errors.ts:66 src/bluez/errors.ts:67
+msgid "The device ended the connection."
+msgstr "डिवाइस ने कनेक्शन खत्म कर दिया।"
+
+#: src/bluez/errors.ts:68 src/bluez/errors.ts:69
+msgid "This computer ended the connection."
+msgstr "इस कंप्यूटर ने कनेक्शन खत्म कर दिया।"
+
+#: src/bluez/errors.ts:78
+msgid "This computer has reached its limit of Bluetooth connections."
+msgstr "यह कंप्यूटर ब्लूटूथ कनेक्शन की अपनी सीमा तक पहुंच गया है।"
+
+#: src/bluez/errors.ts:91
+msgid "The Bluetooth service is not installed or cannot be started."
+msgstr "ब्लूटूथ सेवा इंस्टॉल नहीं है या शुरू नहीं की जा सकती।"
+
+#: src/bluez/errors.ts:92 src/pairing/state.ts:25 src/pairing/state.ts:241
+msgid "The Bluetooth service is not running."
+msgstr "ब्लूटूथ सेवा नहीं चल रही है।"
+
+#: src/bluez/errors.ts:93 src/bluez/errors.ts:94
+msgid "The device disappeared before the request completed."
+msgstr "अनुरोध पूरा होने से पहले डिवाइस गायब हो गया।"
+
+#: src/bluez/errors.ts:95
+msgid "This version of Bluetooth does not provide this action."
+msgstr "ब्लूटूथ के इस वर्शन में यह कार्रवाई नहीं है।"
+
+#: src/bluez/errors.ts:96
+msgid "This version of Bluetooth does not provide this setting."
+msgstr "ब्लूटूथ के इस वर्शन में यह सेटिंग नहीं है।"
+
+#: src/bluez/errors.ts:98
+msgid "This setting is read-only."
+msgstr "यह सेटिंग सिर्फ़ पढ़ने के लिए है।"
+
+#: src/bluez/errors.ts:103 src/bluez/errors.ts:118 src/app.tsx:170
+msgid "Connection to this computer was lost."
+msgstr "इस कंप्यूटर से कनेक्शन टूट गया।"
+
+#: src/bluez/errors.ts:106 src/bluez/errors.ts:107
+msgid "This computer could not load the Bluetooth service."
+msgstr "यह कंप्यूटर ब्लूटूथ सेवा लोड नहीं कर सका।"
+
+#: src/bluez/errors.ts:108
+msgid "The Bluetooth service is disabled by system policy."
+msgstr "सिस्टम नीति के कारण ब्लूटूथ सेवा बंद है।"
+
+#: src/devices/details/drawer.tsx:53 src/devices/device-row.tsx:38
+#: src/devices/device-row.tsx:459
+msgid "Connect"
+msgstr "कनेक्ट करें"
+
+#: src/devices/details/drawer.tsx:56
+msgid "Connect $0"
+msgstr "$0 कनेक्ट करें"
+
+#: src/devices/details/drawer.tsx:57
+msgid "Connect $0, $1"
+msgstr "$0, $1 कनेक्ट करें"
+
+#: src/devices/details/drawer.tsx:60 src/devices/device-row.tsx:37
+#: src/devices/device-row.tsx:460
+msgid "Disconnect"
+msgstr "डिसकनेक्ट करें"
+
+#: src/devices/details/drawer.tsx:63
+msgid "Disconnect $0"
+msgstr "$0 डिसकनेक्ट करें"
+
+#: src/devices/details/drawer.tsx:64
+msgid "Disconnect $0, $1"
+msgstr "$0, $1 डिसकनेक्ट करें"
+
+#: src/devices/details/drawer.tsx:216
+msgid "More actions for $0"
+msgstr "$0 के लिए और कार्रवाइयां"
+
+#: src/devices/details/drawer.tsx:256
+msgid "Services"
+msgstr "सेवाएं"
+
+#: src/devices/details/drawer.tsx:259
+msgid "No services known yet."
+msgstr "अभी तक कोई सेवा पता नहीं है।"
+
+#: src/devices/details/drawer.tsx:269
+msgid "Advanced"
+msgstr "उन्नत"
+
+#: src/devices/details/drawer.tsx:277
+msgid ""
+"Connect or disconnect one service alone. Connecting the device automatically "
+"tries to connect supported services. Some services may need to be connected "
+"separately."
+msgstr ""
+"किसी एक सेवा को अलग से कनेक्ट या डिसकनेक्ट करें। डिवाइस कनेक्ट करने पर समर्थित सेवाओं को "
+"अपने-आप कनेक्ट करने की कोशिश होती है। कुछ सेवाओं को अलग से कनेक्ट करना पड़ सकता है।"
+
+#: src/devices/details/drawer.tsx:306
+msgid "May wake this computer from sleep"
+msgstr "इस कंप्यूटर को स्लीप मोड से जगा सकता है"
+
+#: src/devices/details/drawer.tsx:312
+msgid "Change wake permission"
+msgstr "जगाने की अनुमति बदलें"
+
+#: src/devices/details/drawer.tsx:371
+msgid "Close details"
+msgstr "जानकारी बंद करें"
+
+#: src/devices/details/model.ts:44
+msgid "Public"
+msgstr "सार्वजनिक"
+
+#: src/devices/details/model.ts:45
+msgid "Random"
+msgstr "रैंडम"
+
+#: src/devices/details/model.ts:48
+msgid "Input device"
+msgstr "इनपुट डिवाइस"
+
+#: src/devices/details/model.ts:49 src/devices/kind-badge.tsx:18
+msgid "Audio"
+msgstr "ऑडियो"
+
+#: src/devices/details/model.ts:53 src/devices/kind-badge.tsx:22
+msgid "Other"
+msgstr "अन्य"
+
+#: src/devices/details/model.ts:115
+msgid "pointing"
+msgstr "पॉइंटिंग"
+
+#: src/devices/details/model.ts:120
+msgid "minor $0"
+msgstr "माइनर $0"
+
+#: src/devices/details/model.ts:156
+msgid "USB"
+msgstr "USB"
+
+#: src/devices/details/model.ts:160
+msgid "Bluetooth SIG"
+msgstr "Bluetooth SIG"
+
+#: src/devices/details/model.ts:201
+msgid "Class"
+msgstr "क्लास"
+
+#: src/devices/details/model.ts:202
+msgid "Appearance"
+msgstr "रूप"
+
+#: src/devices/details/model.ts:203
+msgid "Vendor and product"
+msgstr "वेंडर और प्रॉडक्ट"
+
+#: src/devices/details/model.ts:206
+msgid "Signal strength"
+msgstr "सिग्नल की शक्ति"
+
+#: src/devices/details/model.ts:209
+msgid "Transmit power"
+msgstr "ट्रांसमिट पावर"
+
+#: src/devices/details/model.ts:212
+msgid "Address"
+msgstr "पता"
+
+#: src/devices/details/model.ts:213
+msgid "Address type"
+msgstr "पते का टाइप"
+
+#: src/devices/details/model.ts:214
+msgid "Type"
+msgstr "टाइप"
+
+#: src/devices/details/model.ts:247
+msgid "This service is not available on this system."
+msgstr "यह सेवा इस सिस्टम पर उपलब्ध नहीं है।"
+
+#: src/devices/row-state.ts:43 src/pairing/prompts/dialogs.tsx:153
+#: src/pairing/pairing.tsx:184
+msgid "Paired. Finishing..."
+msgstr "जोड़ा गया। पूरा किया जा रहा है..."
+
+#: src/devices/row-state.ts:44 src/pairing/pairing.tsx:183
+msgid "Cancelling..."
+msgstr "रोका जा रहा है..."
+
+#: src/devices/row-state.ts:46
+msgid "Pairing..."
+msgstr "जोड़ा जा रहा है..."
+
+#: src/devices/row-state.ts:65
+msgid "Connected"
+msgstr "कनेक्ट है"
+
+#: src/devices/row-state.ts:65
+msgid "Disconnected"
+msgstr "डिसकनेक्ट है"
+
+#: src/devices/row-state.ts:68 src/devices/row-state.ts:72
+msgid "Blocked"
+msgstr "ब्लॉक किया गया"
+
+#: src/devices/row-state.ts:75
+msgid "Trusted"
+msgstr "भरोसेमंद"
+
+#: src/devices/device-list.tsx:32
+msgid "Put a device in pairing mode near this computer."
+msgstr "किसी डिवाइस को इस कंप्यूटर के पास पेयरिंग मोड में रखें।"
+
+#: src/devices/device-list.tsx:33
+msgid "Turn Bluetooth on to find devices."
+msgstr "डिवाइस खोजने के लिए ब्लूटूथ चालू करें।"
+
+#: src/devices/device-list.tsx:34
+msgid "Switch the radio on to find devices."
+msgstr "डिवाइस खोजने के लिए रेडियो चालू करें।"
+
+#: src/devices/device-list.tsx:156 src/devices/device-row.tsx:197
+msgid "Device"
+msgstr "डिवाइस"
+
+#: src/devices/device-list.tsx:157 src/devices/device-row.tsx:298
+msgid "Status"
+msgstr "स्थिति"
+
+#: src/devices/device-list.tsx:159 src/devices/device-row.tsx:311
+msgid "Signal"
+msgstr "सिग्नल"
+
+#: src/devices/device-list.tsx:160
+msgid "Actions"
+msgstr "कार्रवाइयां"
+
+#: src/devices/device-list.tsx:199
+msgid "$0 ($1)"
+msgstr "$0 ($1)"
+
+#: src/devices/device-list.tsx:239
+msgid "No paired devices match your filters"
+msgstr "आपके फ़िल्टर से कोई जोड़ा गया डिवाइस मेल नहीं खाता"
+
+#: src/devices/device-list.tsx:239
+msgid "No paired devices"
+msgstr "कोई जोड़ा गया डिवाइस नहीं है"
+
+#: src/devices/device-list.tsx:244
+msgid "No other devices match your filters"
+msgstr "आपके फ़िल्टर से कोई दूसरा डिवाइस मेल नहीं खाता"
+
+#: src/devices/device-list.tsx:247
+msgid "No other devices"
+msgstr "कोई दूसरा डिवाइस नहीं है"
+
+#: src/devices/device-list.tsx:260
+msgid "Hide unnamed devices"
+msgstr "बिना नाम वाले डिवाइस छिपाएं"
+
+#: src/devices/device-list.tsx:262
+msgid "Hide unnamed devices ($0 hidden)"
+msgstr "बिना नाम वाले डिवाइस छिपाएं ($0 छिपे हैं)"
+
+#: src/devices/device-list.tsx:274
+msgid "Search by name or address"
+msgstr "नाम या पते से खोजें"
+
+#: src/devices/device-list.tsx:275
+msgid "Search devices"
+msgstr "डिवाइस खोजें"
+
+#: src/devices/device-list.tsx:292
+msgid "Clear filters"
+msgstr "फ़िल्टर साफ़ करें"
+
+#: src/devices/device-list.tsx:362
+msgid "Paired devices"
+msgstr "जोड़े गए डिवाइस"
+
+#: src/devices/device-list.tsx:371
+msgid "Other devices"
+msgstr "दूसरे डिवाइस"
+
+#: src/devices/device-row.tsx:34 src/devices/device-row.tsx:414
+msgid "Details"
+msgstr "जानकारी"
+
+#: src/devices/device-row.tsx:35 src/pairing/prompts/dialogs.tsx:151
+#: src/pairing/prompts/dialogs.tsx:249 src/pairing/pairing.tsx:197
+msgid "Cancel pairing"
+msgstr "जोड़ना रोकें"
+
+#: src/devices/device-row.tsx:36 src/devices/device-row.tsx:389
+#: src/devices/device-row.tsx:425 src/devices/device-row.tsx:458
+#: src/app.tsx:245 src/app.tsx:255
+msgid "Unblock"
+msgstr "अनब्लॉक करें"
+
+#: src/devices/device-row.tsx:39
+msgid "Pair"
+msgstr "जोड़ें"
+
+#: src/devices/device-row.tsx:141
+msgid "Block $0?"
+msgstr "$0 को ब्लॉक करें?"
+
+#: src/devices/device-row.tsx:145
+msgid ""
+"Incoming connections from this device will be rejected and its drivers may "
+"detach."
+msgstr "इस डिवाइस से आने वाले कनेक्शन अस्वीकार किए जाएंगे और इसके ड्राइवर अलग हो सकते हैं।"
+
+#: src/devices/device-row.tsx:147 src/devices/device-row.tsx:391
+#: src/devices/device-row.tsx:425
+msgid "Block"
+msgstr "ब्लॉक करें"
+
+#: src/devices/device-row.tsx:154
+msgid "Forget $0?"
+msgstr "$0 को हटाएं?"
+
+#: src/devices/device-row.tsx:158
+msgid ""
+"This removes its pairing and saved settings from this computer, so you may "
+"need to pair again."
+msgstr ""
+"इससे इस कंप्यूटर से इसके जोड़ने की जानकारी और सेव की गई सेटिंग हट जाती हैं, इसलिए आपको इसे "
+"दोबारा जोड़ना पड़ सकता है।"
+
+#: src/devices/device-row.tsx:160 src/devices/device-row.tsx:401
+#: src/devices/device-row.tsx:432
+msgid "Forget"
+msgstr "हटाएं"
+
+#: src/devices/device-row.tsx:168
+msgid "Rename $0"
+msgstr "$0 का नाम बदलें"
+
+#: src/devices/device-row.tsx:169
+msgid "Only this computer uses this name."
+msgstr "यह नाम सिर्फ़ यह कंप्यूटर इस्तेमाल करता है।"
+
+#: src/devices/device-row.tsx:171
+msgid "Use device name"
+msgstr "डिवाइस का नाम इस्तेमाल करें"
+
+#: src/devices/device-row.tsx:257
+msgid "Actions for $0"
+msgstr "$0 के लिए कार्रवाइयां"
+
+#: src/devices/device-row.tsx:305
+msgid "$0%"
+msgstr "$0%"
+
+#: src/devices/device-row.tsx:312
+msgid "$0 dBm"
+msgstr "$0 dBm"
+
+#: src/devices/device-row.tsx:381
+msgid "$0 $1"
+msgstr "$1 $0"
+
+#: src/devices/device-row.tsx:419 src/devices/device-row.tsx:422
+msgid "Untrust"
+msgstr "भरोसा हटाएं"
+
+#: src/devices/device-row.tsx:419 src/devices/device-row.tsx:422
+msgid "Trust"
+msgstr "भरोसा करें"
+
+#: src/devices/kind-badge.tsx:17
+msgid "Input"
+msgstr "इनपुट"
+
+#: src/ui/action-alert.tsx:66 src/pairing/pairing.tsx:168
+msgid "Try again"
+msgstr "फिर से कोशिश करें"
+
+#: src/ui/action-alert.tsx:71 src/ui/view-logs.tsx:16
+msgid "View logs"
+msgstr "लॉग देखें"
+
+#: src/ui/action-alert.tsx:103
+msgid "$0: $1"
+msgstr "$0: $1"
+
+#: src/ui/action-alert.tsx:104
+msgid "Show details"
+msgstr "जानकारी दिखाएं"
+
+#: src/ui/confirm-dialog.tsx:51 src/ui/name-dialog.tsx:79
+#: src/pairing/prompts/dialogs.tsx:278
+msgid "Cancel"
+msgstr "रद्द करें"
+
+#: src/ui/name-dialog.tsx:73
+msgid "Save"
+msgstr "सेव करें"
+
+#: src/pairing/agent.ts:69
+msgid "The pairing helper exited"
+msgstr "जोड़ने वाला हेल्पर बंद हो गया"
+
+#: src/pairing/agent.ts:74
+msgid "The pairing helper stopped"
+msgstr "जोड़ने वाला हेल्पर रुक गया"
+
+#: src/pairing/prompts/dialogs.tsx:106
+msgid "Device address"
+msgstr "डिवाइस का पता"
+
+#: src/pairing/prompts/dialogs.tsx:122
+msgid "Service"
+msgstr "सेवा"
+
+#: src/pairing/prompts/dialogs.tsx:135
+msgid "Pairing with $0."
+msgstr "$0 से जोड़ा जा रहा है।"
+
+#: src/pairing/prompts/dialogs.tsx:139
+msgid "$0 wants to pair."
+msgstr "$0 जोड़ने का अनुरोध कर रहा है।"
+
+#: src/pairing/prompts/dialogs.tsx:140
+msgid "$0 wants to pair with $1."
+msgstr "$0, $1 से जोड़ने का अनुरोध कर रहा है।"
+
+#: src/pairing/prompts/dialogs.tsx:228
+msgid "Reject"
+msgstr "अस्वीकार करें"
+
+#: src/pairing/prompts/dialogs.tsx:240
+msgid "Close"
+msgstr "बंद करें"
+
+#: src/pairing/prompts/dialogs.tsx:242
+msgid "Cancel on the other device."
+msgstr "दूसरे डिवाइस पर रद्द करें।"
+
+#: src/pairing/prompts/dialogs.tsx:267
+msgid "Enter PIN"
+msgstr "पिन डालें"
+
+#: src/pairing/prompts/dialogs.tsx:267
+msgid "Enter passkey"
+msgstr "पासकी डालें"
+
+#: src/pairing/prompts/dialogs.tsx:269
+msgid "Enter the PIN for $0."
+msgstr "$0 का पिन डालें।"
+
+#: src/pairing/prompts/dialogs.tsx:270
+msgid "Enter the passkey shown on $0."
+msgstr "$0 पर दिख रही पासकी डालें।"
+
+#: src/pairing/prompts/dialogs.tsx:271
+msgid "1 to 16 letters or digits, no spaces."
+msgstr "1 से 16 अक्षर या अंक, बिना स्पेस के।"
+
+#: src/pairing/prompts/dialogs.tsx:271
+msgid "Up to 6 digits, nothing else."
+msgstr "ज़्यादा से ज़्यादा 6 अंक, और कुछ नहीं।"
+
+#: src/pairing/prompts/dialogs.tsx:275
+msgid "Submit PIN"
+msgstr "पिन सबमिट करें"
+
+#: src/pairing/prompts/dialogs.tsx:275
+msgid "Submit passkey"
+msgstr "पासकी सबमिट करें"
+
+#: src/pairing/prompts/dialogs.tsx:294
+msgid "PIN"
+msgstr "पिन"
+
+#: src/pairing/prompts/dialogs.tsx:294
+msgid "Passkey"
+msgstr "पासकी"
+
+#: src/pairing/prompts/dialogs.tsx:322
+msgid "Type this PIN on $0"
+msgstr "$0 पर यह पिन टाइप करें"
+
+#: src/pairing/prompts/dialogs.tsx:329
+msgid "Press Enter on the keyboard."
+msgstr "कीबोर्ड पर Enter दबाएं।"
+
+#: src/pairing/prompts/dialogs.tsx:339
+msgid "Type this passkey on $0"
+msgstr "$0 पर यह पासकी टाइप करें"
+
+#: src/pairing/prompts/dialogs.tsx:347
+msgid "$0 of $1 digits entered"
+msgstr "$1 में से $0 अंक डाले गए"
+
+#: src/pairing/prompts/dialogs.tsx:360
+msgid "Confirm passkey"
+msgstr "पासकी की पुष्टि करें"
+
+#: src/pairing/prompts/dialogs.tsx:363
+msgid "Confirm match"
+msgstr "मिलान की पुष्टि करें"
+
+#: src/pairing/prompts/dialogs.tsx:368
+msgid "Do these six digits match the ones on $0?"
+msgstr "क्या ये छह अंक $0 पर दिख रहे अंकों से मेल खाते हैं?"
+
+#: src/pairing/prompts/dialogs.tsx:370
+msgid "Reject if the numbers differ or you did not expect this request."
+msgstr "अगर अंक अलग हैं या आपको इस अनुरोध की उम्मीद नहीं थी, तो अस्वीकार करें।"
+
+#: src/pairing/prompts/dialogs.tsx:381
+msgid "Allow pairing with $0?"
+msgstr "$0 से जोड़ने की अनुमति दें?"
+
+#: src/pairing/prompts/dialogs.tsx:384
+msgid "Allow pairing"
+msgstr "जोड़ने की अनुमति दें"
+
+#: src/pairing/prompts/dialogs.tsx:387
+msgid "There is no code to compare, so allow only a request you expected."
+msgstr ""
+"मिलाने के लिए कोई कोड नहीं है, इसलिए अनुमति सिर्फ़ उसी अनुरोध को दें जिसकी आपको उम्मीद "
+"थी।"
+
+#: src/pairing/prompts/dialogs.tsx:401
+msgid "Allow this service?"
+msgstr "इस सेवा की अनुमति दें?"
+
+#: src/pairing/prompts/dialogs.tsx:404
+msgid "Allow once"
+msgstr "एक बार अनुमति दें"
+
+#: src/pairing/prompts/dialogs.tsx:409
+msgid "$0 wants to use a service this page does not know."
+msgstr "$0 ऐसी सेवा इस्तेमाल करना चाहता है जिसे यह पेज नहीं जानता।"
+
+#: src/pairing/prompts/dialogs.tsx:410
+msgid "$0 wants to use $1."
+msgstr "$0, $1 इस्तेमाल करना चाहता है।"
+
+#: src/pairing/answer-here.tsx:25
+msgid "Answer pairing requests here"
+msgstr "जोड़ने के अनुरोधों का जवाब यहां दें"
+
+#: src/pairing/answer-here.tsx:36
+msgid ""
+"Requests from other devices then prompt in this browser instead of on the "
+"computer's desktop. Leaving or hiding this page turns it off."
+msgstr ""
+"दूसरे डिवाइस से आए अनुरोध कंप्यूटर के डेस्कटॉप के बजाय इस ब्राउज़र में दिखाई देंगे। यह पेज छोड़ने "
+"या छिपाने पर यह सेटिंग बंद हो जाएगी।"
+
+#: src/pairing/answer-here.tsx:41
+msgid ""
+"The Bluetooth service is not running; the setting resumes when it is back."
+msgstr "ब्लूटूथ सेवा नहीं चल रही है; सेवा वापस आने पर यह सेटिंग फिर से लागू हो जाएगी।"
+
+#: src/pairing/pairing.tsx:164
+msgid "Pairing is unavailable"
+msgstr "जोड़ना उपलब्ध नहीं है"
+
+#: src/pairing/pairing.tsx:190
+msgid "Pairing with $0..."
+msgstr "$0 से जोड़ा जा रहा है..."
+
+#: src/pairing/pairing.tsx:374
+msgid "Request ended"
+msgstr "अनुरोध खत्म हो गया"
+
+#: src/pairing/state.ts:20
+msgid "A pairing agent is already registered for this session."
+msgstr "इस सेशन के लिए जोड़ने वाला एजेंट पहले से रजिस्टर है।"
+
+#: src/pairing/state.ts:21
+msgid "Bluetooth no longer knows this session's pairing agent."
+msgstr "ब्लूटूथ अब इस सेशन के जोड़ने वाले एजेंट को नहीं पहचानता।"
+
+#: src/pairing/state.ts:22
+msgid "Bluetooth did not accept this session as a pairing agent."
+msgstr "ब्लूटूथ ने इस सेशन को जोड़ने वाले एजेंट के रूप में स्वीकार नहीं किया।"
+
+#: src/pairing/state.ts:23
+msgid "This session's pairing agent is not registered."
+msgstr "इस सेशन का जोड़ने वाला एजेंट रजिस्टर नहीं है।"
+
+#: src/pairing/state.ts:24
+msgid "A change to who answers pairing requests is already in progress."
+msgstr "जोड़ने के अनुरोधों का जवाब कौन देगा, इसमें बदलाव पहले से चल रहा है।"
+
+#: src/pairing/state.ts:26
+msgid "The Bluetooth service is not available."
+msgstr "ब्लूटूथ सेवा उपलब्ध नहीं है।"
+
+#: src/pairing/state.ts:244
+msgid "Pairing is not available right now."
+msgstr "जोड़ना अभी उपलब्ध नहीं है।"
+
+#: src/pairing/state.ts:286
+msgid "$0 paired."
+msgstr "$0 जोड़ा गया।"
+
+#: src/pairing/state.ts:323
+msgid "Could not cancel pairing"
+msgstr "जोड़ना रोका नहीं जा सका"
+
+#: src/pairing/state.ts:352
+msgid "Could not change who answers pairing requests"
+msgstr "जोड़ने के अनुरोधों का जवाब देने वाला नहीं बदला जा सका"
+
+#: src/pairing/state.ts:412
+msgid "This session no longer answers pairing requests."
+msgstr "यह सेशन अब जोड़ने के अनुरोधों का जवाब नहीं देता।"
+
+#: src/app.tsx:53 src/app.tsx:172 src/app.tsx:184 src/app.tsx:196
+#: src/app.tsx:248
+msgid "Check again"
+msgstr "फिर से जांचें"
+
+#: src/app.tsx:61
+msgid "Checking Bluetooth service..."
+msgstr "ब्लूटूथ सेवा जांची जा रही है..."
+
+#: src/app.tsx:63
+msgid "Starting Bluetooth service..."
+msgstr "ब्लूटूथ सेवा शुरू हो रही है..."
+
+#: src/app.tsx:65
+msgid "Stopping Bluetooth service..."
+msgstr "ब्लूटूथ सेवा रोकी जा रही है..."
+
+#: src/app.tsx:69
+msgid "Bluetooth service is stopped"
+msgstr "ब्लूटूथ सेवा रुकी हुई है"
+
+#: src/app.tsx:70
+msgid "Start the service to manage Bluetooth on this computer."
+msgstr "इस कंप्यूटर पर ब्लूटूथ मैनेज करने के लिए सेवा शुरू करें।"
+
+#: src/app.tsx:71
+msgid "Start Bluetooth service"
+msgstr "ब्लूटूथ सेवा शुरू करें"
+
+#: src/app.tsx:80
+msgid "Bluetooth support is not installed"
+msgstr "ब्लूटूथ सपोर्ट इंस्टॉल नहीं है"
+
+#: src/app.tsx:81
+msgid "Install the bluez package to manage Bluetooth on this computer."
+msgstr "इस कंप्यूटर पर ब्लूटूथ मैनेज करने के लिए bluez पैकेज इंस्टॉल करें।"
+
+#: src/app.tsx:82
+msgid "Install Bluetooth support"
+msgstr "ब्लूटूथ सपोर्ट इंस्टॉल करें"
+
+#: src/app.tsx:90
+msgid "Bluetooth service is disabled by system policy"
+msgstr "सिस्टम नीति के कारण ब्लूटूथ सेवा बंद है"
+
+#: src/app.tsx:96
+msgid "Bluetooth service could not be checked"
+msgstr "ब्लूटूथ सेवा की जांच नहीं हो सकी"
+
+#: src/app.tsx:97
+msgid "systemd did not answer about bluetooth.service."
+msgstr "systemd ने bluetooth.service के बारे में जवाब नहीं दिया।"
+
+#: src/app.tsx:101
+msgid "Bluetooth service cannot load"
+msgstr "ब्लूटूथ सेवा लोड नहीं हो सकती"
+
+#: src/app.tsx:102
+msgid "Its systemd unit has an error; the logs say which."
+msgstr "इसकी systemd यूनिट में गड़बड़ी है; लॉग में बताया गया है कि कौन-सी।"
+
+#: src/app.tsx:106
+msgid "Bluetooth service is unavailable"
+msgstr "ब्लूटूथ सेवा उपलब्ध नहीं है"
+
+#: src/app.tsx:107
+msgid "The service reports running, but it does not answer on the bus."
+msgstr "सेवा के मुताबिक वह चल रही है, लेकिन वह बस पर जवाब नहीं देती।"
+
+#: src/app.tsx:148
+msgid "Bluetooth service"
+msgstr "ब्लूटूथ सेवा"
+
+#: src/app.tsx:166 src/app.tsx:275
+msgid "Loading Bluetooth..."
+msgstr "ब्लूटूथ लोड हो रहा है..."
+
+#: src/app.tsx:179
+msgid "You don't have permission to manage Bluetooth."
+msgstr "आपको ब्लूटूथ मैनेज करने की अनुमति नहीं है।"
+
+#: src/app.tsx:194
+msgid "No Bluetooth adapter found"
+msgstr "कोई ब्लूटूथ अडैप्टर नहीं मिला"
+
+#: src/app.tsx:195
+msgid "Connect an adapter to this computer."
+msgstr "इस कंप्यूटर से कोई अडैप्टर कनेक्ट करें।"
+
+#: src/manifest.json:0
+msgid "bluetooth"
+msgstr "ब्लूटूथ"
+
+#: src/manifest.json:0
+msgid "bluez"
+msgstr "bluez"
+
+#: src/manifest.json:0
+msgid "pair"
+msgstr "जोड़ना"
+
+#: src/manifest.json:0
+msgid "pairing"
+msgstr "पेयरिंग"
+
+#: src/manifest.json:0
+msgid "adapter"
+msgstr "अडैप्टर"
+
+#: src/org.cockpit_project.bluetooth.metainfo.xml:7
+msgid "Manage Bluetooth from Cockpit"
+msgstr "Cockpit से ब्लूटूथ मैनेज करें"
+
+#: src/org.cockpit_project.bluetooth.metainfo.xml:9
+msgid ""
+"Scan, pair, trust, connect, block, rename and forget devices from the "
+"browser."
+msgstr ""
+"ब्राउज़र से डिवाइस स्कैन करें, जोड़ें, उन पर भरोसा करें, कनेक्ट करें, ब्लॉक करें, उनका नाम बदलें "
+"और उन्हें हटाएं।"

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempDisposableSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import ts from "typescript";
 
@@ -337,4 +339,298 @@ test("no gettext call sits in a module-scope initializer, where it would run bef
     expect(files.length).toBeGreaterThan(0);
 
     expect(files.flatMap((file) => loadTimeGettextCalls(relative(ROOT, file), readFileSync(file, "utf8")))).toEqual([]);
+});
+
+// The catalogs under po/ reach the page through cockpit-po-plugin. From each catalog it builds po.<lang>.js out of
+// the entries a src/ file references and po.manifest.<lang>.js out of those src/manifest.json references, leaves a
+// fuzzy entry out, and rejects a Plural-Forms rule it cannot read; the page shows English for anything missing. The
+// guard runs the plugin and reads what it built: every string the code and the manifest mark, in every language,
+// with all its plural forms and its placeholders. The plural msgid, which the build drops, is read from the catalog.
+type PoEntry = { readonly msgid: string; readonly msgid_plural?: string };
+type PoCatalog = {
+    readonly headers: Readonly<Record<string, string>>;
+    readonly translations: Readonly<Record<string, Readonly<Record<string, PoEntry>>>>;
+};
+const gettextParser = createRequire(import.meta.url)("gettext-parser") as {
+    readonly po: { readonly parse: (text: string, options: { readonly validation: boolean }) => PoCatalog };
+};
+type BuildResult = { readonly errors: readonly unknown[] };
+type PoPlugin = {
+    readonly setup: (build: {
+        readonly initialOptions: { readonly outdir: string };
+        readonly onEnd: (callback: (result: BuildResult) => void) => void;
+    }) => void;
+};
+const { cockpitPoEsbuildPlugin } = (await import(join(ROOT, "pkg", "lib", "cockpit-po-plugin.js"))) as {
+    readonly cockpitPoEsbuildPlugin: (options: { readonly podir: string }) => PoPlugin;
+};
+
+/** A message the code marks: its msgid, and the plural msgid of an ngettext call. */
+type Marked = { readonly msgid: string; readonly plural?: string };
+type MenuEntry = {
+    readonly label?: string;
+    readonly keywords?: readonly { readonly matches: readonly string[] }[];
+    readonly docs?: readonly { readonly label: string }[];
+};
+type Manifest = {
+    readonly menu?: Readonly<Record<string, MenuEntry>>;
+    readonly tools?: Readonly<Record<string, MenuEntry>>;
+    readonly bridges?: readonly { readonly label?: string }[];
+};
+/** What a built po.*.js file hands cockpit.locale(): the header under "", each msgid's forms after a null. */
+type LocaleData = Readonly<Record<string, unknown>>;
+type Built = { readonly page: LocaleData; readonly manifest: LocaleData };
+
+const MARKERS = new Set(["_", "N_", "cockpit.gettext"]);
+const PLURAL_MARKERS = new Set(["ngettext", "cockpit.ngettext"]);
+// The counts the plural rule is sampled at: every one to 1000, and the page's larger readings (timeouts in seconds).
+const PLURAL_COUNTS = [...Array.from({ length: 1001 }, (_, n) => n), 3600, 86_400, 1_000_000];
+// cockpit.format's placeholder grammar (pkg/lib/cockpit.js): $name or ${name}, so "$0s" is one placeholder named 0s.
+const PLACEHOLDER = /\$\{([^}]+)\}|\$([a-zA-Z0-9_]+)/g;
+
+/** The message `call` marks, from its string literals; null for any other call and for a message computed at run time. */
+function markedBy(call: ts.CallExpression, parsed: ts.SourceFile): Marked | null {
+    const callee = call.expression.getText(parsed);
+    const [msgid, plural] = call.arguments.map((argument) => (ts.isStringLiteralLike(argument) ? argument.text : null));
+    if (MARKERS.has(callee) && msgid) return { msgid };
+    if (PLURAL_MARKERS.has(callee) && msgid && plural) return { msgid, plural };
+
+    return null;
+}
+
+/** Every message the module at `path` marks for translation, in source order. */
+function markedIn(path: string, source: string): Marked[] {
+    const kind = path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const parsed = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, kind);
+    const marked: Marked[] = [];
+    const visit = (node: ts.Node): void => {
+        const message = ts.isCallExpression(node) ? markedBy(node, parsed) : null;
+        if (message !== null) marked.push(message);
+        ts.forEachChild(node, visit);
+    };
+    visit(parsed);
+
+    return marked;
+}
+
+/** The manifest's strings manifest2po marks: each menu and tools entry's label, keywords and docs, each bridge's label. */
+function manifestMessages(manifest: Manifest): string[] {
+    const entries = [...Object.values(manifest.menu ?? {}), ...Object.values(manifest.tools ?? {})];
+
+    return [
+        ...entries.flatMap((entry) => [
+            ...(entry.label === undefined ? [] : [entry.label]),
+            ...(entry.keywords ?? []).flatMap((keyword) => keyword.matches),
+            ...(entry.docs ?? []).map((doc) => doc.label),
+        ]),
+        ...(manifest.bridges ?? []).flatMap((bridge) => (bridge.label === undefined ? [] : [bridge.label])),
+    ];
+}
+
+/** What the built file at `path` hands cockpit.locale(); the file is run, as the page runs it, since its plural rule is code. */
+function localeData(path: string): LocaleData {
+    let data: LocaleData = {};
+    new Function("cockpit", readFileSync(path, "utf8"))({ locale: (value: LocaleData) => (data = value) });
+
+    return data;
+}
+
+/** Each catalog of `podir` built by cockpit-po-plugin, by language; the build's error, without `podir`, when it fails. */
+function built(podir: string): Map<string, Built> | string {
+    using out = mkdtempDisposableSync(join(tmpdir(), "po-build-"));
+    let end: ((result: BuildResult) => void) | undefined;
+    cockpitPoEsbuildPlugin({ podir }).setup({ initialOptions: { outdir: out.path }, onEnd: (callback) => (end = callback) });
+    try {
+        end?.({ errors: [] });
+    } catch (error) {
+        return (error instanceof Error ? error.message : String(error)).replaceAll(`${podir}/`, "");
+    }
+    const languages = readdirSync(podir).flatMap((name) => (name.endsWith(".po") ? [name.slice(0, -3)] : []));
+    const read = (language: string): Built => ({
+        page: localeData(join(out.path, `po.${language}.js`)),
+        manifest: localeData(join(out.path, `po.manifest.${language}.js`)),
+    });
+
+    return new Map(languages.map((language) => [language, read(language)]));
+}
+
+/** The placeholders of `text` by name, sorted, as one string, so two strings compare as multisets. */
+function placeholders(text: string): string {
+    return JSON.stringify([...text.matchAll(PLACEHOLDER)].map((match) => match[1] ?? match[2]).sort());
+}
+
+/** The header's defects and the number of plural forms it declares; `rule` is the plural rule the build made of it. */
+function headerProblems(language: string, catalog: PoCatalog, rule: unknown): { problems: string[]; forms: number } {
+    const problems: string[] = [];
+    const { headers } = catalog;
+    if (headers.Language !== language) problems.push(`${language}: ${language}.po's Language header is not ${language}`);
+    if (!/charset=utf-8/i.test(headers["Content-Type"] ?? "")) problems.push(`${language}: ${language}.po is not UTF-8`);
+    const forms = Number(/nplurals=(\d+)/.exec(headers["Plural-Forms"] ?? "")?.[1] ?? 1);
+    const pick = (n: number): unknown => (typeof rule === "function" ? rule(n) : 0);
+    // cockpit.ngettext reads the rule's true as form 1 and any other falsy value as form 0
+    const index = (n: number): number => Number(pick(n) === true ? 1 : pick(n) || 0);
+    const stray = PLURAL_COUNTS.find((n) => !(Number.isInteger(index(n)) && index(n) >= 0 && index(n) < forms));
+    if (stray !== undefined) {
+        problems.push(`${language}: the plural rule picks form ${index(stray)} for n = ${stray}, past its ${forms} forms`);
+    }
+
+    return { problems, forms };
+}
+
+/** What is wrong with the forms `data` holds for `msgid`: absent, too few or blank, or with other placeholders. */
+function formsProblems(where: string, data: LocaleData, msgid: string, count: number, wanted: readonly string[]): string[] {
+    const forms = data[msgid];
+    if (!Array.isArray(forms)) return [`${where} has no ${JSON.stringify(msgid)}`];
+    const filled = forms.slice(1).filter((form): form is string => typeof form === "string" && form.trim() !== "");
+    const problems: string[] = [];
+    if (forms.length - 1 !== count || filled.length !== count) {
+        problems.push(`${where} gives ${JSON.stringify(msgid)} ${filled.length} of ${count} forms`);
+    }
+    if (filled.some((form) => !wanted.includes(placeholders(form)))) {
+        problems.push(`${where} changes the placeholders of ${JSON.stringify(msgid)}`);
+    }
+
+    return problems;
+}
+
+/** One catalog's defects against the messages the code and the manifest mark. */
+function languageProblems(language: string, catalog: PoCatalog, build: Built, marked: readonly Marked[], manifest: readonly string[]): string[] {
+    const page = `${language}: po.${language}.js`;
+    const header = headerProblems(language, catalog, (build.page[""] as Record<string, unknown> | undefined)?.["plural-forms"]);
+    const markedProblems = marked.flatMap(({ msgid, plural }) => {
+        if (plural === undefined) return formsProblems(page, build.page, msgid, 1, [placeholders(msgid)]);
+        const entry = catalog.translations[""]?.[msgid];
+        const paired = entry === undefined || entry.msgid_plural === plural ? [] : [
+            `${language}: ${language}.po pairs ${JSON.stringify(msgid)} with ${JSON.stringify(entry.msgid_plural ?? null)}, not ${JSON.stringify(plural)}`,
+        ];
+
+        return [...paired, ...formsProblems(page, build.page, msgid, header.forms, [placeholders(msgid), placeholders(plural)])];
+    });
+    const manifestProblems = manifest.flatMap((msgid) =>
+        formsProblems(`${language}: po.manifest.${language}.js`, build.manifest, msgid, 1, [placeholders(msgid)]),
+    );
+
+    return [...header.problems, ...markedProblems, ...manifestProblems];
+}
+
+/** What is wrong with the catalogs of `podir` for the messages the code and the manifest mark, one line per defect. */
+function catalogsProblems(podir: string, marked: readonly Marked[], manifest: readonly string[]): string[] {
+    const builds = built(podir);
+    if (typeof builds === "string") return [`the build rejects the catalogs: ${builds}`];
+    const unique = [...new Map(marked.map((message) => [JSON.stringify(message), message])).values()];
+    const parse = (language: string): PoCatalog => {
+        // the plugin drops obsolete (#~) lines before it parses; so does this
+        const text = readFileSync(join(podir, `${language}.po`), "utf8").split("\n").filter((line) => !line.startsWith("#~"));
+        return gettextParser.po.parse(text.join("\n"), { validation: true });
+    };
+
+    return [...builds].flatMap(([language, build]) => languageProblems(language, parse(language), build, unique, [...new Set(manifest)]));
+}
+
+test("the marked-message reading takes a literal message, wrapped or not, through every marker, and skips a computed one", () => {
+    const source = [
+        'const a = _("plain");',
+        "const b = _(",
+        '    "wrapped",',
+        ");",
+        'const c = N_("marker");',
+        'const d = cockpit.ngettext("$0 thing", "$0 things", n);',
+        "const e = cockpit.gettext(`template`);",
+        "const f = _(label);",
+        'const g = format("unmarked");',
+    ].join("\n");
+
+    expect(markedIn("sample.ts", source)).toEqual([
+        { msgid: "plain" },
+        { msgid: "wrapped" },
+        { msgid: "marker" },
+        { msgid: "$0 thing", plural: "$0 things" },
+        { msgid: "template" },
+    ]);
+});
+
+test("the manifest reading takes each menu and tools entry's label, keywords and docs, and each bridge's label", () => {
+    const manifest: Manifest = {
+        menu: { index: { label: "Bluetooth", keywords: [{ matches: ["pair", "adapter"] }], docs: [{ label: "Guide" }] } },
+        tools: { extra: { label: "Tool" } },
+        bridges: [{ label: "Bridge" }, {}],
+    };
+
+    expect(manifestMessages(manifest)).toEqual(["Bluetooth", "pair", "adapter", "Guide", "Tool", "Bridge"]);
+});
+
+/** A catalog file's text from its header lines and its entries, each entry's lines joined, entries a blank line apart. */
+function poText(header: readonly string[], entries: readonly (readonly string[])[]): string {
+    return [['msgid ""', 'msgstr ""', ...header.map((line) => JSON.stringify(`${line}\n`))], ...entries].map((lines) => lines.join("\n")).join("\n\n");
+}
+
+test("the catalog reading names a header, a dropped or blank entry, a wrong plural, a changed placeholder and a misplaced string", () => {
+    using podir = mkdtempDisposableSync(join(tmpdir(), "po-sample-"));
+    const header = ["Language: xx", "Content-Type: text/plain; charset=ISO-8859-1", "Plural-Forms: nplurals=2; plural=n > 1 ? 2 : 0;"];
+    const entries = [
+        ["#, fuzzy", "#: src/a.tsx:1", 'msgid "Pair"', 'msgstr "Pair it"'],
+        ["#: src/a.tsx:2", 'msgid "Forget"', 'msgstr ""'],
+        ["#: src/a.tsx:7", 'msgid "Rename"', 'msgstr " "'],
+        ["#: src/a.tsx:3", 'msgid "$0 second"', 'msgstr "$0 s"'],
+        ["#: src/a.tsx:4", 'msgid "$0 minute"', 'msgid_plural "$0 hours"', 'msgstr[0] "$0 m"', 'msgstr[1] "$0 m"'],
+        ["#: src/a.tsx:5", 'msgid "Adapter: $0"', 'msgstr "Adapter"'],
+        ["#: src/a.tsx:8", 'msgid "$0 left"', 'msgstr "$0s left"'],
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: cockpit.format's ${name} form, as a catalog holds it
+        ["#: src/a.tsx:9", 'msgid "$0 of $1"', 'msgstr "${0 1}"'],
+        ["#: src/manifest.json:0", 'msgid "Scan"', 'msgstr "Scan it"'],
+        ["#: src/a.tsx:6", 'msgid "Bluetooth"', 'msgstr "Blue"'],
+    ];
+    writeFileSync(join(podir.path, "yy.po"), poText(header, entries));
+    const marked: Marked[] = [
+        { msgid: "Pair" },
+        { msgid: "Forget" },
+        { msgid: "Rename" },
+        { msgid: "$0 second", plural: "$0 seconds" },
+        { msgid: "$0 minute", plural: "$0 minutes" },
+        { msgid: "Adapter: $0" },
+        { msgid: "$0 left" },
+        { msgid: "$0 of $1" },
+        { msgid: "Scan" },
+        { msgid: "Ready" },
+    ];
+
+    expect(catalogsProblems(podir.path, marked, ["Bluetooth"])).toEqual([
+        "yy: yy.po's Language header is not yy",
+        "yy: yy.po is not UTF-8",
+        "yy: the plural rule picks form 2 for n = 2, past its 2 forms",
+        'yy: po.yy.js has no "Pair"',
+        'yy: po.yy.js gives "Forget" 0 of 1 forms',
+        'yy: po.yy.js gives "Rename" 0 of 1 forms',
+        'yy: yy.po pairs "$0 second" with null, not "$0 seconds"',
+        'yy: po.yy.js gives "$0 second" 1 of 2 forms',
+        'yy: yy.po pairs "$0 minute" with "$0 hours", not "$0 minutes"',
+        'yy: po.yy.js changes the placeholders of "Adapter: $0"',
+        'yy: po.yy.js changes the placeholders of "$0 left"',
+        'yy: po.yy.js changes the placeholders of "$0 of $1"',
+        'yy: po.yy.js has no "Scan"',
+        'yy: po.yy.js has no "Ready"',
+        'yy: po.manifest.yy.js has no "Bluetooth"',
+    ]);
+});
+
+test("the catalog reading names a plural rule the build rejects", () => {
+    using podir = mkdtempDisposableSync(join(tmpdir(), "po-sample-"));
+    const header = ["Language: yy", "Content-Type: text/plain; charset=UTF-8", "Plural-Forms: nplurals=2; plural=n >;"];
+    writeFileSync(join(podir.path, "yy.po"), poText(header, [["#: src/a.tsx:1", 'msgid "Pair"', 'msgstr "Pair it"']]));
+
+    expect(catalogsProblems(podir.path, [{ msgid: "Pair" }], [])).toEqual([
+        "the build rejects the catalogs: yy.po: Plural-Forms: incomplete expression",
+    ]);
+});
+
+test("every catalog under po/ builds with every string the code and the manifest mark, in all its forms and placeholders", () => {
+    const podir = join(ROOT, "po");
+    const files = [...new Bun.Glob("**/*.{ts,tsx}").scanSync({ cwd: join(ROOT, "src"), absolute: true })].sort();
+    const marked = files.flatMap((file) => markedIn(relative(ROOT, file), readFileSync(file, "utf8")));
+    const manifest = manifestMessages(JSON.parse(readFileSync(join(ROOT, "src", "manifest.json"), "utf8")) as Manifest);
+    expect(readdirSync(podir).filter((name) => name.endsWith(".po")).length).toBeGreaterThan(0);
+    expect(marked.length).toBeGreaterThan(0);
+    expect(manifest.length).toBeGreaterThan(0);
+
+    expect(catalogsProblems(podir, marked, manifest)).toEqual([]);
 });

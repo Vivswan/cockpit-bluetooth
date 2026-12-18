@@ -1,0 +1,1625 @@
+# Traditional Chinese translations for cockpit-bluetooth.
+# This file is distributed under the same license as cockpit-bluetooth.
+# Automatically generated, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: cockpit-bluetooth\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-18 01:40-0500\n"
+"PO-Revision-Date: 2026-12-18 01:21-0500\n"
+"Last-Translator: Automatically generated\n"
+"Language-Team: none\n"
+"Language: zh_TW\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#: src/index.html:4 src/app.tsx:390 src/manifest.json:0
+#: src/org.cockpit_project.bluetooth.metainfo.xml:6
+msgid "Bluetooth"
+msgstr "藍牙"
+
+#: src/adapter/adapter-card.tsx:27
+msgid "1 minute"
+msgstr "1 分鐘"
+
+#: src/adapter/adapter-card.tsx:28
+msgid "3 minutes"
+msgstr "3 分鐘"
+
+#: src/adapter/adapter-card.tsx:29
+msgid "5 minutes"
+msgstr "5 分鐘"
+
+#: src/adapter/adapter-card.tsx:30
+msgid "Until turned off"
+msgstr "直到關閉"
+
+#: src/adapter/adapter-card.tsx:71
+msgid "$0 second"
+msgid_plural "$0 seconds"
+msgstr[0] "$0 秒"
+
+#: src/adapter/adapter-card.tsx:118
+msgid "Adapter: $0"
+msgstr "介面卡: $0"
+
+#: src/adapter/adapter-card.tsx:129 src/pairing/prompts/dialogs.tsx:114
+msgid "Adapter"
+msgstr "介面卡"
+
+#: src/adapter/adapter-card.tsx:171
+msgid "$0 connected device will disconnect."
+msgid_plural "$0 connected devices will disconnect."
+msgstr[0] "$0 個已連線的裝置將會中斷連線。"
+
+#: src/adapter/adapter-card.tsx:178
+msgid "Turn off Bluetooth?"
+msgstr "要關閉藍牙嗎?"
+
+#: src/adapter/adapter-card.tsx:180
+msgid "Turn off"
+msgstr "關閉"
+
+#: src/adapter/adapter-card.tsx:194 src/adapter/adapter-card.tsx:201
+msgid "Power"
+msgstr "電源"
+
+#: src/adapter/adapter-card.tsx:212
+msgid "Rename adapter"
+msgstr "重新命名介面卡"
+
+#: src/adapter/adapter-card.tsx:213
+msgid "The system name is $0."
+msgstr "系統名稱為 $0。"
+
+#: src/adapter/adapter-card.tsx:215
+msgid "Use system name"
+msgstr "使用系統名稱"
+
+#: src/adapter/adapter-card.tsx:224 src/ui/name-dialog.tsx:60
+msgid "Name"
+msgstr "名稱"
+
+#: src/adapter/adapter-card.tsx:237 src/adapter/adapter-card.tsx:241
+#: src/devices/device-row.tsx:397 src/devices/device-row.tsx:428
+msgid "Rename"
+msgstr "重新命名"
+
+#: src/adapter/adapter-card.tsx:292
+msgid "$0 timeout"
+msgstr "$0的逾時時間"
+
+#: src/adapter/adapter-card.tsx:315
+msgid "Discoverable on"
+msgstr "可被偵測: 開啟"
+
+#: src/adapter/adapter-card.tsx:315
+msgid "Discoverable off"
+msgstr "可被偵測: 關閉"
+
+#: src/adapter/adapter-card.tsx:316
+msgid "Pairable on"
+msgstr "可配對: 開啟"
+
+#: src/adapter/adapter-card.tsx:316
+msgid "Pairable off"
+msgstr "可配對: 關閉"
+
+#: src/adapter/adapter-card.tsx:324
+msgid "Adapter settings"
+msgstr "介面卡設定"
+
+#: src/adapter/adapter-card.tsx:341
+msgid "Discoverable"
+msgstr "可被偵測"
+
+#: src/adapter/adapter-card.tsx:342
+msgid "Let nearby devices find this computer."
+msgstr "讓附近的裝置可以找到這部電腦。"
+
+#: src/adapter/adapter-card.tsx:349
+msgid "Pairable"
+msgstr "可配對"
+
+#: src/adapter/adapter-card.tsx:350
+msgid "Allow pairing requests from other devices."
+msgstr "允許其他裝置的配對要求。"
+
+#: src/adapter/scan-bar.tsx:21
+msgid "The scan did not start."
+msgstr "掃描未開始。"
+
+#: src/adapter/scan-bar.tsx:23
+msgid "Bluetooth never reported scanning."
+msgstr "藍牙始終未回報正在掃描。"
+
+#: src/adapter/scan-bar.tsx:112 src/adapter/scan-bar.tsx:127
+msgid "Scanning"
+msgstr "正在掃描"
+
+#: src/adapter/scan-bar.tsx:114
+msgid "$0 left"
+msgstr "剩餘 $0"
+
+#: src/adapter/scan-bar.tsx:118
+msgid "Stop scan"
+msgstr "停止掃描"
+
+#: src/adapter/scan-bar.tsx:127
+msgid "Scanning, started by another program"
+msgstr "正在掃描, 由其他程式啟動"
+
+#: src/adapter/scan-bar.tsx:131
+msgid "Scan for devices"
+msgstr "掃描裝置"
+
+#: src/adapter/scan-bar.tsx:140
+msgid "Starting scan..."
+msgstr "正在開始掃描..."
+
+#: src/adapter/scan-bar.tsx:148
+msgid "Stopping scan..."
+msgstr "正在停止掃描..."
+
+#: src/adapter/scan-bar.tsx:171
+msgid "Scan"
+msgstr "掃描"
+
+#: src/bluez/decode/appearance.ts:8 src/bluez/decode/class.ts:17
+#: src/devices/details/model.ts:50 src/devices/kind-badge.tsx:19
+msgid "Phone"
+msgstr "電話"
+
+#: src/bluez/decode/appearance.ts:9 src/bluez/decode/class.ts:16
+#: src/devices/details/model.ts:51 src/devices/kind-badge.tsx:20
+msgid "Computer"
+msgstr "電腦"
+
+#: src/bluez/decode/appearance.ts:10
+msgid "Watch"
+msgstr "手錶"
+
+#: src/bluez/decode/appearance.ts:11
+msgid "Clock"
+msgstr "時鐘"
+
+#: src/bluez/decode/appearance.ts:12
+msgid "Display"
+msgstr "顯示器"
+
+#: src/bluez/decode/appearance.ts:13
+msgid "Remote control"
+msgstr "遙控器"
+
+#: src/bluez/decode/appearance.ts:14
+msgid "Eye glasses"
+msgstr "眼鏡"
+
+#: src/bluez/decode/appearance.ts:15
+msgid "Tag"
+msgstr "標籤"
+
+#: src/bluez/decode/appearance.ts:16
+msgid "Keyring"
+msgstr "鑰匙圈"
+
+#: src/bluez/decode/appearance.ts:17
+msgid "Media player"
+msgstr "媒體播放器"
+
+#: src/bluez/decode/appearance.ts:18
+msgid "Barcode scanner"
+msgstr "條碼掃描器"
+
+#: src/bluez/decode/appearance.ts:19
+msgid "Thermometer"
+msgstr "溫度計"
+
+#: src/bluez/decode/appearance.ts:20
+msgid "Heart rate sensor"
+msgstr "心率感測器"
+
+#: src/bluez/decode/appearance.ts:21
+msgid "Blood pressure"
+msgstr "血壓計"
+
+#: src/bluez/decode/appearance.ts:22
+msgid "HID"
+msgstr "HID"
+
+#: src/bluez/decode/appearance.ts:23
+msgid "Glucose meter"
+msgstr "血糖機"
+
+#: src/bluez/decode/appearance.ts:24
+msgid "Running or walking sensor"
+msgstr "跑步或步行感測器"
+
+#: src/bluez/decode/appearance.ts:25
+msgid "Cycling"
+msgstr "自行車"
+
+#: src/bluez/decode/appearance.ts:26
+msgid "Control device"
+msgstr "控制裝置"
+
+#: src/bluez/decode/appearance.ts:27
+msgid "Network device"
+msgstr "網路裝置"
+
+#: src/bluez/decode/appearance.ts:28
+msgid "Sensor"
+msgstr "感測器"
+
+#: src/bluez/decode/appearance.ts:29
+msgid "Light fixture"
+msgstr "燈具"
+
+#: src/bluez/decode/appearance.ts:30
+msgid "Fan"
+msgstr "風扇"
+
+#: src/bluez/decode/appearance.ts:31
+msgid "HVAC"
+msgstr "暖通空調"
+
+#: src/bluez/decode/appearance.ts:32
+msgid "Air conditioning"
+msgstr "冷氣"
+
+#: src/bluez/decode/appearance.ts:33
+msgid "Humidifier"
+msgstr "加濕器"
+
+#: src/bluez/decode/appearance.ts:34
+msgid "Heating"
+msgstr "暖氣"
+
+#: src/bluez/decode/appearance.ts:35
+msgid "Access control"
+msgstr "門禁控制"
+
+#: src/bluez/decode/appearance.ts:36
+msgid "Motorized device"
+msgstr "電動裝置"
+
+#: src/bluez/decode/appearance.ts:37
+msgid "Power device"
+msgstr "電源裝置"
+
+#: src/bluez/decode/appearance.ts:38
+msgid "Light source"
+msgstr "光源"
+
+#: src/bluez/decode/appearance.ts:39
+msgid "Window covering"
+msgstr "窗簾"
+
+#: src/bluez/decode/appearance.ts:40
+msgid "Audio sink"
+msgstr "音訊接收端"
+
+#: src/bluez/decode/appearance.ts:41
+msgid "Audio source"
+msgstr "音訊來源"
+
+#: src/bluez/decode/appearance.ts:42
+msgid "Motorized vehicle"
+msgstr "機動車輛"
+
+#: src/bluez/decode/appearance.ts:43
+msgid "Domestic appliance"
+msgstr "家用電器"
+
+#: src/bluez/decode/appearance.ts:44
+msgid "Wearable audio device"
+msgstr "穿戴式音訊裝置"
+
+#: src/bluez/decode/appearance.ts:45
+msgid "Aircraft"
+msgstr "飛行器"
+
+#: src/bluez/decode/appearance.ts:46
+msgid "AV equipment"
+msgstr "影音設備"
+
+#: src/bluez/decode/appearance.ts:47
+msgid "Display equipment"
+msgstr "顯示設備"
+
+#: src/bluez/decode/appearance.ts:48
+msgid "Hearing aid"
+msgstr "助聽器"
+
+#: src/bluez/decode/appearance.ts:49
+msgid "Gaming"
+msgstr "遊戲裝置"
+
+#: src/bluez/decode/appearance.ts:50
+msgid "Signage"
+msgstr "電子看板"
+
+#: src/bluez/decode/appearance.ts:51
+msgid "Pulse oximeter"
+msgstr "脈搏血氧儀"
+
+#: src/bluez/decode/appearance.ts:52
+msgid "Weight scale"
+msgstr "體重計"
+
+#: src/bluez/decode/appearance.ts:53
+msgid "Personal mobility device"
+msgstr "個人行動載具"
+
+#: src/bluez/decode/appearance.ts:54
+msgid "Continuous glucose monitor"
+msgstr "連續血糖監測儀"
+
+#: src/bluez/decode/appearance.ts:55
+msgid "Insulin pump"
+msgstr "胰島素幫浦"
+
+#: src/bluez/decode/appearance.ts:56
+msgid "Medication delivery"
+msgstr "給藥裝置"
+
+#: src/bluez/decode/appearance.ts:57
+msgid "Spirometer"
+msgstr "肺量計"
+
+#: src/bluez/decode/appearance.ts:58
+msgid "Outdoor sports activity"
+msgstr "戶外運動"
+
+#: src/bluez/decode/appearance.ts:59
+msgid "Industrial measurement device"
+msgstr "工業量測裝置"
+
+#: src/bluez/decode/appearance.ts:60
+msgid "Industrial tools"
+msgstr "工業工具"
+
+#: src/bluez/decode/appearance.ts:61
+msgid "Cookware device"
+msgstr "烹飪器具"
+
+#: src/bluez/decode/appearance.ts:64 src/devices/details/model.ts:114
+#: src/manifest.json:0
+msgid "keyboard"
+msgstr "鍵盤"
+
+#: src/bluez/decode/appearance.ts:65
+msgid "mouse"
+msgstr "滑鼠"
+
+#: src/bluez/decode/appearance.ts:66 src/bluez/decode/class.ts:76
+msgid "joystick"
+msgstr "搖桿"
+
+#: src/bluez/decode/appearance.ts:67 src/bluez/decode/class.ts:77
+msgid "gamepad"
+msgstr "遊戲手把"
+
+#: src/bluez/decode/appearance.ts:68 src/bluez/decode/class.ts:80
+msgid "digitizer tablet"
+msgstr "繪圖板"
+
+#: src/bluez/decode/appearance.ts:69 src/bluez/decode/class.ts:81
+msgid "card reader"
+msgstr "讀卡機"
+
+#: src/bluez/decode/appearance.ts:70 src/bluez/decode/class.ts:82
+msgid "digital pen"
+msgstr "數位筆"
+
+#: src/bluez/decode/appearance.ts:71
+msgid "barcode scanner"
+msgstr "條碼掃描器"
+
+#: src/bluez/decode/appearance.ts:72
+msgid "touchpad"
+msgstr "觸控板"
+
+#: src/bluez/decode/appearance.ts:73
+msgid "presentation remote"
+msgstr "簡報遙控器"
+
+#: src/bluez/decode/class.ts:15
+msgid "Miscellaneous"
+msgstr "雜項"
+
+#: src/bluez/decode/class.ts:18
+msgid "LAN"
+msgstr "區域網路"
+
+#: src/bluez/decode/class.ts:19
+msgid "Audio video"
+msgstr "影音"
+
+#: src/bluez/decode/class.ts:20
+msgid "Peripheral"
+msgstr "周邊裝置"
+
+#: src/bluez/decode/class.ts:21
+msgid "Imaging"
+msgstr "影像"
+
+#: src/bluez/decode/class.ts:22 src/devices/details/model.ts:52
+#: src/devices/kind-badge.tsx:21
+msgid "Wearable"
+msgstr "穿戴式裝置"
+
+#: src/bluez/decode/class.ts:23
+msgid "Toy"
+msgstr "玩具"
+
+#: src/bluez/decode/class.ts:24
+msgid "Health"
+msgstr "健康"
+
+#: src/bluez/decode/class.ts:25
+msgid "Uncategorized"
+msgstr "未分類"
+
+#: src/bluez/decode/class.ts:28
+msgid "limited discoverable"
+msgstr "有限可被偵測"
+
+#: src/bluez/decode/class.ts:29
+msgid "LE audio"
+msgstr "LE 音訊"
+
+#: src/bluez/decode/class.ts:30
+msgid "positioning"
+msgstr "定位"
+
+#: src/bluez/decode/class.ts:31
+msgid "networking"
+msgstr "網路"
+
+#: src/bluez/decode/class.ts:32
+msgid "rendering"
+msgstr "呈現"
+
+#: src/bluez/decode/class.ts:33
+msgid "capturing"
+msgstr "擷取"
+
+#: src/bluez/decode/class.ts:34
+msgid "object transfer"
+msgstr "物件傳輸"
+
+#: src/bluez/decode/class.ts:35
+msgid "audio"
+msgstr "音訊"
+
+#: src/bluez/decode/class.ts:36
+msgid "telephony"
+msgstr "電話"
+
+#: src/bluez/decode/class.ts:37
+msgid "information"
+msgstr "資訊"
+
+#: src/bluez/decode/class.ts:40
+msgid "desktop"
+msgstr "桌上型電腦"
+
+#: src/bluez/decode/class.ts:41
+msgid "server"
+msgstr "伺服器"
+
+#: src/bluez/decode/class.ts:42
+msgid "laptop"
+msgstr "筆記型電腦"
+
+#: src/bluez/decode/class.ts:43
+msgid "handheld"
+msgstr "手持式"
+
+#: src/bluez/decode/class.ts:44
+msgid "palm-size PC"
+msgstr "掌上型電腦"
+
+#: src/bluez/decode/class.ts:45
+msgid "wearable"
+msgstr "穿戴式"
+
+#: src/bluez/decode/class.ts:46
+msgid "tablet"
+msgstr "平板電腦"
+
+#: src/bluez/decode/class.ts:49
+msgid "cellular"
+msgstr "行動電話"
+
+#: src/bluez/decode/class.ts:50
+msgid "cordless"
+msgstr "無線電話"
+
+#: src/bluez/decode/class.ts:51
+msgid "smartphone"
+msgstr "智慧型手機"
+
+#: src/bluez/decode/class.ts:52
+msgid "wired modem"
+msgstr "有線數據機"
+
+#: src/bluez/decode/class.ts:53
+msgid "ISDN access"
+msgstr "ISDN 存取"
+
+#: src/bluez/decode/class.ts:56 src/manifest.json:0
+msgid "headset"
+msgstr "耳機麥克風"
+
+#: src/bluez/decode/class.ts:57
+msgid "hands-free"
+msgstr "免持"
+
+#: src/bluez/decode/class.ts:58
+msgid "microphone"
+msgstr "麥克風"
+
+#: src/bluez/decode/class.ts:59
+msgid "loudspeaker"
+msgstr "揚聲器"
+
+#: src/bluez/decode/class.ts:60
+msgid "headphones"
+msgstr "耳機"
+
+#: src/bluez/decode/class.ts:61
+msgid "portable audio"
+msgstr "可攜式音訊"
+
+#: src/bluez/decode/class.ts:62
+msgid "car audio"
+msgstr "車用音響"
+
+#: src/bluez/decode/class.ts:63
+msgid "set-top box"
+msgstr "機上盒"
+
+#: src/bluez/decode/class.ts:64
+msgid "HiFi audio"
+msgstr "HiFi 音響"
+
+#: src/bluez/decode/class.ts:65
+msgid "VCR"
+msgstr "錄影機"
+
+#: src/bluez/decode/class.ts:66
+msgid "video camera"
+msgstr "攝影機"
+
+#: src/bluez/decode/class.ts:67
+msgid "camcorder"
+msgstr "攝錄影機"
+
+#: src/bluez/decode/class.ts:68
+msgid "video monitor"
+msgstr "視訊顯示器"
+
+#: src/bluez/decode/class.ts:69
+msgid "video display and loudspeaker"
+msgstr "視訊顯示器與揚聲器"
+
+#: src/bluez/decode/class.ts:70
+msgid "video conferencing"
+msgstr "視訊會議"
+
+#: src/bluez/decode/class.ts:71
+msgid "gaming or toy"
+msgstr "遊戲或玩具"
+
+#: src/bluez/decode/class.ts:72
+msgid "hearing aid"
+msgstr "助聽器"
+
+#: src/bluez/decode/class.ts:73 src/bluez/decode/class.ts:91
+msgid "glasses"
+msgstr "眼鏡"
+
+#: src/bluez/decode/class.ts:78
+msgid "remote control"
+msgstr "遙控器"
+
+#: src/bluez/decode/class.ts:79
+msgid "sensing device"
+msgstr "感測裝置"
+
+#: src/bluez/decode/class.ts:83
+msgid "handheld scanner"
+msgstr "手持式掃描器"
+
+#: src/bluez/decode/class.ts:84
+msgid "handheld gestural input"
+msgstr "手持式手勢輸入"
+
+#: src/bluez/decode/class.ts:87
+msgid "wristwatch"
+msgstr "手錶"
+
+#: src/bluez/decode/class.ts:88
+msgid "pager"
+msgstr "呼叫器"
+
+#: src/bluez/decode/class.ts:89
+msgid "jacket"
+msgstr "夾克"
+
+#: src/bluez/decode/class.ts:90
+msgid "helmet"
+msgstr "安全帽"
+
+#: src/bluez/decode/class.ts:92
+msgid "pin"
+msgstr "別針"
+
+#: src/bluez/decode/uuids.ts:10
+msgid "Serial Port"
+msgstr "序列埠"
+
+#: src/bluez/decode/uuids.ts:11
+msgid "OBEX Object Push"
+msgstr "OBEX 物件推送"
+
+#: src/bluez/decode/uuids.ts:12
+msgid "OBEX File Transfer"
+msgstr "OBEX 檔案傳輸"
+
+#: src/bluez/decode/uuids.ts:13
+msgid "Headset"
+msgstr "耳機麥克風"
+
+#: src/bluez/decode/uuids.ts:14
+msgid "Audio Source"
+msgstr "音訊來源"
+
+#: src/bluez/decode/uuids.ts:15
+msgid "Audio Sink"
+msgstr "音訊接收端"
+
+#: src/bluez/decode/uuids.ts:16
+msgid "A/V Remote Control Target"
+msgstr "A/V 遙控目標"
+
+#: src/bluez/decode/uuids.ts:17
+msgid "Advanced Audio Distribution"
+msgstr "進階音訊傳輸"
+
+#: src/bluez/decode/uuids.ts:18
+msgid "A/V Remote Control"
+msgstr "A/V 遙控"
+
+#: src/bluez/decode/uuids.ts:19
+msgid "A/V Remote Control Controller"
+msgstr "A/V 遙控控制器"
+
+#: src/bluez/decode/uuids.ts:20
+msgid "Headset Audio Gateway"
+msgstr "耳機麥克風音訊閘道"
+
+#: src/bluez/decode/uuids.ts:21
+msgid "Hands-Free"
+msgstr "免持"
+
+#: src/bluez/decode/uuids.ts:22
+msgid "Hands-Free Audio Gateway"
+msgstr "免持音訊閘道"
+
+#: src/bluez/decode/uuids.ts:23
+msgid "Human Interface Device"
+msgstr "人機介面裝置"
+
+#: src/bluez/decode/uuids.ts:24
+msgid "Phonebook Access Client"
+msgstr "電話簿存取用戶端"
+
+#: src/bluez/decode/uuids.ts:25
+msgid "Phonebook Access"
+msgstr "電話簿存取"
+
+#: src/bluez/decode/uuids.ts:26
+msgid "Headset HS"
+msgstr "耳機麥克風 HS"
+
+#: src/bluez/decode/uuids.ts:27
+msgid "PnP Information"
+msgstr "PnP 資訊"
+
+#: src/bluez/decode/uuids.ts:28
+msgid "Generic Access"
+msgstr "通用存取"
+
+#: src/bluez/decode/uuids.ts:29
+msgid "Generic Attribute"
+msgstr "通用屬性"
+
+#: src/bluez/decode/uuids.ts:30
+msgid "Device Information"
+msgstr "裝置資訊"
+
+#: src/bluez/decode/uuids.ts:31
+msgid "Heart Rate"
+msgstr "心率"
+
+#: src/bluez/decode/uuids.ts:32 src/devices/details/model.ts:204
+#: src/devices/device-list.tsx:158 src/devices/device-row.tsx:304
+msgid "Battery"
+msgstr "電池"
+
+#: src/bluez/decode/uuids.ts:33
+msgid "HID over GATT"
+msgstr "透過 GATT 的 HID"
+
+#: src/bluez/decode/uuids.ts:34
+msgid "Volume Control"
+msgstr "音量控制"
+
+#: src/bluez/decode/uuids.ts:35
+msgid "Published Audio Capabilities"
+msgstr "已發布的音訊功能"
+
+#: src/bluez/errors.ts:11
+msgid "Turn Bluetooth on first."
+msgstr "請先開啟藍牙。"
+
+#: src/bluez/errors.ts:12 src/app.tsx:236
+msgid "Radio switched off by a hardware or software switch."
+msgstr "無線電已被硬體或軟體開關關閉。"
+
+#: src/bluez/errors.ts:13
+msgid "This computer could not reach the device."
+msgstr "這部電腦無法連到該裝置。"
+
+#: src/bluez/errors.ts:14
+msgid "The device is already connected."
+msgstr "裝置已連線。"
+
+#: src/bluez/errors.ts:15
+msgid "Bluetooth is busy."
+msgstr "藍牙忙碌中。"
+
+#: src/bluez/errors.ts:16
+msgid "The request was cancelled."
+msgstr "要求已取消。"
+
+#: src/bluez/errors.ts:17
+msgid "This item is no longer available."
+msgstr "此項目已無法使用。"
+
+#: src/bluez/errors.ts:18
+msgid "You don't have permission for this action."
+msgstr "你沒有執行此動作的權限。"
+
+#: src/bluez/errors.ts:19
+msgid "The computer did not reply in time."
+msgstr "電腦未及時回應。"
+
+#: src/bluez/errors.ts:20
+msgid "This device or adapter does not support this action."
+msgstr "此裝置或介面卡不支援這個動作。"
+
+#: src/bluez/errors.ts:21
+msgid "Bluetooth could not use these settings."
+msgstr "藍牙無法使用這些設定。"
+
+#: src/bluez/errors.ts:22
+msgid "This device offers no service this system can connect to."
+msgstr "此裝置沒有提供這個系統可以連線的服務。"
+
+#: src/bluez/errors.ts:23
+msgid "This computer could not read the device's services."
+msgstr "這部電腦無法讀取該裝置的服務。"
+
+#: src/bluez/errors.ts:24
+msgid "Bluetooth could not complete this action."
+msgstr "藍牙無法完成這個動作。"
+
+#: src/bluez/errors.ts:28
+msgid "No pairing agent is available on this computer."
+msgstr "這部電腦上沒有可用的配對代理程式。"
+
+#: src/bluez/errors.ts:30
+msgid "This device is already paired."
+msgstr "此裝置已配對。"
+
+#: src/bluez/errors.ts:31
+msgid "Pairing was cancelled."
+msgstr "配對已取消。"
+
+#: src/bluez/errors.ts:32
+msgid "The devices could not verify each other."
+msgstr "裝置之間無法互相驗證。"
+
+#: src/bluez/errors.ts:33
+msgid "The pairing request was rejected."
+msgstr "配對要求遭到拒絕。"
+
+#: src/bluez/errors.ts:34
+msgid "Pairing timed out."
+msgstr "配對逾時。"
+
+#: src/bluez/errors.ts:41
+msgid "This operation is already in progress."
+msgstr "此作業已在進行中。"
+
+#: src/bluez/errors.ts:43
+msgid "This adapter is no longer available."
+msgstr "此介面卡已無法使用。"
+
+#: src/bluez/errors.ts:44
+msgid "You are not allowed to do that."
+msgstr "你無權執行此操作。"
+
+#: src/bluez/errors.ts:45
+msgid "This operation is unavailable right now."
+msgstr "此作業目前無法使用。"
+
+#: src/bluez/errors.ts:46
+msgid "The device is disconnected."
+msgstr "裝置已中斷連線。"
+
+#: src/bluez/errors.ts:47
+msgid "Bluetooth does not allow this action."
+msgstr "藍牙不允許這個動作。"
+
+#: src/bluez/errors.ts:50
+msgid "The request was refused."
+msgstr "要求遭到拒絕。"
+
+#: src/bluez/errors.ts:57
+msgid "No scan was running."
+msgstr "沒有正在進行的掃描。"
+
+#: src/bluez/errors.ts:58
+msgid "This device is not paired."
+msgstr "此裝置尚未配對。"
+
+#: src/bluez/errors.ts:64
+msgid ""
+"The device no longer trusts this computer. Forget it here, then pair again."
+msgstr "該裝置已不再信任這部電腦。請在這裡忘記該裝置, 然後重新配對。"
+
+#: src/bluez/errors.ts:65
+msgid "The device refused the connection."
+msgstr "裝置拒絕了連線。"
+
+#: src/bluez/errors.ts:66 src/bluez/errors.ts:67
+msgid "The device ended the connection."
+msgstr "裝置結束了連線。"
+
+#: src/bluez/errors.ts:68 src/bluez/errors.ts:69
+msgid "This computer ended the connection."
+msgstr "這部電腦結束了連線。"
+
+#: src/bluez/errors.ts:78
+msgid "This computer has reached its limit of Bluetooth connections."
+msgstr "這部電腦的藍牙連線數已達上限。"
+
+#: src/bluez/errors.ts:91
+msgid "The Bluetooth service is not installed or cannot be started."
+msgstr "藍牙服務未安裝或無法啟動。"
+
+#: src/bluez/errors.ts:92 src/pairing/state.ts:25 src/pairing/state.ts:241
+msgid "The Bluetooth service is not running."
+msgstr "藍牙服務未在執行。"
+
+#: src/bluez/errors.ts:93 src/bluez/errors.ts:94
+msgid "The device disappeared before the request completed."
+msgstr "裝置在要求完成前消失了。"
+
+#: src/bluez/errors.ts:95
+msgid "This version of Bluetooth does not provide this action."
+msgstr "此版本的藍牙不提供這個動作。"
+
+#: src/bluez/errors.ts:96
+msgid "This version of Bluetooth does not provide this setting."
+msgstr "此版本的藍牙不提供這項設定。"
+
+#: src/bluez/errors.ts:98
+msgid "This setting is read-only."
+msgstr "此設定為唯讀。"
+
+#: src/bluez/errors.ts:103 src/bluez/errors.ts:118 src/app.tsx:170
+msgid "Connection to this computer was lost."
+msgstr "與這部電腦的連線已中斷。"
+
+#: src/bluez/errors.ts:106 src/bluez/errors.ts:107
+msgid "This computer could not load the Bluetooth service."
+msgstr "這部電腦無法載入藍牙服務。"
+
+#: src/bluez/errors.ts:108
+msgid "The Bluetooth service is disabled by system policy."
+msgstr "藍牙服務已被系統原則停用。"
+
+#: src/devices/details/drawer.tsx:53 src/devices/device-row.tsx:38
+#: src/devices/device-row.tsx:459
+msgid "Connect"
+msgstr "連線"
+
+#: src/devices/details/drawer.tsx:56
+msgid "Connect $0"
+msgstr "連線 $0"
+
+#: src/devices/details/drawer.tsx:57
+msgid "Connect $0, $1"
+msgstr "連線 $0, $1"
+
+#: src/devices/details/drawer.tsx:60 src/devices/device-row.tsx:37
+#: src/devices/device-row.tsx:460
+msgid "Disconnect"
+msgstr "中斷連線"
+
+#: src/devices/details/drawer.tsx:63
+msgid "Disconnect $0"
+msgstr "中斷連線 $0"
+
+#: src/devices/details/drawer.tsx:64
+msgid "Disconnect $0, $1"
+msgstr "中斷連線 $0, $1"
+
+#: src/devices/details/drawer.tsx:216
+msgid "More actions for $0"
+msgstr "$0 的更多動作"
+
+#: src/devices/details/drawer.tsx:256
+msgid "Services"
+msgstr "服務"
+
+#: src/devices/details/drawer.tsx:259
+msgid "No services known yet."
+msgstr "尚無已知的服務。"
+
+#: src/devices/details/drawer.tsx:269
+msgid "Advanced"
+msgstr "進階"
+
+#: src/devices/details/drawer.tsx:277
+msgid ""
+"Connect or disconnect one service alone. Connecting the device automatically "
+"tries to connect supported services. Some services may need to be connected "
+"separately."
+msgstr ""
+"單獨連線或中斷連線某一項服務。連線裝置時會自動嘗試連線支援的服務。部分服務可"
+"能需要個別連線。"
+
+#: src/devices/details/drawer.tsx:306
+msgid "May wake this computer from sleep"
+msgstr "可將這部電腦從睡眠中喚醒"
+
+#: src/devices/details/drawer.tsx:312
+msgid "Change wake permission"
+msgstr "變更喚醒權限"
+
+#: src/devices/details/drawer.tsx:371
+msgid "Close details"
+msgstr "關閉詳細資料"
+
+#: src/devices/details/model.ts:44
+msgid "Public"
+msgstr "公開"
+
+#: src/devices/details/model.ts:45
+msgid "Random"
+msgstr "隨機"
+
+#: src/devices/details/model.ts:48
+msgid "Input device"
+msgstr "輸入裝置"
+
+#: src/devices/details/model.ts:49 src/devices/kind-badge.tsx:18
+msgid "Audio"
+msgstr "音訊"
+
+#: src/devices/details/model.ts:53 src/devices/kind-badge.tsx:22
+msgid "Other"
+msgstr "其他"
+
+#: src/devices/details/model.ts:115
+msgid "pointing"
+msgstr "指標"
+
+#: src/devices/details/model.ts:120
+msgid "minor $0"
+msgstr "次類別 $0"
+
+#: src/devices/details/model.ts:156
+msgid "USB"
+msgstr "USB"
+
+#: src/devices/details/model.ts:160
+msgid "Bluetooth SIG"
+msgstr "Bluetooth SIG"
+
+#: src/devices/details/model.ts:201
+msgid "Class"
+msgstr "類別"
+
+#: src/devices/details/model.ts:202
+msgid "Appearance"
+msgstr "外觀"
+
+#: src/devices/details/model.ts:203
+msgid "Vendor and product"
+msgstr "廠商與產品"
+
+#: src/devices/details/model.ts:206
+msgid "Signal strength"
+msgstr "訊號強度"
+
+#: src/devices/details/model.ts:209
+msgid "Transmit power"
+msgstr "發射功率"
+
+#: src/devices/details/model.ts:212
+msgid "Address"
+msgstr "位址"
+
+#: src/devices/details/model.ts:213
+msgid "Address type"
+msgstr "位址類型"
+
+#: src/devices/details/model.ts:214
+msgid "Type"
+msgstr "類型"
+
+#: src/devices/details/model.ts:247
+msgid "This service is not available on this system."
+msgstr "此系統上無法使用這項服務。"
+
+#: src/devices/row-state.ts:43 src/pairing/prompts/dialogs.tsx:153
+#: src/pairing/pairing.tsx:184
+msgid "Paired. Finishing..."
+msgstr "已配對。正在完成..."
+
+#: src/devices/row-state.ts:44 src/pairing/pairing.tsx:183
+msgid "Cancelling..."
+msgstr "正在停止..."
+
+#: src/devices/row-state.ts:46
+msgid "Pairing..."
+msgstr "正在配對..."
+
+#: src/devices/row-state.ts:65
+msgid "Connected"
+msgstr "已連線"
+
+#: src/devices/row-state.ts:65
+msgid "Disconnected"
+msgstr "已中斷連線"
+
+#: src/devices/row-state.ts:68 src/devices/row-state.ts:72
+msgid "Blocked"
+msgstr "已封鎖"
+
+#: src/devices/row-state.ts:75
+msgid "Trusted"
+msgstr "已信任"
+
+#: src/devices/device-list.tsx:32
+msgid "Put a device in pairing mode near this computer."
+msgstr "在這部電腦附近將裝置設為配對模式。"
+
+#: src/devices/device-list.tsx:33
+msgid "Turn Bluetooth on to find devices."
+msgstr "開啟藍牙以尋找裝置。"
+
+#: src/devices/device-list.tsx:34
+msgid "Switch the radio on to find devices."
+msgstr "開啟無線電以尋找裝置。"
+
+#: src/devices/device-list.tsx:156 src/devices/device-row.tsx:197
+msgid "Device"
+msgstr "裝置"
+
+#: src/devices/device-list.tsx:157 src/devices/device-row.tsx:298
+msgid "Status"
+msgstr "狀態"
+
+#: src/devices/device-list.tsx:159 src/devices/device-row.tsx:311
+msgid "Signal"
+msgstr "訊號"
+
+#: src/devices/device-list.tsx:160
+msgid "Actions"
+msgstr "動作"
+
+#: src/devices/device-list.tsx:199
+msgid "$0 ($1)"
+msgstr "$0 ($1)"
+
+#: src/devices/device-list.tsx:239
+msgid "No paired devices match your filters"
+msgstr "沒有符合篩選條件的已配對裝置"
+
+#: src/devices/device-list.tsx:239
+msgid "No paired devices"
+msgstr "沒有已配對的裝置"
+
+#: src/devices/device-list.tsx:244
+msgid "No other devices match your filters"
+msgstr "沒有符合篩選條件的其他裝置"
+
+#: src/devices/device-list.tsx:247
+msgid "No other devices"
+msgstr "沒有其他裝置"
+
+#: src/devices/device-list.tsx:260
+msgid "Hide unnamed devices"
+msgstr "隱藏未命名的裝置"
+
+#: src/devices/device-list.tsx:262
+msgid "Hide unnamed devices ($0 hidden)"
+msgstr "隱藏未命名的裝置 (已隱藏 $0 個)"
+
+#: src/devices/device-list.tsx:274
+msgid "Search by name or address"
+msgstr "依名稱或位址搜尋"
+
+#: src/devices/device-list.tsx:275
+msgid "Search devices"
+msgstr "搜尋裝置"
+
+#: src/devices/device-list.tsx:292
+msgid "Clear filters"
+msgstr "清除篩選條件"
+
+#: src/devices/device-list.tsx:362
+msgid "Paired devices"
+msgstr "已配對的裝置"
+
+#: src/devices/device-list.tsx:371
+msgid "Other devices"
+msgstr "其他裝置"
+
+#: src/devices/device-row.tsx:34 src/devices/device-row.tsx:414
+msgid "Details"
+msgstr "詳細資料"
+
+#: src/devices/device-row.tsx:35 src/pairing/prompts/dialogs.tsx:151
+#: src/pairing/prompts/dialogs.tsx:249 src/pairing/pairing.tsx:197
+msgid "Cancel pairing"
+msgstr "停止配對"
+
+#: src/devices/device-row.tsx:36 src/devices/device-row.tsx:389
+#: src/devices/device-row.tsx:425 src/devices/device-row.tsx:458
+#: src/app.tsx:245 src/app.tsx:255
+msgid "Unblock"
+msgstr "解除封鎖"
+
+#: src/devices/device-row.tsx:39
+msgid "Pair"
+msgstr "配對"
+
+#: src/devices/device-row.tsx:141
+msgid "Block $0?"
+msgstr "要封鎖 $0 嗎?"
+
+#: src/devices/device-row.tsx:145
+msgid ""
+"Incoming connections from this device will be rejected and its drivers may "
+"detach."
+msgstr "來自此裝置的連入連線將被拒絕, 其驅動程式也可能會解除連結。"
+
+#: src/devices/device-row.tsx:147 src/devices/device-row.tsx:391
+#: src/devices/device-row.tsx:425
+msgid "Block"
+msgstr "封鎖"
+
+#: src/devices/device-row.tsx:154
+msgid "Forget $0?"
+msgstr "要忘記 $0 嗎?"
+
+#: src/devices/device-row.tsx:158
+msgid ""
+"This removes its pairing and saved settings from this computer, so you may "
+"need to pair again."
+msgstr "這會從這部電腦移除它的配對與已儲存的設定, 因此你可能需要重新配對。"
+
+#: src/devices/device-row.tsx:160 src/devices/device-row.tsx:401
+#: src/devices/device-row.tsx:432
+msgid "Forget"
+msgstr "忘記"
+
+#: src/devices/device-row.tsx:168
+msgid "Rename $0"
+msgstr "重新命名 $0"
+
+#: src/devices/device-row.tsx:169
+msgid "Only this computer uses this name."
+msgstr "只有這部電腦會使用這個名稱。"
+
+#: src/devices/device-row.tsx:171
+msgid "Use device name"
+msgstr "使用裝置名稱"
+
+#: src/devices/device-row.tsx:257
+msgid "Actions for $0"
+msgstr "$0 的動作"
+
+#: src/devices/device-row.tsx:305
+msgid "$0%"
+msgstr "$0%"
+
+#: src/devices/device-row.tsx:312
+msgid "$0 dBm"
+msgstr "$0 dBm"
+
+#: src/devices/device-row.tsx:381
+msgid "$0 $1"
+msgstr "$0 $1"
+
+#: src/devices/device-row.tsx:419 src/devices/device-row.tsx:422
+msgid "Untrust"
+msgstr "取消信任"
+
+#: src/devices/device-row.tsx:419 src/devices/device-row.tsx:422
+msgid "Trust"
+msgstr "信任"
+
+#: src/devices/kind-badge.tsx:17
+msgid "Input"
+msgstr "輸入"
+
+#: src/ui/action-alert.tsx:66 src/pairing/pairing.tsx:168
+msgid "Try again"
+msgstr "再試一次"
+
+#: src/ui/action-alert.tsx:71 src/ui/view-logs.tsx:16
+msgid "View logs"
+msgstr "檢視記錄"
+
+#: src/ui/action-alert.tsx:103
+msgid "$0: $1"
+msgstr "$0: $1"
+
+#: src/ui/action-alert.tsx:104
+msgid "Show details"
+msgstr "顯示詳細資料"
+
+#: src/ui/confirm-dialog.tsx:51 src/ui/name-dialog.tsx:79
+#: src/pairing/prompts/dialogs.tsx:278
+msgid "Cancel"
+msgstr "取消"
+
+#: src/ui/name-dialog.tsx:73
+msgid "Save"
+msgstr "儲存"
+
+#: src/pairing/agent.ts:69
+msgid "The pairing helper exited"
+msgstr "配對輔助程式已結束"
+
+#: src/pairing/agent.ts:74
+msgid "The pairing helper stopped"
+msgstr "配對輔助程式已停止"
+
+#: src/pairing/prompts/dialogs.tsx:106
+msgid "Device address"
+msgstr "裝置位址"
+
+#: src/pairing/prompts/dialogs.tsx:122
+msgid "Service"
+msgstr "服務"
+
+#: src/pairing/prompts/dialogs.tsx:135
+msgid "Pairing with $0."
+msgstr "正在與 $0 配對。"
+
+#: src/pairing/prompts/dialogs.tsx:139
+msgid "$0 wants to pair."
+msgstr "$0 想要配對。"
+
+#: src/pairing/prompts/dialogs.tsx:140
+msgid "$0 wants to pair with $1."
+msgstr "$0 想要與 $1 配對。"
+
+#: src/pairing/prompts/dialogs.tsx:228
+msgid "Reject"
+msgstr "拒絕"
+
+#: src/pairing/prompts/dialogs.tsx:240
+msgid "Close"
+msgstr "關閉"
+
+#: src/pairing/prompts/dialogs.tsx:242
+msgid "Cancel on the other device."
+msgstr "請在另一部裝置上取消。"
+
+#: src/pairing/prompts/dialogs.tsx:267
+msgid "Enter PIN"
+msgstr "輸入 PIN 碼"
+
+#: src/pairing/prompts/dialogs.tsx:267
+msgid "Enter passkey"
+msgstr "輸入密碼金鑰"
+
+#: src/pairing/prompts/dialogs.tsx:269
+msgid "Enter the PIN for $0."
+msgstr "輸入 $0 的 PIN 碼。"
+
+#: src/pairing/prompts/dialogs.tsx:270
+msgid "Enter the passkey shown on $0."
+msgstr "輸入 $0 上顯示的密碼金鑰。"
+
+#: src/pairing/prompts/dialogs.tsx:271
+msgid "1 to 16 letters or digits, no spaces."
+msgstr "1 到 16 個字母或數字, 不含空格。"
+
+#: src/pairing/prompts/dialogs.tsx:271
+msgid "Up to 6 digits, nothing else."
+msgstr "最多 6 位數字, 不含其他字元。"
+
+#: src/pairing/prompts/dialogs.tsx:275
+msgid "Submit PIN"
+msgstr "送出 PIN 碼"
+
+#: src/pairing/prompts/dialogs.tsx:275
+msgid "Submit passkey"
+msgstr "送出密碼金鑰"
+
+#: src/pairing/prompts/dialogs.tsx:294
+msgid "PIN"
+msgstr "PIN 碼"
+
+#: src/pairing/prompts/dialogs.tsx:294
+msgid "Passkey"
+msgstr "密碼金鑰"
+
+#: src/pairing/prompts/dialogs.tsx:322
+msgid "Type this PIN on $0"
+msgstr "在 $0 上輸入這組 PIN 碼"
+
+#: src/pairing/prompts/dialogs.tsx:329
+msgid "Press Enter on the keyboard."
+msgstr "按下鍵盤上的 Enter 鍵。"
+
+#: src/pairing/prompts/dialogs.tsx:339
+msgid "Type this passkey on $0"
+msgstr "在 $0 上輸入這組密碼金鑰"
+
+#: src/pairing/prompts/dialogs.tsx:347
+msgid "$0 of $1 digits entered"
+msgstr "已輸入 $0 / $1 位數字"
+
+#: src/pairing/prompts/dialogs.tsx:360
+msgid "Confirm passkey"
+msgstr "確認密碼金鑰"
+
+#: src/pairing/prompts/dialogs.tsx:363
+msgid "Confirm match"
+msgstr "確認相符"
+
+#: src/pairing/prompts/dialogs.tsx:368
+msgid "Do these six digits match the ones on $0?"
+msgstr "這六位數字是否與 $0 上顯示的相符?"
+
+#: src/pairing/prompts/dialogs.tsx:370
+msgid "Reject if the numbers differ or you did not expect this request."
+msgstr "如果數字不同, 或你並未預期此要求, 請拒絕。"
+
+#: src/pairing/prompts/dialogs.tsx:381
+msgid "Allow pairing with $0?"
+msgstr "要允許與 $0 配對嗎?"
+
+#: src/pairing/prompts/dialogs.tsx:384
+msgid "Allow pairing"
+msgstr "允許配對"
+
+#: src/pairing/prompts/dialogs.tsx:387
+msgid "There is no code to compare, so allow only a request you expected."
+msgstr "沒有可比對的代碼, 因此請只允許你預期中的要求。"
+
+#: src/pairing/prompts/dialogs.tsx:401
+msgid "Allow this service?"
+msgstr "要允許這項服務嗎?"
+
+#: src/pairing/prompts/dialogs.tsx:404
+msgid "Allow once"
+msgstr "允許一次"
+
+#: src/pairing/prompts/dialogs.tsx:409
+msgid "$0 wants to use a service this page does not know."
+msgstr "$0 想要使用此頁面不認得的服務。"
+
+#: src/pairing/prompts/dialogs.tsx:410
+msgid "$0 wants to use $1."
+msgstr "$0 想要使用 $1。"
+
+#: src/pairing/answer-here.tsx:25
+msgid "Answer pairing requests here"
+msgstr "在此回應配對要求"
+
+#: src/pairing/answer-here.tsx:36
+msgid ""
+"Requests from other devices then prompt in this browser instead of on the "
+"computer's desktop. Leaving or hiding this page turns it off."
+msgstr ""
+"開啟後, 其他裝置的要求會在此瀏覽器中提示, 而不是在電腦桌面上。離開或隱藏此頁"
+"面會關閉此功能。"
+
+#: src/pairing/answer-here.tsx:41
+msgid ""
+"The Bluetooth service is not running; the setting resumes when it is back."
+msgstr "藍牙服務未在執行; 服務恢復後此設定會重新生效。"
+
+#: src/pairing/pairing.tsx:164
+msgid "Pairing is unavailable"
+msgstr "無法使用配對"
+
+#: src/pairing/pairing.tsx:190
+msgid "Pairing with $0..."
+msgstr "正在與 $0 配對..."
+
+#: src/pairing/pairing.tsx:374
+msgid "Request ended"
+msgstr "要求已結束"
+
+#: src/pairing/state.ts:20
+msgid "A pairing agent is already registered for this session."
+msgstr "此工作階段已註冊配對代理程式。"
+
+#: src/pairing/state.ts:21
+msgid "Bluetooth no longer knows this session's pairing agent."
+msgstr "藍牙已不再識別此工作階段的配對代理程式。"
+
+#: src/pairing/state.ts:22
+msgid "Bluetooth did not accept this session as a pairing agent."
+msgstr "藍牙未接受此工作階段作為配對代理程式。"
+
+#: src/pairing/state.ts:23
+msgid "This session's pairing agent is not registered."
+msgstr "此工作階段的配對代理程式尚未註冊。"
+
+#: src/pairing/state.ts:24
+msgid "A change to who answers pairing requests is already in progress."
+msgstr "變更配對要求回應者的作業已在進行中。"
+
+#: src/pairing/state.ts:26
+msgid "The Bluetooth service is not available."
+msgstr "無法使用藍牙服務。"
+
+#: src/pairing/state.ts:244
+msgid "Pairing is not available right now."
+msgstr "目前無法配對。"
+
+#: src/pairing/state.ts:286
+msgid "$0 paired."
+msgstr "$0 已配對。"
+
+#: src/pairing/state.ts:323
+msgid "Could not cancel pairing"
+msgstr "無法停止配對"
+
+#: src/pairing/state.ts:352
+msgid "Could not change who answers pairing requests"
+msgstr "無法變更配對要求的回應者"
+
+#: src/pairing/state.ts:412
+msgid "This session no longer answers pairing requests."
+msgstr "此工作階段已不再回應配對要求。"
+
+#: src/app.tsx:53 src/app.tsx:172 src/app.tsx:184 src/app.tsx:196
+#: src/app.tsx:248
+msgid "Check again"
+msgstr "再次檢查"
+
+#: src/app.tsx:61
+msgid "Checking Bluetooth service..."
+msgstr "正在檢查藍牙服務..."
+
+#: src/app.tsx:63
+msgid "Starting Bluetooth service..."
+msgstr "正在啟動藍牙服務..."
+
+#: src/app.tsx:65
+msgid "Stopping Bluetooth service..."
+msgstr "正在停止藍牙服務..."
+
+#: src/app.tsx:69
+msgid "Bluetooth service is stopped"
+msgstr "藍牙服務已停止"
+
+#: src/app.tsx:70
+msgid "Start the service to manage Bluetooth on this computer."
+msgstr "啟動服務以管理這部電腦上的藍牙。"
+
+#: src/app.tsx:71
+msgid "Start Bluetooth service"
+msgstr "啟動藍牙服務"
+
+#: src/app.tsx:80
+msgid "Bluetooth support is not installed"
+msgstr "未安裝藍牙支援"
+
+#: src/app.tsx:81
+msgid "Install the bluez package to manage Bluetooth on this computer."
+msgstr "安裝 bluez 套件以管理這部電腦上的藍牙。"
+
+#: src/app.tsx:82
+msgid "Install Bluetooth support"
+msgstr "安裝藍牙支援"
+
+#: src/app.tsx:90
+msgid "Bluetooth service is disabled by system policy"
+msgstr "藍牙服務已被系統原則停用"
+
+#: src/app.tsx:96
+msgid "Bluetooth service could not be checked"
+msgstr "無法檢查藍牙服務"
+
+#: src/app.tsx:97
+msgid "systemd did not answer about bluetooth.service."
+msgstr "systemd 未回應 bluetooth.service 的狀態。"
+
+#: src/app.tsx:101
+msgid "Bluetooth service cannot load"
+msgstr "無法載入藍牙服務"
+
+#: src/app.tsx:102
+msgid "Its systemd unit has an error; the logs say which."
+msgstr "它的 systemd 單元有錯誤; 記錄中會說明是哪個錯誤。"
+
+#: src/app.tsx:106
+msgid "Bluetooth service is unavailable"
+msgstr "藍牙服務無法使用"
+
+#: src/app.tsx:107
+msgid "The service reports running, but it does not answer on the bus."
+msgstr "服務回報正在執行, 但未在匯流排上回應。"
+
+#: src/app.tsx:148
+msgid "Bluetooth service"
+msgstr "藍牙服務"
+
+#: src/app.tsx:166 src/app.tsx:275
+msgid "Loading Bluetooth..."
+msgstr "正在載入藍牙..."
+
+#: src/app.tsx:179
+msgid "You don't have permission to manage Bluetooth."
+msgstr "你沒有管理藍牙的權限。"
+
+#: src/app.tsx:194
+msgid "No Bluetooth adapter found"
+msgstr "找不到藍牙介面卡"
+
+#: src/app.tsx:195
+msgid "Connect an adapter to this computer."
+msgstr "請將介面卡連接到這部電腦。"
+
+#: src/manifest.json:0
+msgid "bluetooth"
+msgstr "藍牙"
+
+#: src/manifest.json:0
+msgid "bluez"
+msgstr "bluez"
+
+#: src/manifest.json:0
+msgid "pair"
+msgstr "配對"
+
+#: src/manifest.json:0
+msgid "pairing"
+msgstr "藍牙配對"
+
+#: src/manifest.json:0
+msgid "adapter"
+msgstr "介面卡"
+
+#: src/org.cockpit_project.bluetooth.metainfo.xml:7
+msgid "Manage Bluetooth from Cockpit"
+msgstr "從 Cockpit 管理藍牙"
+
+#: src/org.cockpit_project.bluetooth.metainfo.xml:9
+msgid ""
+"Scan, pair, trust, connect, block, rename and forget devices from the "
+"browser."
+msgstr "從瀏覽器掃描、配對、信任、連線、封鎖、重新命名及忘記裝置。"
