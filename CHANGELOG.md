@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/Vivswan/cockpit-bluetooth/compare/v1.0.0...v1.1.0) (2026-12-18)
+
+
+### Features
+
+* **i18n:** the page in Simplified Chinese, Traditional Chinese and Hindi ([40a6db0](https://github.com/Vivswan/cockpit-bluetooth/commit/40a6db0952cf9efb37dc7ef81c3a7183346cf227))
+
 ## 1.0.0 (2026-12-17)
 
 
