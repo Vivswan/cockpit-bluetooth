@@ -24,7 +24,16 @@ export function childAt(cidfile: string, exited: Promise<number> = new Promise((
     };
 }
 
-/** One container the fake engine knows: what the test did to it, and the answers the driver still awaits. */
+/**
+ * One container the fake engine knows: what the test did to it, and the answers the driver still awaits.
+ *
+ * creationFailed  -> the creation rejected: the cidfile could not be read
+ * running         -> false once stopped or removed, still true for a detached one after its client left
+ * saidStopped     -> the engine's word was "stopped" (there, not running). With `exists`, the driver owes it a removal by ID
+ * removedById     -> a removal by ID succeeded, before a later run or a reclaim: the real binding records it and names the container no more
+ * ready           -> the readiness probe answered yes: the one way the driver may call the container running
+ * readyCalls      -> how many times the driver awaited its readiness: one observer per child
+ */
 export interface Record {
     readonly child: FakeChild;
     readonly id: string;
@@ -32,24 +41,17 @@ export interface Record {
     readonly readiness: ReturnType<typeof Promise.withResolvers<void>>;
     readonly exit: ReturnType<typeof Promise.withResolvers<number>>;
     created: boolean;
-    /** the creation rejected: the cidfile could not be read */
     creationFailed: boolean;
-    /** the signal the driver sent the child last, if any, and how many it sent */
     killed: string | false;
     kills: number;
     exists: boolean;
-    /** the container runs (a stopped or removed one does not; a detached one does after its client left) */
     running: boolean;
-    /** the engine's word on it was "stopped" (there, not running); with `exists`, the driver owes it a removal by ID */
     saidStopped: boolean;
-    /** a removal by ID succeeded (before a later run, or a reclaim): the real binding records it, and names the container no more */
     removedById: boolean;
     alive: boolean;
     lost: boolean;
     readyAnswered: boolean;
-    /** the readiness probe answered yes: the one way the driver may call the container running */
     ready: boolean;
-    /** how many times the driver awaited this container's readiness: one observer per child */
     readyCalls: number;
     stopCalls: number;
     stop: ReturnType<typeof Promise.withResolvers<void>> | undefined;
@@ -93,21 +95,28 @@ function newRecord(id: string): Record {
     return record;
 }
 
-/** The command out at the engine, if any: the fake refuses a second one, which the lifecycle promises never to send. */
 interface Wire {
+    /** the command out at the engine, if any: the fake refuses a second one, which the lifecycle promises never to send */
     inflight: Record | undefined;
+
     /** the answers that failed a command or a wait */
     failures: number;
 }
 
 /** What the fake's end-of-session removal did and found; a test sets what it leaves behind and which removals fail. */
 interface Cleanup {
+    /** the IDs removed, at the session's end or before a run */
     readonly removed: string[];
+
     /** the IDs the fake reports as still there */
     leaves: string[];
-    /** the IDs whose removal fails, with the engine's words */
+
+    /** the IDs whose end-of-session removal fails, with the engine's words */
     failures: { [id: string]: string };
+
+    /** how many times the session's end asked for the removal */
     calls: number;
+
     /** the IDs whose removal before the next run fails, with the engine's words */
     removalFails: { [id: string]: string };
 }

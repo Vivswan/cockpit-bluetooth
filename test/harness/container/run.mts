@@ -52,10 +52,7 @@ import { fillSysfsClass, SYSFS_CLASS_IN_CONTAINER } from "./sysfs";
 
 const SPEC_DIR = join(ROOT, "test", "e2e");
 const DIST = join(ROOT, "dist");
-
-// Where cockpit-ws finds the page: the first entry of XDG_DATA_DIRS in entrypoint.sh, plus cockpit/<package name>.
 const DIST_IN_CONTAINER = "/src/dist-root/cockpit/bluetooth";
-
 const RESULTS_DIR = join(ROOT, "test-results");
 const IMAGE = process.env.HARNESS_IMAGE ?? "ubuntu";
 const USER = sessionUser();
@@ -64,14 +61,7 @@ const SPEC_NAMES = (process.env.HARNESS_SPEC ?? "")
     .map((name) => name.trim())
     .filter((name) => name !== "");
 const STOP_TIMEOUT_MS = 30_000;
-// The container runs attached, both output streams in a file of the run's: a container that dies mid-spec takes its
-// log with it (cockpit-ws leaves with its bridge under --local-session, as this harness saw on cockpit 314 and 337),
-// and `podman logs` after the fact finds nothing. The engine's cidfile holds the id once the container exists; docker
-// creates the file empty before that.
 const CIDFILE = "container.cid";
-// The containers of this checkout's e2e runs on this port carry the labels, so the next run on the port sweeps the
-// labelled containers a killed run left; one that still listens on the port keeps it until a removal by hand. A run
-// on another port runs beside this one.
 const LABELS = runLabels({ kind: "e2e", port: PORT });
 
 /** Prints the log's tail for the failure row, then keeps the whole file beside the spec's artifacts; a failed copy is its own line. */
@@ -101,8 +91,11 @@ async function runSpec(engine: Engine, image: HarnessImage, spec: string): Promi
     const log = join(scratch.path, CONTAINER_LOG);
     const cidfile = join(scratch.path, CIDFILE);
     const artifacts = join(RESULTS_DIR, basename(spec, ".spec.ts"));
+    // cockpit-ws finds the page under the first entry of XDG_DATA_DIRS in entrypoint.sh, plus cockpit/<package name>
     const volumes = [`${DIST}:${DIST_IN_CONTAINER}:ro,z`, `${sysfsClass}:${SYSFS_CLASS_IN_CONTAINER}:rw,z`];
     const options = { name: container, cidfile, user: USER, volumes, labels: LABELS.labels };
+    // attached, its log in a file of the run's: a container that dies mid-spec takes its log, and `podman logs` finds
+    // nothing after (cockpit-ws leaves with its bridge under --local-session, as seen on cockpit 314 and 337)
     const child = startCaptured([engine, "run", ...runArgs(options, image)], log);
 
     let status = 1;
@@ -171,12 +164,14 @@ async function main(): Promise<number> {
     const specs = selectSpecs(found, SPEC_NAMES);
 
     const engine = engineOnPath();
+    // a container a killed run left that still listens holds the port too, until a removal by hand
     const port = await portFree(PORT, engine);
     if (!port.ok) {
         console.error(`e2e: ${port.error}; nothing swept, nothing started`);
         return 1;
     }
 
+    // what killed runs on this port left, by the labels; a run on another port runs beside this one
     const swept = sweep(engine, LABELS, run, STOP_TIMEOUT_MS);
     console.log(`e2e: leftover containers of earlier e2e runs on port ${PORT}: ${swept.ok ? swept.value : swept.error}`);
     if (!swept.ok) process.exitCode = 1;

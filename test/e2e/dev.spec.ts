@@ -18,7 +18,6 @@ import { answerHere, deviceRow, devicePath, expect, lane, logIn, pageFrame, pair
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const LOGIN = { user: "demo", password: "bluetooth-demo" };
-// the image is the runner's, built moments ago under the same tag, so the start is the container's and the page's build
 const START_TIMEOUT_MS = 300_000;
 const STOP_TIMEOUT_MS = 40_000;
 const KEYBOARD = "00:11:22:33:44:01";
@@ -114,6 +113,8 @@ const test = base.extend<Record<never, never>, { dev: Dev }>({
             const [cockpit, panel] = freePorts();
             const ports = { cockpit, panel };
             const session = spawnSession([process.execPath, join(ROOT, "scripts", "dev.mts")], ports);
+            // the image is the runner's, built moments ago under the same tag, so the start is the container's and the
+            // page's build
             await announced(session, START_TIMEOUT_MS);
             // from here the session is stopped whatever happens: a browser step that fails, a test, the last test's end
             try {

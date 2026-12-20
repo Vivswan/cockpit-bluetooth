@@ -34,13 +34,15 @@ type SwitchSetting = "Discoverable" | "Pairable";
 
 interface AdapterCardProps {
     readonly adapters: ReadonlyMap<ObjectPath, Adapter1>;
+
     readonly selected: ObjectPath;
+
     readonly onSelect: (path: ObjectPath) => void;
 
-    /** Devices of this adapter that are connected now; the power-off confirm names the count. */
+    /** Connected devices of this adapter. The power-off confirm names the count. */
     readonly connectedDevices: number;
 
-    /** The rfkill or BlueZ says the radio is switched off; the power switch is then disabled. */
+    /** rfkill or BlueZ reports the radio off, which disables the power switch. */
     readonly radioBlocked: boolean;
 
     /** Releases the page's own scan before the adapter powers off. */

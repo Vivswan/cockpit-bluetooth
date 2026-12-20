@@ -40,36 +40,22 @@ const IMAGES = (process.env.HARNESS_PACKAGE_IMAGES ?? "")
     .split(",")
     .map((name) => name.trim())
     .filter((name) => name !== "");
-// A container build with its dependency installs.
 const BUILD_TIMEOUT_MS = 30 * 60_000;
 const PROBE_TIMEOUT_MS = 30_000;
-// The package installs, and on Arch the makepkg build, run inside the container before cockpit-ws listens.
 const START_TIMEOUT_MS = 10 * 60_000;
 const POLL_MS = 1_000;
-// The helper answers a hello within a second once its bus call fails; the wait covers a slow container.
 const HELPER_WAIT_S = 15;
-/** The helper inside the container: the repository is mounted at /src. */
 const HELPER_IN_CONTAINER = `/src/${HELPER_SOURCE}`;
-/** The Arch row's build-and-install script inside the container, `makepkg.sh <PKGBUILD> <tarball> <node tarball>`. */
 const MAKEPKG_IN_CONTAINER = "/src/test/harness/packages/makepkg.sh";
 const MANIFESTS_URL = `${BASE_URL}/cockpit/@localhost/manifests.json`;
 const PAGE_URL = `${BASE_URL}/cockpit/@localhost/bluetooth/index.html`;
-// Every container carries engine.ts's labels for this checkout's package runs on this port besides this run's unique
-// name, and the next package run on the port removes the labelled containers a killed one left first (preflight.ts);
-// one that still listens on the port keeps it until a removal by hand.
 const LABELS = runLabels({ kind: "packages", port: PORT });
-/** The containers this run started and has not seen gone; a signal to this process ends them before the exit. */
 const ACTIVE = new Set<Started>();
 const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143 } as const;
-// curl's exit when nothing listens yet, and podman exec's when the install has not put curl in place yet: the two
-// states a running container legitimately passes through; every other failure is terminal.
 const NOT_YET = new Set([7, 127]);
-/** The installed page's directory inside the container, the token file in it, and the URL cockpit-ws serves it under. */
 const PAGE_DIR = "/usr/share/cockpit/bluetooth";
 const TOKEN_FILE = `${PAGE_DIR}/harness-token.txt`;
 const TOKEN_URL = `${BASE_URL}/cockpit/@localhost/bluetooth/harness-token.txt`;
-// curl's status on the first line, then the body base64-encoded on the second, so the comparison sees the bytes as
-// served; a curl failure is the command's exit (7 and 127 stay pending), an encoder failure is exit 3, terminal
 const FETCH_TOKEN = `curl -sS -o /tmp/harness-token.body -w %{http_code} "$1"; status=$?; echo; [ "$status" -eq 0 ] || exit "$status"; base64 -w0 /tmp/harness-token.body || exit 3`;
 
 /** A file packaging.mk builds, relative to the repository root: its make target and the path it writes for the Makefile's version. */
@@ -79,11 +65,19 @@ interface Artifact {
 }
 
 interface Distro {
+    /** The rows' prefix, and the word HARNESS_PACKAGE_IMAGES picks it by. */
     name: string;
+
+    /** The clean container's image. */
     image: string;
+
+    /** What packaging.mk builds for it. */
     artifact: Artifact;
-    /** The shell line that installs the package, Cockpit, and the bus the helper probe runs on, inside the container; `artifact` is the file's path there, `version` the Makefile's. */
+
+    /** The shell line that installs the package, Cockpit, and the bus the helper probe runs on; `artifact` is the file's path in the container, `version` the Makefile's. */
     install: (artifact: string, version: string) => string;
+
+    /** Where the distro's package puts cockpit-ws. */
     cockpitWs: string;
 }
 
@@ -93,10 +87,14 @@ interface Manifests {
 
 // The rpm is built on packaging.mk's RPM_IMAGE, fedora:42, so its file carries fc42 wherever it installs.
 const RPM: Artifact = { target: "rpm", file: (version) => `cockpit-bluetooth-${version}-1.fc42.noarch.rpm` };
+
+// The deb is built on packaging.mk's DEB_IMAGE, debian:trixie.
 const DEB: Artifact = { target: "deb", file: (version) => `cockpit-bluetooth_${version}-1_all.deb` };
+
 // The PKGBUILD as the release renders it (update-release.yml runs the same target), with both tarballs' sha256 in it.
 const PKGBUILD: Artifact = { target: "pkgbuild", file: () => "packaging/arch/PKGBUILD" };
 
+/** Every distro a run can cover, in the table's order. */
 const DISTROS: Distro[] = [
     {
         name: "fedora:42",
@@ -139,7 +137,10 @@ const DISTROS: Distro[] = [
 /** The builds this run made, by target: the rpm installs on fedora:42 and on el9 from the one fedora-built file. */
 const BUILDS = new Map<string, Reading<string>>();
 
-/** The container build, once per target, streamed to this process's stdio since its log is long: a failed reading carries the command and its exit status or signal, the log itself sits above it in the output. */
+/**
+ * The container build, once per target. Its timeout covers the dependency installs.
+ * The long log streams to this process's stdio, so a failed reading carries the command and its exit status or signal.
+ */
 function build(target: string): Reading<string> {
     const earlier = BUILDS.get(target);
     if (earlier !== undefined) return earlier;
@@ -160,13 +161,12 @@ function build(target: string): Reading<string> {
     return reading;
 }
 
-/** What one attached podman run left for its distro's rows: the client, the name, podman's cidfile, the run's log file and the container's own token. */
+/** What one attached podman run left for its distro's rows. */
 interface Started {
     container: string;
     child: Attached;
     cidfile: string;
     log: string;
-    /** Fresh per container: written into its page directory once the package is there, served back only by its cockpit-ws. */
     token: string;
 }
 
@@ -189,7 +189,11 @@ function startContainer(distro: Distro, container: string, install: string, scra
     return { container, child, cidfile, log, token: randomBytes(16).toString("hex") };
 }
 
-/** The first row after the start: the port answers HTTP 200 for the manifests before the deadline, whoever answers; the client's end first is the failure, with the log's tail beside it. */
+/**
+ * The first row after the start: the port answers HTTP 200 for the manifests before the deadline, whoever answers;
+ * the client's end first is the failure, with the log's tail beside it.
+ * The deadline covers the package installs, and on Arch the makepkg build, which run before cockpit-ws listens.
+ */
 async function answered(started: Started): Promise<Reading<string>> {
     try {
         await waitForReady({ url: MANIFESTS_URL, client: started.child, clientName: "podman run", timeoutMs: START_TIMEOUT_MS });
@@ -220,6 +224,8 @@ function identity(started: Started): Reading<string> {
     const written = run("podman", write, PROBE_TIMEOUT_MS);
     if (!written.ok) return written;
 
+    // curl's status on the first line, then the body base64-encoded, so the comparison sees the bytes as served.
+    // A curl failure is the command's exit (7 and 127 stay pending); an encoder failure is exit 3, terminal.
     const fetched = run(
         "podman",
         ["exec", started.container, "sh", "-c", FETCH_TOKEN, "sh", TOKEN_URL],
@@ -238,7 +244,7 @@ function identity(started: Started): Reading<string> {
     });
 }
 
-/** curl's HTTP status for the URL inside the container; a connection refused or a curl not installed yet is pending. */
+/** curl's HTTP status for the URL inside the container; a connection refused (curl's 7) or a curl the install has not put in place yet (podman exec's 127) is pending. */
 function status(started: Started, url: string, bodyPath: string): Reading<string> {
     const curl = ["exec", started.container, "curl", "-sS", "-o", bodyPath, "-w", "%{http_code}", url];
     const probe = run("podman", curl, PROBE_TIMEOUT_MS);
@@ -328,6 +334,7 @@ function helperRow(started: Started, row: Row, distro: Distro): void {
         return;
     }
 
+    // the helper answers a hello within a second once its bus call fails; the wait covers a slow container
     const [shell, args] = probeCommand(HELPER_IN_CONTAINER, HELPER_WAIT_S);
     const probe = ["exec", started.container, "dbus-run-session", "--", shell, ...args];
     row(name, helperStart(run("podman", probe, PROBE_TIMEOUT_MS)), () => true);

@@ -14,12 +14,8 @@ import type { PanelEvent, PanelState } from "./panel";
 import type { Session } from "./session";
 
 const TOPIC = "panel";
-
-// a restart holds its request open for the whole readiness wait; Bun's default idle timeout of 10 s would cut it
 const PANEL_IDLE_TIMEOUT_S = READY_TIMEOUT_MS / 1000 + 10;
-
 const HISTORY_LINES = 500;
-
 const LOGGED_KINDS = new Set<PanelEvent["kind"]>(["mock", "container", "call"]);
 
 /** The panel's event stream: the last log lines for a panel that opens later, and `event` for the live sockets. */
@@ -45,18 +41,16 @@ export class Events extends EventEmitter<{ event: [string] }> {
 }
 
 /**
- * Everything the panel's routes act on: what the actions act on, the event stream, the panel's code; `controls` is
- * the table as the running fake can serve it, known once it answered; `startup` is pending until the URLs were
- * announced, and no row works before that.
+ * What the panel's routes act on. `controls` is the panel's table, each row marked by whether the running fake
+ * serves it, known once the fake answered.
+ * `startup` is pending until the URLs were announced, and no row works before that.
  */
 export interface World extends Actor {
     readonly harness: HarnessContainer;
     readonly session: Session;
     readonly events: Events;
     readonly cockpitPort: number;
-    /** the login as the panel shows it, `user / password` */
     readonly login: string;
-    /** the panel's page and its bundled code */
     readonly panelHtml: string;
     readonly panelJs: string;
     controls: readonly Control[];
@@ -248,6 +242,7 @@ export function servePanel(world: World, port: number): Server<undefined> {
     const server = Bun.serve({
         port,
         hostname: "127.0.0.1",
+        // a restart holds its request open for the whole readiness wait; Bun's default idle timeout of 10 s would cut it
         idleTimeout: PANEL_IDLE_TIMEOUT_S,
         fetch: (request, bunServer) => route(world, request, bunServer),
         websocket: {

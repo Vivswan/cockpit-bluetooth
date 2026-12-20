@@ -30,10 +30,7 @@ type ActionState = ActionOutcome | { readonly kind: "busy" };
  */
 export interface Action {
     readonly state: ActionState;
-
-    /** Run `task`; resolves with how it ended, idle on success. */
     readonly run: (task: () => Promise<unknown>) => Promise<ActionOutcome>;
-
     readonly dismiss: () => void;
 }
 

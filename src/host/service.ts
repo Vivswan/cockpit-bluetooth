@@ -27,11 +27,10 @@ export type UnitStatus =
     | { readonly kind: "broken" }
     | { readonly kind: "present"; readonly active: ActiveState };
 
-/** The unit, the one action the page takes on it (start), and a way to ask again. */
+/** The unit and the one action the page takes on it. `reload` asks systemd again only after LoadUnit failed. */
 export interface BluetoothService {
     readonly unit: UnitStatus;
     readonly start: () => Promise<void>;
-    /** Ask systemd again after a failed LoadUnit: a new proxy; while the unit answers, nothing to do. */
     readonly reload: () => void;
 }
 

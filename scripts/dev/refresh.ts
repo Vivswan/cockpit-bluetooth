@@ -16,11 +16,19 @@ export interface Delays {
     readonly soon: number;
 }
 
+/**
+ * Tries a failed fetch again only while `online`, the socket open.
+ * Going offline cancels a retry waiting, and the reopened socket fetches afresh.
+ */
 export class Refresher<T> {
     private connected = false;
+
     private count = 0;
+
     private retryMs: number;
+
     private retry: T | undefined;
+
     private due: T | undefined;
 
     constructor(
@@ -32,7 +40,6 @@ export class Refresher<T> {
         this.retryMs = delays.first;
     }
 
-    /** Whether a failed fetch is tried again: only while the socket is open. Going offline cancels a retry waiting; the reopened socket fetches afresh. */
     get online(): boolean {
         return this.connected;
     }

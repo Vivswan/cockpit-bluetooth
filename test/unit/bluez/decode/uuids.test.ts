@@ -13,12 +13,13 @@ import {
 } from "../../../../src/bluez/decode/uuids";
 import { fuzz } from "../../fuzz";
 
+// LABELLED holds the four UUIDs the kind decision reads.
+// uuid128 takes any 8-4-4-4-12 hex grouping, not only the versions fc.uuid() draws: a vendor UUID passes through as given.
+
 const property = fuzz(import.meta.path);
 const BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb";
 const HEX = "0123456789abcdef";
-// The four 16-bit UUIDs the kind decision reads; each carries a label.
 const LABELLED = [UUID_AUDIO_SINK, UUID_AUDIO_SOURCE, UUID_HID, UUID_HID_OVER_GATT];
-// A 32-bit number in the spellings BlueZ and the design's fixtures use, the 16-bit forms too when it fits.
 const spelledNumber = fc.integer({ min: 0, max: 0xffffffff }).chain((value) => {
     const hex8 = value.toString(16).padStart(8, "0");
     const spellings = [hex8, `0x${hex8}`, `${hex8}${BASE_UUID_SUFFIX}`];
@@ -26,9 +27,7 @@ const spelledNumber = fc.integer({ min: 0, max: 0xffffffff }).chain((value) => {
 
     return fc.record({ value: fc.constant(value), spelling: fc.mixedCase(fc.constantFrom(...spellings)) });
 });
-// Any 8-4-4-4-12 hex grouping, not only the RFC 4122 versions fc.uuid() draws: a vendor UUID passes through as given.
 const uuid128 = fc.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-// A character position of a 128-bit UUID outside its 16-bit field (4 to 7) and its dashes.
 const outsideShortField = fc
     .integer({ min: 0, max: 35 })
     .filter((i) => (i < 4 || i > 7) && ![8, 13, 18, 23].includes(i));

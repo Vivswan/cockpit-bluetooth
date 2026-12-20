@@ -18,6 +18,7 @@ const TICK_MS = 1000;
 /** What the store needs from the outside world, so a test can stand in for it. */
 export interface ScanClock {
     now(): number;
+
     /** Run `task` every `ms` until the returned function is called. */
     every(ms: number, task: () => void): () => void;
 }
@@ -35,8 +36,11 @@ interface ScanSnapshot {
 
 export interface ScanStore {
     getSnapshot(): ScanSnapshot;
+
     subscribe(listener: () => void): () => void;
+
     dispatch(event: ScanEvent): void;
+
     /**
      * Feed every `ready` snapshot of `source` as observations, each carrying the owner name it was read under. A
      * snapshot that is not ready ends every intent and sends nothing: with nobody owning org.bluez the daemon is gone
@@ -46,6 +50,7 @@ export interface ScanStore {
      * loss; a bare owner change on ready is decided the same way.
      */
     attach(source: ScanSource): () => void;
+
     now(): number;
 }
 
@@ -64,6 +69,7 @@ function uses(state: ScanState, sender: Generation): boolean {
 /** The live clients by generation: opened on first call, dropped the moment Cockpit closes one, closed once unused. */
 interface ClientPool {
     client(sender: Generation): ScanClient;
+
     /** A client nothing in `state` refers to any more is closed; the current generation stays for the next start. */
     release(state: ScanState): void;
 }

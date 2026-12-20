@@ -8,9 +8,10 @@ import { getResizeObserver } from "@patternfly/react-core/dist/esm/helpers/resiz
 import { Truncate } from "cockpit-components-truncate";
 import { type JSX, type RefObject, useEffect, useRef, useState } from "react";
 
-// Chromium fits a line in units of 1/64 of a layout px, and draws a text one unit wider than its box whole, with no
-// ellipsis.
+// Chromium fits a line in units of 1/64 of a layout px.
 const LAYOUT_UNITS_PER_PX = 64;
+
+// Chromium draws a text one unit wider than its box whole, with no ellipsis.
 const UNITS_DRAWN_WHOLE = 1;
 
 type TooltipTrigger = NonNullable<TooltipProps["triggerRef"]>;

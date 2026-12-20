@@ -10,21 +10,23 @@
 // the body, or a node out of the document) lands by the page's state, on the search field when ready, else on the
 // host panel's first control, else on the page's title.
 
-/** The id of the list's search input, the focus landmark. */
 export const SEARCH_INPUT_ID = "device-search";
-/** The id of the page's title, the landing when nothing else is there. */
 export const PAGE_TITLE_ID = "bluetooth-page-title";
 
 /** The returns owed, over a `land` that moves the focus: to the element given if it is still in the document, else to the landmark. */
 export interface FocusReturns {
     /** The list mounted: returns may be owed. */
     readonly openScope: () => void;
+
     /** The list unmounted: no return outlives it. */
     readonly closeScope: () => void;
+
     /** A row is opening a dialog for the device at `origin`: a return is owed to it. */
     readonly owe: (origin: string) => void;
+
     /** The host rendered without a dialog and the originating row is still there: pay to its `toggle`. */
     readonly pay: (origin: string, toggle: Element | null) => void;
+
     /** The host rendered without a dialog and no row paid (its device is gone): pay to the landmark. */
     readonly payOrphan: () => void;
 }

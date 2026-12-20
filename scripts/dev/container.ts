@@ -16,28 +16,18 @@ import { SYSFS_CLASS_IN_CONTAINER } from "../../test/harness/container/sysfs";
 import { describe } from "../../test/harness/describe";
 import { forEachLine, type Outcome, runDetached } from "./util";
 
-// The page is the checkout's dist/, which build.js removes and recreates on every build; a bind mount of dist/
-// itself would keep the removed directory, so the mount is the checkout and the container follows the path.
 const TREE_IN_CONTAINER = "/src/tree";
-// where entrypoint.sh sends the mock's call log in login mode; a host file is mounted there, so the panel tails it
-// with no exec session in the container (one open at stop time blocks the container's removal on some hosts)
 const MOCK_LOG_IN_CONTAINER = "/run/dbusmock.log";
 const STOPPED_BEFORE_READY = "the container was stopped before Cockpit answered";
-// the labels a dev container carries: the harness's run labels (the checkout's, the run's for this checkout, kind dev
-// and the harness port it serves, which a later session on that port lists by, and the owner's pid) and the panel port
-// of the session that owns it (what that session probes); its name is unique per run, its identity the ID
 const PANEL_LABEL = "cockpit-bluetooth-dev-panel";
 const LEFTOVERS_FORMAT = `{{.ID}} {{.State}} {{.Label "${PANEL_LABEL}"}}`;
 export const NO_ID = "the container has no ID: its child ended before the engine wrote one";
 const ENDING = "the session is ending";
-// the cidfile is written at creation, moments after the spawn; the poll doubles from a quick look to a cap
 const CIDFILE_POLL_MS = [20, 40, 80, 160, 320, 500];
 export const CLIENT_LEFT = "the attached client left while the container was still running (a detached run?)";
-// What became of a container whose exit could not be observed: the engine's word on it, after the reason it could not.
 const GONE_UNSEEN = "the container is gone";
 const STOPPED_UNSEEN = "it was found stopped and removed by ID";
 const NO_ID_AFTER_TERMINATE = "it was told to end and no ID came for it";
-/** Why an exit can no longer be observed once it was: the engine's word afterwards left the ID owned. */
 const EXITED_ALREADY = "the container's client exited already";
 const LAST_POLL = CIDFILE_POLL_MS.length - 1;
 
@@ -91,24 +81,35 @@ export type Presence = "present" | "absent" | { readonly failure: string };
 /** What the engine's state check said about a container by ID. */
 export type ContainerState = "running" | "stopped" | "gone";
 
-/**
- * What binds a podman or docker engine to `bun run dev`'s container: the engine, the image and the container's name;
- * the login the container creates as `user:password`; the host file that receives the mock's call log; the scratch
- * directory the cidfiles go to; and the sink for every line the container writes on either stream.
- */
+/** What binds `bun run dev`'s container to the session's engine, image and host files. */
 export interface PodmanBinding {
+    /** the engine the preflight found on PATH */
     readonly engine: Engine;
+
+    /** the image the start-up built; the lifecycle only runs it */
     readonly image: HarnessImage;
+
     /** what every container's name starts with; a random suffix makes each run's name unique, and its ID is its identity */
     readonly name: string;
+
+    /** the login the container creates, as `user:password` */
     readonly login: string;
+
+    /** the host file that receives the mock's call log */
     readonly mockLog: string;
-    /** the session's panel port, the container's own label beside the harness's run labels (which carry Cockpit's port, the one the run arguments publish) */
+
+    /** the session's panel port, the container's own label beside the harness's run labels */
     readonly panelPort: number;
+
     /** the session's sysfs class tree (sysfs.ts), mounted over /sys/class */
     readonly sysfsClass: string;
+
+    /** the directory the cidfiles go to */
     readonly scratch: string;
+
+    /** the sink for every line the container writes on either stream */
     readonly onLine: (line: string) => void;
+
     /** the shutdown's deadline: a lifecycle command still running then is ended */
     readonly signal: AbortSignal;
 }
@@ -146,11 +147,14 @@ export interface Stranding {
 export interface Reports {
     /** the container is gone, and why */
     readonly ended: (cause: Cause) => void;
-    /** a failure nobody awaits (a cleanup's or a shutdown's refusal): the text says what happened; a lost exit observation travels with the end or the stranding instead */
+
+    /** a failure nobody awaits (a cleanup's or a shutdown's refusal); a lost exit observation travels with `ended` or `stranded` instead */
     readonly notice: (text: string) => void;
-    /** nothing can still report on the container: its exit observation is lost and the engine could not tell what became of it (it may still run); the ID stays owned */
+
+    /** the exit is unobservable and the container may still run. Its ID stays owned for another stop or removal. */
     readonly stranded: (stranding: Stranding) => void;
-    /** what the panel renders of the lifecycle changed: the phase, whether a stop may be tried again, the words it is held with */
+
+    /** what the panel renders of the lifecycle changed */
     readonly shown: (shown: Shown) => void;
 }
 
@@ -321,6 +325,7 @@ function idIn(cidfile: string): string {
 /**
  * The container's ID once the engine wrote the cidfile, polled; undefined once the child is gone (its exit seen, or
  * its wait failed) with the file still empty, read once more then, since the ID may land in the same moment.
+ * The engine writes the file at creation, moments after the spawn, so the poll starts with a quick look.
  *
  * @throws {Error} the cidfile cannot be read
  */
@@ -425,7 +430,13 @@ export function cleanupContainers(engine: Engine, ids: readonly string[], comman
 
 /**
  * The dev container's run arguments after the engine's `run`: the shared harness arguments, with the checkout, the
- * mock log and the session's sysfs tree mounted, login mode, and the label that names the session's panel port.
+ * mock log and the session's sysfs tree mounted, login mode, and the label that names the session's panel port, which
+ * a later session probes.
+ *
+ * The checkout, not dist/, is mounted: build.js removes and recreates dist/ on every build, and a mount of dist/ keeps
+ * the removed directory.
+ * The mock log is a host file over the path entrypoint.sh writes it to in login mode, so the panel tails it with no
+ * exec session (one open at stop time blocks the container's removal on some hosts).
  */
 export function devRunArguments(binding: PodmanBinding, user: SessionUser, run: { readonly name: string; readonly cidfile: string }, knobs: RunKnobs = RUN_KNOBS): string[] {
     const { image, login, mockLog, panelPort, sysfsClass } = binding;
@@ -1276,11 +1287,19 @@ export function reduce(state: State, event: Event): Step {
 
 /** The container's lifecycle: a driver over `reduce`. */
 export class HarnessContainer {
+    /** changed only by `dispatch`, to what `reduce` returns */
     private state: State = ABSENT;
-    /** the shutdown settled, or the session's deadline passed: the lifecycle's generation is closed, and whatever the client or the engine still says is stale */
+
+    /** set by close(): whatever the client or the engine still says is stale */
     private closed = false;
+
+    /** the one start() still waiting; a second is refused */
     private starting: Settlement | undefined;
+
+    /** shared by every stop() asked while one is under way */
     private stopping: Settlement | undefined;
+
+    /** shared by every end() call */
     private shutdown: ReturnType<typeof Promise.withResolvers<0 | 1>> | undefined;
 
     constructor(
@@ -1288,6 +1307,7 @@ export class HarnessContainer {
         private readonly reports: Reports,
     ) {}
 
+    /** Where the container is. */
     get phase(): Phase {
         return this.state.phase;
     }

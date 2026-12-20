@@ -8,12 +8,11 @@ import { type Attached, type End, endedOf, endLine, endOf, logTail } from "../at
 import { failed, type Reading } from "../reading";
 import { settle } from "../settle";
 
-/** What a poll attends to: the client whose end refuses the readings, its name and log for the failure, what the readings wait for, and the poll's bound and pace. */
+/** What a poll attends to: the client whose end refuses the readings, its name and log for the failure, what the readings wait for ("the token was served"), and the poll's bound and pace. */
 export interface Attended {
     readonly client: Attached;
     readonly clientName: string;
     readonly log: string;
-    /** What the readings wait for, named in the failure: "the token was served". */
     readonly before: string;
     readonly timeoutMs: number;
     readonly intervalMs: number;

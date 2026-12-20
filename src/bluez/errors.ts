@@ -23,7 +23,6 @@ const NO_PROFILE: ErrorEntry = [N_("This device offers no service this system ca
 const SERVICES_UNREAD: ErrorEntry = [N_("This computer could not read the device's services."), "try-again"];
 const UNKNOWN: ErrorEntry = [N_("Bluetooth could not complete this action."), "report-bug"];
 
-// Every BlueZ suffix but Failed, which carries its reason in the message; the Record type keeps the list complete.
 const BLUEZ_ERRORS: Readonly<Record<Exclude<BluezErrorSuffix, "Failed">, ErrorEntry>> = {
     AgentNotAvailable: [N_("No pairing agent is available on this computer."), "fix-machine"],
     AlreadyConnected: ALREADY_CONNECTED,
@@ -51,7 +50,6 @@ const BLUEZ_ERRORS: Readonly<Record<Exclude<BluezErrorSuffix, "Failed">, ErrorEn
     Unsupported: NOT_SUPPORTED,
 };
 
-// Texts BlueZ puts in org.bluez.Error.Failed; the connection reasons are keyed after their br-/le-connection- prefix.
 const FAILED_MESSAGES: ReadonlyMap<string, ErrorEntry> = new Map([
     ["Not Powered", NOT_READY],
     ["No discovery started", [N_("No scan was running."), "nothing-to-do"]],
@@ -160,6 +158,7 @@ export function errorFields(ex: unknown): ErrorFields {
     };
 }
 
+/** BlueZ's org.bluez.Error.Failed carries its reason in the message text. */
 function failedEntry(message: string): ErrorEntry {
     const exact = FAILED_MESSAGES.get(message);
     if (exact !== undefined) {

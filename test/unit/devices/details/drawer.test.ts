@@ -20,15 +20,15 @@ mock.module("cockpit", () => ({
 }));
 mock.module("superuser", () => ({ superuser: { addEventListener: () => undefined } }));
 
+// The drawer's useBluez hook would open a channel, so a spy answers with `devices` and `call` instead.
+
 const AUDIO_SOURCE = "0000110a-0000-1000-8000-00805f9b34fb";
 const AUDIO_SINK = "0000110b-0000-1000-8000-00805f9b34fb";
 const HANDS_FREE = "0000111e-0000-1000-8000-00805f9b34fb";
 const HID_OVER_GATT = "00001812-0000-1000-8000-00805f9b34fb";
-// what the drawer reads from the shared BlueZ store: a device map a test sets before it renders, and the calls it made
 const devices = new Map<ObjectPath, Device1>();
 const call = mock((..._args: unknown[]) => Promise.resolve([] as unknown[]));
 
-// The drawer reads the shared store by hook, which would open a channel; the spy answers with the map and the log.
 const client = await import("../../../../src/bluez/client");
 const useBluez = spyOn(client, "useBluez").mockImplementation(() => ({
     connection: { state: "ready", owner: ":1.1" },

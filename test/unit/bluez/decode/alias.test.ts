@@ -6,16 +6,16 @@ import fc from "fast-check";
 import { deviceName, shownName } from "../../../../src/bluez/decode/alias";
 import { fuzz } from "../../fuzz";
 
-const property = fuzz(import.meta.path);
 // BlueZ prints an address as six uppercase hex octets joined by colons.
+
+const property = fuzz(import.meta.path);
 const address = fc.stringMatching(/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/);
 
 function dashed(colonAddress: string): string {
     return colonAddress.replaceAll(":", "-");
 }
 
-// BlueZ never offers an empty alias: SetAlias("") clears it and the getter falls back to Name, then to the address.
-// A name is any D-Bus string, so the aliases are Unicode graphemes, not ASCII alone.
+// BlueZ's alias is never empty (SetAlias("") clears it) and is any D-Bus string, so graphemes, not ASCII alone.
 const alias = fc.oneof(fc.string({ unit: "grapheme", minLength: 1 }), address.map(dashed));
 
 describe("deviceName", () => {

@@ -6,8 +6,9 @@ import fc from "fast-check";
 import { type DeviceClass, decodeClass } from "../../../../src/bluez/decode/class";
 import { fuzz } from "../../fuzz";
 
+// The majors and service bits below, bit 15 reserved, are the SIG's Assigned Numbers section 2.8.
+
 const property = fuzz(import.meta.path);
-// Assigned Numbers section 2.8: the SIG names majors 0 to 9 and 31, and the service bits below; bit 15 is reserved.
 const NAMED_MAJORS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 31];
 const SERVICE_BITS: readonly (readonly [number, ServiceClass])[] = [
     [13, "limited-discoverable"],

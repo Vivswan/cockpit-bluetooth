@@ -12,10 +12,7 @@ const WINDOW_NAME = "cockpit-bluetooth-dev";
 const MAX_LINES = 500;
 const RECONNECT_MS = { first: 500, cap: 8000 };
 const REFRESH_SOON_MS = 300;
-/** What the panel shows before any state was confirmed: nothing to act on. */
 const EMPTY_STATE: PanelState = { cockpitPort: 0, login: "", phase: "absent", user: undefined, rows: [], devices: [], defaultAgent: { kind: "unavailable" } };
-// What view.ts draws from (state, pending, ending, inputs; its doc says what each is), plus the Cockpit window.
-// `inputs` is a Map on purpose: view.ts reads it as a ReadonlyMap, and rows.ts writes it through `setInput`.
 const view: { state: PanelState | undefined; cockpit: WindowProxy | null; pending: Shown | undefined; ending: boolean; inputs: Map<string, string> } = {
     state: undefined,
     cockpit: null,
@@ -106,8 +103,6 @@ function render(): void {
     renderRows();
 }
 
-// The state fetches: refresh.ts says when one runs and which answer counts; view.ts says what an answer does to the
-// view; here, the view takes it and a failure's line is logged. The retries run only while the socket is open.
 const refreshes = new Refresher(
     () => fetchState(() => fetch("/api/state")),
     (answer) => {

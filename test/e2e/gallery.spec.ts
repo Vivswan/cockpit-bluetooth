@@ -28,36 +28,53 @@ const ADAPTER = "hci0";
 const SYSTEM_NAME = "Test box";
 const TEMPLATE_PATH = "/";
 const BLUEZ_MOCK_IFACE = "org.bluez.Mock";
-// AddFixtureSet's devices this spec drives: the connected keyboard (the wake switch, and a battery here), the paired
-// speaker (Connect as its main action, the menu, the dialogs), the phone (Audio Source, a connectable service, so
-// the drawer offers Advanced), the unpaired watch (the incoming requests' device)
+
+// AddFixtureSet's connected keyboard: the wake switch, and a battery here
 const KEYBOARD = "CA:BB:CC:DD:EE:02";
+
+// AddFixtureSet's paired speaker: Connect as its main action, the menu, the dialogs
 const SPEAKER = "AA:BB:CC:DD:EE:01";
+
+// AddFixtureSet's phone: Audio Source, a connectable service, so the drawer offers Advanced
 const PHONE = "AA:BB:CC:DD:EE:03";
+
+// AddFixtureSet's unpaired watch, the incoming requests' device
 const WATCH = "CA:BB:CC:DD:EE:04";
+
 // a second adapter, which brings the adapter picker
 const SECOND_ADAPTER = { name: "hci1", alias: "Second box" };
+
 // a paired device whose name is 60 characters long, for the list's and the drawer title's truncation
 const LONG_NAME = {
     address: "AA:BB:CC:DD:EE:08",
     alias: "Conference room speakerphone, second floor, east wing, bay 7",
 };
+
 // a device whose name is its own address, which the list shows as a name
 const SELF_NAMED = "AA:BB:CC:DD:EE:09";
+
 // a device bluetoothd knows by address alone: hidden behind Hide unnamed devices until that switch is off
 const NAMELESS = "AA:BB:CC:DD:EE:06";
+
 // the fixture set, the long-named device and the self-named one; the nameless one is hidden
 const SHOWN_ROWS = 7;
+
 const NEARBY = 5;
+
+// the gap between one nearby device's arrival and the next
 const NEARBY_DELAY_MS = 100;
+
 // the nearby devices go this long after the scan stops, so the next state starts without them
 const NEARBY_EXPIRE_MS = 1000;
+
 // the Audio Sink profile, the service an incoming AuthorizeService names here
 const AUDIO_SINK_UUID = "0000110b-0000-1000-8000-00805f9b34fb";
+
 const MAX_TABS = 20;
 const WIDTHS = [900, 1280, 2000] as const;
 const HEIGHT = 1000;
 const THEMES = ["light", "dark"] as const;
+
 // The unit while nobody owns org.bluez: what each state sets on the fake unit, and the title the page shows for it.
 const UNIT_STATES = [
     { state: "service-stopped", active: "inactive", load: "loaded", title: "Bluetooth service is stopped" },
@@ -73,18 +90,20 @@ const UNIT_STATES = [
     },
     { state: "service-broken", active: "inactive", load: "error", title: "Bluetooth service cannot load" },
 ] as const;
+
 // The radio's switch as the page reads it: a software block offers Unblock, a hardware block does not.
 const BLOCKS = [
     { state: "radio-off-soft", soft: true, hard: false },
     { state: "radio-off-hard", soft: false, hard: true },
 ] as const;
+
 // The row menu's dialogs: the item that opens each, and the dialog's test id.
 const DIALOGS = [
     { state: "confirm-dialog", item: "block", testId: "confirm-dialog" },
     { state: "name-dialog", item: "rename", testId: "name-dialog" },
 ] as const;
-// Each prompt as an incoming request to the session's agent: the fake's Simulate call, its arguments after the
-// device, and the data-kind the prompt carries.
+
+// Each prompt as a request to the session's agent: the fake's Simulate call, arguments after the device, data-kind
 const PROMPTS = [
     { state: "pairing-request-pin", kind: "request-pin", method: "SimulateRequestPinCode", signature: "s", args: [] },
     {

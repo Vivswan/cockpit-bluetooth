@@ -20,10 +20,13 @@ import type { ObjectPath } from "../bluez/types";
 
 /** How long a Scan from the page runs; the deadline is the page's own, BlueZ's discovery has none. */
 export const SCAN_DURATION_MS = 300000;
+
 /** How long a failed or fruitless call holds the next one, unless Discovering or Powered changes first. */
 export const GRACE_MS = 3000;
+
 /** Starts per gap between the intent and Discovering; after the last one's grace the intent is given up. */
 export const MAX_STARTS = 3;
+
 /** Stops per intent or observation before the reconciler waits for the user or for something to change. */
 export const MAX_STOPS = 3;
 
@@ -62,30 +65,11 @@ interface InFlight {
 }
 
 /**
- * One adapter: what we want, what BlueZ shows, and the one call that may be out.
- *   desired      the user's intent; the user, the deadline, a give-up, the power going, unmount and adapter removal
- *                change it
- *   stopByUser   the current "not desired" is the user's: a stop's failure is theirs to see
- *   discovering  BlueZ's Discovering, as last observed
- *   powered      the adapter's Powered, as last observed; an intent needs it true and ends when it goes
- *   issuer       the client that may hold a discovery client of ours, the one the last StartDiscovery went through,
- *                and the daemon it registered with; every call goes through it until it is released, the stop
- *                included; null when nothing of ours can be registered. Released by an ok stop, by a start reply that
- *                proves nothing is registered (AccessDenied, NotReady), by the close of that client, by the power
- *                going, by the adapter going, and by another daemon owning org.bluez
- *   inFlight     the call out right now; a reply for any other call is dropped
- *   starts       attempts since the intent changed or Discovering met it: start replies, and starts a closing client
- *                took with it; capped at MAX_STARTS
- *   stops        stop calls since the intent changed, the observation did or the issuer was released; capped at
- *                MAX_STOPS
- *   stopRefused  AccessDenied answered a stop: no stop until the user acts
- *   graceUntil   no call before this performance.now() instant; cleared early when the observation changes
- *   deadline     when our scan ends by itself; set once Discovering is true while desired
- *   removed      the adapter object is gone, or the daemon with it; the entry stays only while a call is out
- *   settling     an ok stop was answered and Discovering has not changed since: bluetoothd can reply before
- *                announcing Discovering false (5.50 adapter.c:1863 before 1869; 5.87 discovery_complete 1823 before
- *                2173), so the bar keeps "Stopping scan..." until a changed Discovering or Powered observation, or
- *                the tick
+ * One adapter: what we want, what BlueZ last showed, and the one call that may be out.
+ *   issuer       null when nothing of ours can be registered
+ *   graceUntil   no call before this performance.now() instant
+ *   settling     an ok stop was answered and Discovering has not changed since: bluetoothd can reply before announcing
+ *                Discovering false (5.50 adapter.c:1863 before 1869; 5.87 discovery_complete 1823 before 2173)
  */
 export interface AdapterScan {
     readonly desired: boolean;

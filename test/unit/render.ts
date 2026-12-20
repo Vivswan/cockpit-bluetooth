@@ -8,6 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 /** A mounted tree: its host in the document and a re-render into the same root; disposal unmounts the tree and removes the host. */
 export class Rendered implements Disposable {
     readonly host: HTMLElement;
+
     readonly #root: Root;
 
     constructor(element: ReactNode) {

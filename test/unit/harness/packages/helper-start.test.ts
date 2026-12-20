@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { helperStart, probeCommand } from "../../../harness/packages/helper-start";
 import { ok, type Output, type Reading, run } from "../../../harness/reading";
 
+// SYNTAX_ERROR is python 3.9's report of a match statement: a compile-time frame and no Traceback header.
+
 const SHORT_WAIT_S = 1;
 const LONG_WAIT_S = 10;
 const PROBE_TIMEOUT_MS = 30_000;
@@ -26,7 +28,6 @@ const TRACEBACK = [
     '  File "<string>", line 116, in <module>',
     "TypeError: unsupported operand type(s) for |: 'type' and 'NoneType'",
 ].join("\n");
-// python 3.9 on a match statement: a compile-time report with a frame and no Traceback header
 const SYNTAX_ERROR = [
     '  File "<string>", line 40',
     "    match message:",
@@ -34,8 +35,6 @@ const SYNTAX_ERROR = [
     "SyntaxError: invalid syntax",
 ].join("\n");
 
-// Hand-written helpers for the live controls, each a stand-in for agent.py's shape on one path.
-// Answers the hello with an error naming its id, half a second later, unless EOF came first: then it leaves silently.
 const LATE_ANSWER = `import json, select, sys
 sys.stderr.write(${JSON.stringify(WARNING)} + "\\n")
 sys.stderr.flush()

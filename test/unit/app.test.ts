@@ -11,21 +11,15 @@ import ts from "typescript";
 // app.scss also overrides a PatternFly component class, and PatternFly renames those between majors: a selector
 // naming a class no stylesheet defines styles nothing, silently. The second test pins each one to PatternFly's
 // component stylesheet, the one sheet that defines every component class.
+
 const ROOT = join(import.meta.dir, "..", "..");
 const PATTERNFLY = join(ROOT, "node_modules", "@patternfly", "patternfly");
 const UTILITIES = join(PATTERNFLY, "utilities");
 const COMPONENTS_SHEET = join(PATTERNFLY, "components", "_index.css");
 
-// The spinner panels' captions start with one of these verbs and end in "...".
 const CAPTION_VERBS = ["Checking", "Loading", "Starting", "Stopping"];
-
-// The two host titles outside the visual pass keep their sentence shape.
 const SENTENCE_TITLES = new Set(["Connection to this computer was lost.", "You don't have permission to manage Bluetooth."]);
-
-// The distinct titles the EmptyStatePanel reader takes from src/app.tsx; a new panel updates it.
 const PANEL_TITLES = 10;
-
-// The distinct titles the unavailable() reader takes from src/app.tsx; a new unavailable state updates it.
 const UNAVAILABLE_TITLES = 3;
 
 /** Whether `css` has a rule for the class `name` itself, not for one that starts with it. */
@@ -158,7 +152,10 @@ function emptyStateTitles(): { readonly panels: EmptyStateTitle[]; readonly unav
     return { panels, unavailable };
 }
 
-/** Whether `title` breaks its shape: a caption without its verb or its ellipsis, a phrase with a full stop or a leading "The". */
+/**
+ * Whether `title` breaks its shape: a caption without its verb or its ellipsis, a phrase with a full stop or a leading "The".
+ * SENTENCE_TITLES are the two host titles outside the visual pass.
+ */
 function misshapen({ text, caption }: EmptyStateTitle): boolean {
     if (SENTENCE_TITLES.has(text)) return false;
     if (caption) return !text.endsWith("...") || !CAPTION_VERBS.some((verb) => text.startsWith(`${verb} `));
@@ -238,6 +235,7 @@ test("every empty-state title of the page is a short phrase, and every spinner's
 // A gettext call in a module-scope initializer runs when index.js loads, before po.js brings the catalog
 // (src/index.html loads them in that order: cockpit.js is bundled into index.js), so it captures English for the
 // page's life. N_ marks such a string for the catalog, and the code translates it where it uses it.
+
 const LOAD_TIME_GETTEXT = new Set(["_", "C_", "ngettext", "cockpit.gettext", "cockpit.ngettext"]);
 
 /** The function an immediately invoked expression calls, whose body runs at import; null for any other callee. */
@@ -381,11 +379,12 @@ type Manifest = {
 type LocaleData = Readonly<Record<string, unknown>>;
 type Built = { readonly page: LocaleData; readonly manifest: LocaleData };
 
+// PLURAL_COUNTS adds the page's larger readings, timeouts in seconds, to every count up to 1000.
+// PLACEHOLDER is cockpit.format's grammar (pkg/lib/cockpit.js): $name or ${name}, so "$0s" is one placeholder named 0s.
+
 const MARKERS = new Set(["_", "N_", "cockpit.gettext"]);
 const PLURAL_MARKERS = new Set(["ngettext", "cockpit.ngettext"]);
-// The counts the plural rule is sampled at: every one to 1000, and the page's larger readings (timeouts in seconds).
 const PLURAL_COUNTS = [...Array.from({ length: 1001 }, (_, n) => n), 3600, 86_400, 1_000_000];
-// cockpit.format's placeholder grammar (pkg/lib/cockpit.js): $name or ${name}, so "$0s" is one placeholder named 0s.
 const PLACEHOLDER = /\$\{([^}]+)\}|\$([a-zA-Z0-9_]+)/g;
 
 /** The message `call` marks, from its string literals; null for any other call and for a message computed at run time. */

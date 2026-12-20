@@ -47,7 +47,6 @@ interface SessionProps {
 
 interface PromptProps<K extends PairingRequest["kind"]> extends SessionProps {
     readonly request: RequestOf<K>;
-    /** Our Pair behind the prompt has bonded the device: nothing is left to answer or cancel. */
     readonly finishing: boolean;
 }
 

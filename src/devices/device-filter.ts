@@ -24,7 +24,6 @@ export interface ListFilter {
 export interface DeviceGroups {
     readonly paired: readonly DeviceEntry[];
     readonly unpaired: readonly DeviceEntry[];
-    /** The search has text: the groups hold its matches, named or not. */
     readonly searching: boolean;
     readonly hiddenUnnamed: number;
 }

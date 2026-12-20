@@ -94,14 +94,12 @@ const STOPPED_EARLY: Effect = { kind: "start-settled", error: STOPPED_BEFORE_REA
 const REFUSED: Effect = { kind: "stop-settled", error: "podman stop exited with 125" };
 const ENDED_STOPPED: Effect = { kind: "ended", cause: "stopped" };
 const EXITED_0: Effect = { kind: "ended", cause: { exit: "exit 0" } };
-/** The end of a container whose exit observation failed with "wait error": its cause carries that with the engine's word. */
 const UNSEEN = (outcome: string): Effect => ({ kind: "ended", cause: { lost: "wait error", outcome } });
 const ENDED_LOST = UNSEEN(GONE);
 const ENDED_STOPPED_UNSEEN = UNSEEN("it was found stopped and removed by ID");
 const ENDED_NO_ID = UNSEEN(NO_ID);
 const NOTICE_REFUSED: Effect = { kind: "notice", text: "podman stop exited with 125" };
 const STRANDED: Effect = { kind: "stranded", lost: "wait error", reason: "podman exited with 125" };
-/** A stranding of a container whose client's exit was seen before the engine lost track of it. */
 const STRANDED_SEEN = (reason: string): Effect => ({ kind: "stranded", lost: "the container's client exited already", reason });
 const TERMINATE: Effect = { kind: "terminate", child: CHILD };
 const FAILED_UNREADABLE: Effect = { kind: "start-settled", error: UNREADABLE };
@@ -362,7 +360,8 @@ test("a shutdown of nothing is terminal at once, and a start after it is refused
     expect(reduce(ended.state, { type: "start-requested", user: "root" })).toEqual({ state: { phase: "ended" }, effects: [{ kind: "start-settled", error: "the session is ending" }] });
 });
 
-// the current child three times in four: a stale child's events change nothing, so they only dilute a sequence
+// A stale child's events change nothing and only dilute a sequence, so anyChild picks OTHER one time in four.
+
 const anyChild = fc.constantFrom(CHILD, CHILD, CHILD, OTHER);
 const anyEvent: fc.Arbitrary<Event> = fc.oneof(
     fc.constant<Event>({ type: "start-requested", user: "root" }),
@@ -923,10 +922,10 @@ test("the ID is read once the engine wrote the cidfile, once more when the child
     await expect(awaitCreation(childAt(directory, new Promise(() => undefined)))).rejects.toThrow("the cidfile could not be read");
 });
 
-// The binding's ownership across spawns, against a stand-in engine that logs its argv and copies a next-id file into
-// the cidfile it is given, under the scratch only. Bun resolves an executable with the PATH it started with, so the
-// scenario below runs in a child bun (this file, filtered to it) whose PATH leads with the stand-in and whose knobs
-// are the test's; the scratch comes in as BINDING_SCRATCH, and the log and the child's exit are read back here.
+// The binding's ownership across spawns, against a stand-in engine that logs its argv and copies a next-id file into the cidfile, under the scratch only.
+// Bun resolves an executable with the PATH it started with, so the binding scenarios run in a child bun (this file, filtered) whose PATH leads with the stand-in.
+// The child takes the test's knobs and BINDING_SCRATCH. The parent reads back the log and the child's exit.
+
 const BINDING_SCRATCH = process.env.BINDING_SCRATCH;
 const SCENARIO = "binding scenario: an observed ID outlives its cidfile and goes first, owed no more once removed; an unreadable unresolved cidfile closes the gate; an aborted end removes nothing still owed";
 
@@ -1276,8 +1275,12 @@ interface Tracked {
 }
 
 /**
- * What the model run keeps beside the fake engine: the promises it holds, whether each settled and the rule its value
- * broke; the start that spawned the current container; the ends reported as "stopped" with nobody to tell.
+ * What the model run keeps beside the fake engine.
+ *
+ * settlements                 -> the promises it holds, whether each settled and the rule its value broke
+ * currentStart                -> the start that spawned the current container
+ * unowned                     -> the ends reported as "stopped" with nobody to tell
+ * shown, notices, strandings  -> those three kinds of report, each kind in arrival order
  */
 interface Model {
     shutdown: boolean;
@@ -1286,7 +1289,6 @@ interface Model {
     openStop: { record: Record | undefined; settled: boolean } | undefined;
     currentStart: Tracked | undefined;
     unowned: string[];
-    /** every report the driver made, in order: what the panel is shown, the notices, the strandings */
     shown: Shown[];
     notices: string[];
     strandings: Stranding[];
@@ -1390,6 +1392,7 @@ interface Step {
     readonly run: (model: Model, real: Real) => Promise<void>;
 }
 
+/** A start whose engine answers come from the later steps, or never. */
 const startStep = (user: "root" | "limited"): Step => ({
     name: `start(${user})`,
     admits: (model) => !model.startPending,
@@ -1417,7 +1420,7 @@ const startStep = (user: "root" | "limited"): Step => ({
     },
 });
 
-/** A start brought up in one step (created, Cockpit answered), the way the session's own start goes, so the runs that matter begin from a running container more often than not. */
+/** A start brought up in one step, as the session's own start goes, so the runs that matter mostly begin from a running container. */
 const upStep = (user: "root" | "limited"): Step => ({
     name: `up(${user})`,
     admits: (model, real) => !model.startPending && !model.shutdown && real.harness.phase === "absent",

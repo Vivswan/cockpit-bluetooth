@@ -38,7 +38,6 @@ import {
 import type { ObjectPath } from "../../../src/bluez/types";
 
 const HCI0 = "/org/bluez/hci0" as ObjectPath;
-/** The unique name of the bluetoothd every observation is read under, unless a row names another. */
 const OWNER = ":1.5";
 const ERROR = { sentence: "x", tier: "try-again", detail: "x" } as const;
 const OK: Outcome = { result: "ok" };
@@ -87,14 +86,13 @@ function run(events: readonly ScanEvent[], from: ScanState = INITIAL): { state: 
     return { state, effects };
 }
 
+// RUNNING saw Discovering at 0, so its deadline is SCAN_DURATION_MS.
+
 const entry = (state: ScanState) => state.entries.get(HCI0);
 const display = (state: ScanState, at: Seen, now = 0) => scanDisplay(entry(state), at, now);
 
-/** Our scan after its start (call 0) was answered ok at 0, before Discovering was seen. */
 const STARTED = run([seen(false), want(true), reply(0, OK)]).state;
-/** Our scan, observed running: Discovering seen at 0, deadline at SCAN_DURATION_MS; one call made. */
 const RUNNING = run([seen(true)], STARTED).state;
-/** The running scan after its read channel failed: the intent over, nothing sent, the issuer retained. */
 const LOST_RUNNING = run([{ type: "bluez-lost", now: 100 }], RUNNING).state;
 
 describe("apply: our scan", () => {

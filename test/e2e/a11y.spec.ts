@@ -29,20 +29,13 @@ const DEVICES = [
     ["00:11:22:33:44:01", "Example Keyboard"],
     ["00:11:22:33:44:02", "Example Headset"],
 ] as const;
-// AddFixtureSet's phone offers Audio Source, a profile with Connect and Disconnect; its keyboard has the wake switch;
-// its watch is unpaired, so a Pair can be armed on it
 const FIXTURE_PHONE = "AA:BB:CC:DD:EE:03";
 const FIXTURE_KEYBOARD = "CA:BB:CC:DD:EE:02";
 const FIXTURE_WATCH = "CA:BB:CC:DD:EE:04";
-// A device of this spec's own: unpaired, with one connectable profile and the wake property, so the drawer shows
-// both kinds of action while it pairs
 const PAIRING_TABLET = "AA:BB:CC:DD:EE:07";
 const UUID_AUDIO_SOURCE = "0000110a-0000-1000-8000-00805f9b34fb";
-// The roles the page's controls carry; an exposed element of any of them needs a name.
 const CONTROL_ROLES = ["button", "link", "switch", "checkbox", "combobox", "textbox"] as const;
 const MAX_TABS = 20;
-
-// A phone's width: the shell folds its sidebar away, the page frame takes it all, and the tables stack.
 const PHONE_WIDTH = { width: 375, height: 800 };
 
 test.describe.configure({ mode: "serial" });
@@ -173,11 +166,13 @@ test("device details: Advanced open on a profile's actions, then the wake switch
     const frame = pageFrame(page);
     mock.harness("AddFixtureSet", "s", ADAPTER_NAME);
 
+    // AddFixtureSet's phone offers Audio Source, a profile with Connect and Disconnect.
     const phone = await openDetails(frame, FIXTURE_PHONE);
     await phone.getByRole("button", { name: "Advanced" }).click();
     await expect(phone.locator('[data-action="connect-profile"]')).toBeVisible();
     await expectAccessibleAndNamed(page);
 
+    // AddFixtureSet's keyboard has the wake switch.
     const keyboard = await openDetails(frame, FIXTURE_KEYBOARD);
     await expect(keyboard.locator('[data-action="wake-allowed"]')).toBeVisible();
     await expectAccessibleAndNamed(page);
@@ -193,6 +188,7 @@ test("a row finishing its pairing keeps its menu, offers Details, which opens th
 }) => {
     skipOnReal("armed pairs are the fake's");
     const frame = pageFrame(page);
+    // AddFixtureSet's watch is unpaired, so a Pair can be armed on it.
     const watch = frame.locator(`[data-testid="device-row"][data-address="${FIXTURE_WATCH}"]`);
     const watchPath = `/org/bluez/${ADAPTER_NAME}/dev_${FIXTURE_WATCH.replaceAll(":", "_")}`;
     mock.harness("ArmNextPair", "sss", watchPath, "DisplayPasskey", "123456");
@@ -228,6 +224,8 @@ test("the drawer's profile actions, their retry and the wake switch wait while t
     skipOnReal("armed pairs and FailNext are the fake's");
     const frame = pageFrame(page);
     const tabletPath = `/org/bluez/${ADAPTER_NAME}/dev_${PAIRING_TABLET.replaceAll(":", "_")}`;
+    // The spec's own tablet: unpaired, with one connectable profile and the wake property, so the drawer shows both
+    // kinds of action while it pairs.
     mock.harness(
         "AddDeviceFull",
         "sssa{sv}",
@@ -306,6 +304,7 @@ test("375 px: both device cards keep their titles, nothing scrolls sideways, no 
     skipOnReal("the fixture set is the fake's");
     const frame = pageFrame(page);
 
+    // A phone's width: the shell folds its sidebar away, the page frame takes it all, and the tables stack.
     await atViewport(page, PHONE_WIDTH, async () => {
         for (const card of deviceCards(frame)) {
             await expect(card.getByTestId("group-count")).toBeVisible();

@@ -9,7 +9,6 @@ import { type StateAnswer, type View, blockerOf, cockpitUrlOf, fetchState, heade
 
 const RUNNING: PanelState = { cockpitPort: 9690, login: "demo / secret", phase: "running", user: "root", rows: [], devices: [{ path: "/org/bluez/hci0/dev_AA", alias: "Example Mouse" }], defaultAgent: { kind: "none" } };
 const UP: View = { state: RUNNING, pending: undefined, ending: false, inputs: new Map() };
-/** What the lifecycle shows while it is at `phase` with nothing held. */
 const AT = (phase: PanelState["phase"]) => ({ phase, retryable: false, reason: undefined });
 const RUN = { action: "remove-devices" } as const;
 const FAULT: Control = { id: "fault", label: "Fault", group: "Faults", run: RUN, inputs: { value: { kind: "select", options: ["none", "timeout", "refused"] } } };

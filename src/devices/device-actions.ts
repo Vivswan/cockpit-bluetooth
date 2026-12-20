@@ -100,9 +100,7 @@ export function makeRun(store: DeviceSource, dispatch: (event: ActionEvent) => v
 
 export interface DeviceActions {
     readonly state: (path: ObjectPath) => DeviceActionState;
-    /** Run the attempt for the device, if the list lives and BlueZ lists the device; a failure stays until retried or dismissed. */
     readonly run: Run;
-    /** Repeat the device's failed attempt, exactly as it was. */
     readonly retry: (path: ObjectPath) => void;
     readonly dismiss: (path: ObjectPath) => void;
 }

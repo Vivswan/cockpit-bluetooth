@@ -22,6 +22,7 @@ class OkReading<T> {
     }
 }
 
+/** A failure: `status` is the exit status when a command is what failed, and only a `pending` one is `retryable`. */
 class FailedReading {
     readonly ok = false;
     readonly #error: string;
@@ -38,12 +39,10 @@ class FailedReading {
         return this.#error;
     }
 
-    /** The command's exit status behind this failure, when a command is what failed. */
     get status(): number | null {
         return this.#status;
     }
 
-    /** True only for a `pending` reading: a poll may try again; every other failure is terminal. */
     get retryable(): boolean {
         return this.#retryable;
     }

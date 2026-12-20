@@ -5,7 +5,8 @@ import { describe, expect, test } from "bun:test";
 
 import { type BusctlCall, callsOf, CONTROLS, fillCall, GROUPS, isAction } from "../../../../scripts/dev/controls";
 
-// D-Bus's basic types; each is one busctl argument.
+// BASIC holds D-Bus's basic type codes: busctl takes each as one argument.
+
 const BASIC = new Set("ybnqiuxtdsogh");
 const DEVICE_TOKENS = new Set(["$device", "$adapter", "$hci", "$address"]);
 const DEVICE = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_01";

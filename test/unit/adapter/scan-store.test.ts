@@ -35,9 +35,11 @@ const HCI0 = "/org/bluez/hci0" as ObjectPath;
 
 interface FakeClient extends ScanClient {
     readonly calls: string[];
+
     closed: boolean;
-    /** Every call from now on is answered with a failure. */
+
     failing: boolean;
+
     /** Cockpit closed the channel: the outstanding calls are rejected, then the close handlers run, as cockpit.js does. */
     lose(): void;
 }

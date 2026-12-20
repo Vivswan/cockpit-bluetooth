@@ -102,10 +102,13 @@ const FRESH: State = {
 
 /** Said hello as m1 and heard ready: where most sequences start. */
 const READY = run([{ type: "hello-sent", id: "m1" }, ready("m1")]);
+
 /** Holds the opt-in through m2. */
 const CLAIMED = run([sent("m2", claim()), result("m2")], READY);
+
 /** Pairing DEVICE through m3. */
 const PAIRING = run([sent("m3", { kind: "pair", device: DEVICE })], READY);
+
 /** Cancelling that Pair through m4. */
 const CANCELLING = run([sent("m4", cancelOf("m3"))], PAIRING);
 
@@ -609,6 +612,7 @@ const ERROR_NAMES = [
 ] as const;
 const REQUEST_KINDS = ["confirm", "authorize", "display-passkey"] as const;
 type Variant = State["notices"][number]["variant"];
+
 /** The notice a Pair's failure with each name earns: plain news for an outcome the user caused, else an alarm. */
 const OUTCOME_NOTICES: Readonly<Record<(typeof ERROR_NAMES)[number], readonly [Variant, string]>> = {
     [CANCELED]: ["info", "Pairing was cancelled."],
@@ -618,6 +622,7 @@ const OUTCOME_NOTICES: Readonly<Record<(typeof ERROR_NAMES)[number], readonly [V
     "org.freedesktop.DBus.Error.NameHasNoOwner": ["danger", "The Bluetooth service is not running."],
     [SERVICE_UNKNOWN]: ["danger", "The Bluetooth service is not installed or cannot be started."],
 };
+
 /** What a set-default failure with each name says behind the title: the registration's own sentences first. */
 const REGISTRATION_DETAILS: Readonly<Record<(typeof ERROR_NAMES)[number], string>> = {
     [CANCELED]: "Pairing was cancelled.",
@@ -627,8 +632,10 @@ const REGISTRATION_DETAILS: Readonly<Record<(typeof ERROR_NAMES)[number], string
     "org.freedesktop.DBus.Error.NameHasNoOwner": "The Bluetooth service is not running.",
     [SERVICE_UNKNOWN]: "The Bluetooth service is not available.",
 };
+
 /** The helper's message in every generated error; a danger notice for a Pair quotes name and message. */
 const LATE = "late";
+
 type Notice = readonly [variant: Variant, title: string, detail: string];
 type Board = State["notices"][number];
 
@@ -673,6 +680,8 @@ type Event =
     | { readonly kind: "dismiss"; readonly which: number }
     | { readonly kind: "noise" };
 
+// The generators run their lengths up to the cap, so a session holds the opt-in and gets its Pairs answered.
+
 const device = fc.constantFrom(...DEVICES);
 const intent: fc.Arbitrary<Intent> = fc.oneof(
     device.map((d) => ({ kind: "pair", device: d }) as const),
@@ -704,9 +713,7 @@ const event: fc.Arbitrary<Event> = fc.oneof(
     { weight: 2, arbitrary: fc.nat(5).map((w) => ({ kind: "dismiss", which: w }) as const) },
     { weight: 1, arbitrary: fc.constant({ kind: "noise" } as const) },
 );
-/** React commits a batch at a time: the runtime's effect runs after the batch, not after each event. */
 const batch = fc.array(event, { minLength: 1, maxLength: 4, size: "max" });
-/** A page session: the lengths run up to the cap, so the opt-in gets held and the Pairs get answered. */
 const batches = (maxLength: number) => fc.array(batch, { maxLength, size: "max" });
 
 const NOISE: HelperMessage = { type: "log", level: "info", text: "noise" };
@@ -727,37 +734,52 @@ interface Ledger {
 }
 
 /**
- * The provider as the page sees it, with books of its own. The model generates every event, so it knows what the
- * helper said and what the page sent; from that alone it works out what the switch, the busy set, the declines,
- * the notices and the decisions must read. It reads the reducer's public state only to compare it with those
- * books, never to derive an expectation. The helper it talks to is an operation model: it answers ids the page
- * issued, once each or again later, and ids nobody issued.
+ * The provider as the page sees it: it makes every event, so its books, never the reducer, set each expectation.
+ *
+ * issued        -> every id the page sent, the hello aside, that the helper has not answered yet
+ * outstanding   -> the set-defaults among them, with their terms
+ * stale         -> ids answered or swept by the exit: an answer for one changes nothing
+ * board         -> the notices as they must read: one per outcome that earned one, less those dismissed
+ * nextNoticeId  -> a dismissal never gives a number back
+ * dismissed     -> dismissing one again changes nothing
  */
 class Model {
     state = INITIAL_STATE;
+
     running = false;
+
     helper: HelperKind = "starting";
+
     helloId: string | null = null;
+
     helloPending = false;
+
     epoch = 0;
+
     optIn: OptIn = "off";
+
     staleGrant = false;
+
     dropOwed = false;
-    /** The automatic drop the runtime's effect sent after the last batch, if any. */
+
     autoDropSent = false;
+
     nextId = 0;
+
     nextReq = 0;
-    /** Every id the page sent and the helper has not answered yet, the set-defaults among them with their terms. */
+
     readonly issued = new Set<string>();
+
     readonly outstanding = new Map<string, SetDefaultSent>();
+
     readonly ledger = new Map<ObjectPath, Ledger>();
-    /** Ids the helper already answered or the exit swept; an answer for one of them changes nothing. */
+
     readonly stale: string[] = [];
-    /** The notice board as it must read: one notice per outcome that earned one, less those dismissed. */
+
     readonly board: Board[] = [];
-    /** The id the next notice gets; a dismissal never gives a number back. */
+
     nextNoticeId = 1;
-    /** Ids dismissed already; dismissing one again changes nothing. */
+
     readonly dismissed: number[] = [];
 
     /** One React batch: the events land, then the runtime's effect runs once, then the facts are checked. */

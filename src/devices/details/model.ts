@@ -15,14 +15,15 @@ import type { Battery1, Device1 } from "../../bluez/types";
 
 const _ = cockpit.gettext;
 
-// A Linux modalias for a Bluetooth or USB device: the bus, then vendor, product and device version in hex.
+// A Linux modalias: the bus, then vendor, product and device version in hex.
 const MODALIAS = /^(bluetooth|usb):v([0-9a-f]{4})p([0-9a-f]{4})d([0-9a-f]{4})$/i;
+
 // A UUID in the Bluetooth base range; the first group is its 16-bit or 32-bit number.
 const BASE_RANGE_UUID = /^([0-9a-f]{8})-0000-1000-8000-00805f9b34fb$/;
-// The 16-bit numbers of the services BlueZ connects one at a time through Device1.ConnectProfile: its own profiles
-// with a connect handler (5.87: profiles/audio/a2dp.c and avrcp.c, profiles/input/device.c, profiles/network/manager.c)
-// and HFP and HSP, which PipeWire or oFono register as external profiles. A GATT service, HID over GATT included,
-// has no connection of its own (src/device.c, find_connectable_service).
+
+// BlueZ's own profiles with a connect handler (5.87: profiles/audio/a2dp.c and avrcp.c, profiles/input/device.c,
+// profiles/network/manager.c), and HFP and HSP, which PipeWire or oFono register as external profiles. A GATT
+// service, HID over GATT included, has no connection of its own (src/device.c, find_connectable_service).
 const CONNECTABLE_NUMBERS: ReadonlySet<string> = new Set([
     "110a", // Audio Source, A2DP
     "110b", // Audio Sink, A2DP
@@ -37,9 +38,10 @@ const CONNECTABLE_NUMBERS: ReadonlySet<string> = new Set([
     "1116", // Network Access Point
     "1117", // Group Ad-hoc Network
 ]);
-// An LE advertising report carries 127 for "RSSI not available" (Core spec, LE Advertising Report event); the kernel
-// and bluetoothd pass it through, so it is no reading.
+
+// 127 is the Core spec's "RSSI not available" in an LE Advertising Report. The kernel and bluetoothd pass it on.
 const RSSI_UNAVAILABLE = 127;
+
 const ADDRESS_TYPE_LABELS: Readonly<Record<Device1["AddressType"], string>> = {
     public: N_("Public"),
     random: N_("Random"),
@@ -55,9 +57,7 @@ const KIND_LABELS: Readonly<Record<DeviceKind, string>> = {
 
 type UnavailableReply = readonly [name: string, message: string | null];
 
-// What bluetoothd answers, per method, when nothing on this system serves that one service: the name, and the
-// message where the version spells it there (null matches the name alone). Read in 5.50, 5.72, 5.87 and master's
-// src/device.c; a new version is a row.
+// bluetoothd's answers per method when nothing here serves the one service, read in 5.50, 5.72, 5.87 and master.
 const PROFILE_UNAVAILABLE_REPLIES: Readonly<Record<ProfileMethod, readonly UnavailableReply[]>> = {
     ConnectProfile: [
         // 5.87 src/device.c connect_profile: btd_error_profile_unavailable, which src/error.c spells under BREDR alone
@@ -85,7 +85,9 @@ const ALREADY_DOWN_MESSAGE = "Operation already in progress";
 /** One term and its value in the details list. */
 export interface DetailRow {
     readonly term: string;
+
     readonly value: string;
+
     /** The value is an identifier, set in the monospace the device list uses for an address. */
     readonly monospace?: true;
 }

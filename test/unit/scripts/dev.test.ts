@@ -12,13 +12,11 @@ const FAILING = (shutdown: AbortController): void => {
     throw new Error("killed by the signal");
 };
 
-// The order before anything runs: the knobs refuse without an engine asked; a signal during the engine probe is the
-// early line with no preflight after it; the preflight's refusal is its own line; else the engine probed is the answer.
 const PORT_ZERO = "the panel port is 0; PANEL_PORT is a number from 1 to 65535";
 const PANEL_TAKEN = "a panel answers on port 9691 already; pick another PANEL_PORT";
-/** Knobs the one owner passed, as the preflight takes them. */
 const VALID = validKnobs({ runArgs: [], harnessPort: 9690, panelPort: 9691, panelPortText: undefined });
 
+// The order before anything runs is knobs, engine probe, preflight, and a refusal or a signal stops it there.
 test.each<{ name: string; knobs?: string; duringProbe?: (shutdown: AbortController) => void; refusal?: string; lines: string[]; order: string[] }>([
     { name: "refused knobs: the line, no engine probed, no preflight", knobs: PORT_ZERO, lines: [PORT_ZERO], order: ["knobs"] },
     { name: "a signal during the engine probe: the early line, no preflight", duringProbe: (shutdown) => shutdown.abort(), lines: [STOPPING_EARLY], order: ["knobs", "engine"] },
@@ -75,10 +73,10 @@ test.each([
     expect([await prepared(shutdown.signal, steps, (line) => void reports.push(line)), builds === 1, reports]).toEqual([text, built, lines]);
 });
 
-// A real signal while the image builds: the build is a child under the shutdown's signal, so the handler runs while
-// it builds and ends it. The scenario runs in a child bun (this file, filtered to it) that signals itself during a
-// stand-in build and prints what the start-up came to; the parent reads that line back and bounds the time, since a
-// build the signal could not reach would end only on its own.
+// The build is a child under the shutdown's signal, so the handler runs during the build and ends it.
+// A child bun runs this file filtered to SCENARIO, signals itself during a stand-in build and prints what the start-up came to.
+// The parent reads that line back and bounds the time: a build the signal never reached would end only on its own.
+
 const SIGNAL_SCENARIO = process.env.SIGNAL_SCENARIO;
 const SCENARIO = "signal scenario: a SIGTERM during the image build ends the build and the start-up";
 const SCENARIO_LINE = /^scenario (.*)$/m;

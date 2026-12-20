@@ -5,11 +5,12 @@ import { describe, expect, test } from "bun:test";
 
 import { textCut } from "../../../src/ui/truncated-text";
 
-// a box 225 layout px wide and a text this many 1/64 units wider, in CSS px: layout px over the zoom through a 32-bit
-// float, which models the float rounding of the DOM's rectangles, not Chromium's exact reported widths
+// The text runs EXTRA_UNITS units of 1/64 layout px past a box BOX_LAYOUT_PX layout px wide.
+
 const BOX_LAYOUT_PX = 225;
 const EXTRA_UNITS = [0, 1, 2];
 
+// Layout px over the zoom in CSS px, through a 32-bit float: models the DOM rectangles' rounding, not Chromium's exact widths.
 function cssWidth(layoutPx: number, devicePixelRatio: number): number {
     return Math.fround(layoutPx / devicePixelRatio);
 }

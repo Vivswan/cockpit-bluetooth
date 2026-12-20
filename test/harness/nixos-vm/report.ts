@@ -10,6 +10,8 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import * as v from "valibot";
 
+// The schemas hold the part of a Playwright JSON report the gate validates.
+
 const TestCaseSchema = v.object({
     status: v.picklist(["expected", "unexpected", "flaky", "skipped"]),
     annotations: v.array(v.object({ type: v.string(), description: v.optional(v.string()) })),
@@ -34,7 +36,6 @@ const SuiteSchema: v.GenericSchema<Suite> = v.object({
     suites: v.optional(v.array(v.lazy(() => SuiteSchema))),
 });
 
-// the fields of a Playwright JSON report this table reads
 const ReportSchema = v.object({
     stats: v.object({ expected: v.number(), skipped: v.number(), unexpected: v.number(), flaky: v.number() }),
     errors: v.array(v.object({ message: v.optional(v.string()) })),

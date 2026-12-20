@@ -2,11 +2,12 @@
 // required property.
 import type { Device1, ObjectPath } from "../../../src/bluez/types";
 
+// NAMELESS is a device BlueZ knows by address alone: its alias is BlueZ's dashed fallback, which is no name.
+
 export const HCI0 = "/org/bluez/hci0" as ObjectPath;
 export const SPEAKER = "/org/bluez/hci0/dev_00_11_22_33_44_01" as ObjectPath;
 export const KEYBOARD = "/org/bluez/hci0/dev_00_11_22_33_44_02" as ObjectPath;
 export const PHONE = "/org/bluez/hci0/dev_00_11_22_33_44_03" as ObjectPath;
-/** A device BlueZ knows by address alone: its alias is BlueZ's dashed fallback, which is no name. */
 export const NAMELESS = "/org/bluez/hci0/dev_00_11_22_33_44_05" as ObjectPath;
 export const NAMELESS_ADDRESS = "00:11:22:33:44:05";
 export const NAMELESS_ALIAS = "00-11-22-33-44-05";

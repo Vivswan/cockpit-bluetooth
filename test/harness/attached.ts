@@ -19,7 +19,6 @@ export const CONTAINER_LOG = "container.log";
 export const LOG_TAIL_LINES = 40;
 const FIRST_DELAY_MS = 100;
 const MAX_DELAY_MS = 1_000;
-/** The clients observed, each by the one listener `observe` attached; `endOf` reads what it recorded after a turn, `onEnd` hears it as it is recorded. */
 const OBSERVERS = new WeakMap<Attached, Observer>();
 
 /** What the decisions read of the attached client; a Bun.Subprocess has it all, and the unit tests fake it. */
@@ -44,23 +43,39 @@ interface Observer {
 }
 
 export interface Readiness {
+    /** The page that must answer HTTP 200 itself. */
     readonly url: string;
+
+    /** The attached client; its end fails the wait. */
     readonly client: Attached;
+
     /** Names the client in the failure, `podman run`. */
     readonly clientName: string;
+
+    /** The bound, from the first probe on. */
     readonly timeoutMs: number;
+
     /** The probe; the tests hand in their own. */
     readonly fetch?: typeof fetch;
 }
 
 export interface Teardown {
+    /** The engine's command, podman or docker. */
     readonly engine: string;
+
     /** The run's unique name: what the engine is asked about once the cidfile gave no id. */
     readonly name: string;
+
+    /** The attached client, `<engine> run`. */
     readonly client: Attached;
-    /** The engine's cidfile: absent or empty until the container exists. */
+
+    /** The engine's cidfile: absent, or empty under docker, until the container exists. */
     readonly cidfile: string;
+
+    /** The engine's commands, injected so the unit tests need no engine. */
     readonly run: Run;
+
+    /** The bound on each engine command, and on the client's end after the stop or SIGTERM. */
     readonly timeoutMs: number;
 }
 
@@ -77,7 +92,7 @@ interface TornDownById {
     /** The cidfile's id, which every command named. */
     readonly id: string;
 
-    /** The client's end as recorded when the stop went out, after the inspect before it; null when it was still attached then. */
+    /** The client's end as recorded when the stop went out, after the inspect before it (which may outlive the client); null when still attached then. */
     readonly endedBefore: End | null;
 
     /** The engine's word on the container before the stop: `running`, another state, or its error. */
@@ -308,15 +323,11 @@ function absence(inspected: Reading<Output>): Absence {
 }
 
 /**
- * Ends the run's container, the one path for every end, and reports what it found, never a verdict: the client's
- * end as the stop went out (read after the inspect before it, which may have outlived the client), the container's
- * state before the stop and the stop's own result (by id), the client's end by the deadline counted from the stop's
- * or SIGTERM's going out (the race's winner is the fact), and the engine's word on the container afterwards.
- *
- * Without an id (never created, or removed already: podman takes the cidfile with a --rm container) there is no id
- * to stop by; the client is sent SIGTERM, and absence is established by the run's name, since podman registers a
- * container before it writes the cidfile. By name the engine is asked only once the client's exit was seen: a hanging
- * client's container may still be its own. By id it is asked either way.
+ * Ends the run's container, the one path for every end, and reports the facts it found (`TornDown`), never a verdict.
+ * No id means never created, created but its cidfile not yet written, removed already (podman takes a --rm
+ * container's cidfile), or a cidfile unreadable.
+ * Then a client still running gets SIGTERM. The engine is asked by the run's name, registered before the cidfile,
+ * and only once the client's exit was seen: a hanging client's container may still be its own.
  */
 export async function stopContainer(teardown: Teardown): Promise<TornDown> {
     const { engine, name, client, run, timeoutMs } = teardown;
