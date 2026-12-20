@@ -17,24 +17,40 @@ import type { SessionUser } from "../../test/harness/container/session-user";
 /** The panel's groups, in the order it shows them. */
 export const GROUPS = ["Page states", "Devices", "Scan", "Pairing", "Incoming requests", "Adapter", "Host", "Faults", "Session"] as const;
 
+// owned by the fake BlueZ until a row releases it
 const BLUEZ = "org.bluez";
+
+// the name dbusmock's stock systemd template owns, with test/fake-systemd loaded into it
 const SYSTEMD = "org.freedesktop.systemd1";
+
+// dbusmock's control interface on every mocked object
 const MOCK = "org.freedesktop.DBus.Mock";
+
+// the bluez5 template's helper interface, which test/fake-bluez extends
 const BLUEZ_MOCK = "org.bluez.Mock";
+
+// hci0's path, where a placeholder path's fake methods are probed
 const ADAPTER = "/org/bluez/hci0";
+
 /** The start-up adapter's name, the one adapter with a switch in the harness sysfs tree (test/harness/container/sysfs.ts). */
 export const HCI0 = "hci0";
+
 /** The second adapter the Adapter group adds, with no switch; with hci0 re-added, the world the advertised calls are written for. */
 const HCI1 = "hci1";
+
+// the fake bluetooth.service's object (test/fake-systemd/00_bluetooth_unit.py)
 const UNIT = "/org/freedesktop/systemd1/unit/bluetooth_service";
-// the message a fault row's error carries; the page shows it behind "Show details", and for Failed maps it (to its unknown-reason sentence)
+
+// a fault row's error message: shown behind "Show details", and mapped for Failed to its unknown-reason sentence
 const FAULT_MESSAGE = "Simulated by the dev panel";
-// The names the page maps (src/bluez/types.ts is the one list, errors.ts the mapping): what a fault row makes the
-// fake raise, simulated, not what bluetoothd would pick for the call.
+
+// what a fault row makes the fake raise: the names errors.ts maps, not what bluetoothd would pick for the call
 const BLUEZ_ERRORS: readonly string[] = BLUEZ_ERROR_SUFFIXES.map((suffix) => `org.bluez.Error.${suffix}`);
-// The operations the page runs on a device and on an adapter, as the fake's FailNext names them: a Device1 or
-// Adapter1 method, or "Set <property>" for a Properties.Set (10_devices.py's writable set).
+
+// the page's device operations as FailNext names them; "Set <property>" is a Properties.Set (10_devices.py's writable set)
 const DEVICE_OPERATIONS = ["Connect", "Disconnect", "ConnectProfile", "DisconnectProfile", "Set Alias", "Set Trusted", "Set Blocked", "Set WakeAllowed"] as const;
+
+// the page's adapter operations, named the same way
 const ADAPTER_OPERATIONS = ["StartDiscovery", "StopDiscovery", "RemoveDevice", "Set Alias", "Set Powered", "Set Discoverable", "Set DiscoverableTimeout", "Set Pairable", "Set PairableTimeout"] as const;
 
 type Group = (typeof GROUPS)[number];
@@ -134,16 +150,15 @@ function unitProperties(properties: Readonly<Record<string, string>>): BusctlCal
     return { bus: SYSTEMD, path: UNIT, iface: MOCK, method: "UpdateProperties", signature: "sa{sv}", args };
 }
 
-/**
- * The operations the page states, the switch rows and the reset compose, each defined once (`stepsOf` composes them,
- * actions.ts runs them). The unit's readings are systemd's: running and stopped for a unit with a file (loaded),
- * missing for one without (not-found, inactive, as LoadUnit answers); stopped is also how 00_bluetooth_unit.py loads it.
- */
+/** The operations the page states, the switch rows and the reset compose (`stepsOf`) and actions.ts runs, each defined once. */
 export const WORLD = {
     /** the start-up adapter, as test/fake-bluez/00_adapter.py adds it, for a world that lost every adapter */
     addHci0: bluezMock("/", "AddAdapter", "ss", HCI0, "Test box"),
+    /** a unit with a file, running */
     unitRunning: unitProperties({ LoadState: "loaded", ActiveState: "active" }),
+    /** a unit with a file, stopped: how 00_bluetooth_unit.py loads it */
     unitStopped: unitProperties({ LoadState: "loaded", ActiveState: "inactive" }),
+    /** a unit with no file, as LoadUnit answers for it */
     unitMissing: unitProperties({ LoadState: "not-found", ActiveState: "inactive" }),
     /** the fake's ReleaseName: org.bluez leaves the bus, as a stopped bluetoothd's does */
     releaseName: { bus: BLUEZ, path: "/", iface: BLUEZ_MOCK, method: "ReleaseName", signature: "", args: [] } as BusctlCall,
@@ -161,15 +176,11 @@ export const WORLD = {
 
 const callStep = (call: BusctlCall): Step => ({ step: "call", call });
 
-/**
- * The world every page state and the reset start from, so a row leaves the same activation, ownership, unit, adapter
- * power and switch bits whatever row came before (devices and discovery are outside it): org.bluez activatable and
- * owned, the switch unblocked first (so no adapter is announced powered behind a blocked switch), hci0 present, the
- * unit loaded and active, every adapter powered.
- */
+/** The world every page state and the reset start from, whatever row came before; devices and discovery are outside it. */
 const BASELINE: readonly Step[] = [
     { step: "activation", installed: true },
     { step: "claim-name" },
+    // unblocked before any adapter is powered, so none is announced powered behind a blocked switch
     { step: "switch", soft: false, hard: false },
     { step: "adapter-present" },
     callStep(WORLD.unitRunning),

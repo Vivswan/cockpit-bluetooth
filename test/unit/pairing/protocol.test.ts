@@ -12,9 +12,11 @@ import { fuzz } from "../fuzz";
 
 const DEVICE = "/org/bluez/hci0/dev_00_11_22_33_44_03";
 const HID_UUID = "00001124-0000-1000-8000-00805f9b34fb";
-// Bluetooth passkeys are six decimal digits, 0 to 999999, by the Core Specification: the test's own ceiling.
+
+// The Core Specification's six-digit passkey ceiling, the test's own.
 const MAX_PASSKEY = 999_999;
-// The helper message types and the kinds under `request`, the test's own lists; a line with any other is no message.
+
+// The helper message types, the test's own list: a line with any other is no message.
 const MESSAGE_TYPES = [
     "ready",
     "request",
@@ -26,6 +28,8 @@ const MESSAGE_TYPES = [
     "bluez",
     "log",
 ] as const;
+
+// The kinds under `request`, the test's own list: a request of any other is no message.
 const REQUEST_KINDS = [
     "request-pin",
     "display-pin",
@@ -35,8 +39,8 @@ const REQUEST_KINDS = [
     "authorize",
     "authorize-service",
 ] as const;
-// The page types src/pairing/agent.py has a handler for; a type the union gains fails to compile here until the
-// helper reads it. The helper answers a reply by its `req`, shutdown by nothing, and every other message by its `id`.
+
+// The page types src/pairing/agent.py has a handler for. A type the union gains fails to compile here until listed.
 const PAGE_TYPES: Readonly<Record<PageMessage["type"], true>> = {
     hello: true,
     pair: true,
@@ -153,7 +157,7 @@ const OTHERS: [string, string, HelperMessage][] = [
     ],
 ];
 
-// [name, line, the type the warning should name (undefined when the line has none), a value it must not leak]
+// [name, line, the type the warning should name, a value it must not leak]
 const BAD_LINES: [string, string, string | undefined, string][] = [
     ["not JSON", '{not json "042817"', undefined, "042817"],
     ["no type", '{"req":"r1","pin":"042817"}', undefined, "042817"],
@@ -181,23 +185,31 @@ const BAD_LINES: [string, string, string | undefined, string][] = [
 
 const property = fuzz(import.meta.path);
 const ids = fc.string();
-// Free text as BlueZ may hand it: Unicode code points, lone surrogates excluded, newlines included, so the line's
-// escaping is exercised.
+
+// Free text wider than BlueZ sends (D-Bus strings hold no NUL), newlines included, so the line's escaping is exercised.
 const texts = fc.string({ unit: "binary" });
+
 const objectPaths = fc.stringMatching(/^\/org\/bluez\/hci[0-9]\/dev(_[0-9A-F]{2}){6}$/);
 const uniqueNames = fc.stringMatching(/^:1\.[0-9]{1,5}$/);
 const owners = fc.option(uniqueNames, { nil: null });
-// 1 to 16 ASCII alphanumerics: the PIN the dialog lets the user type and the helper forwards to bluetoothd.
+
+// The PIN the dialog lets the user type and the helper forwards to bluetoothd.
 const pins = fc.stringMatching(/^[A-Za-z0-9]{1,16}$/);
+
 const passkeys = fc.nat(MAX_PASSKEY);
-// From one millisecond up to the helper's own REQUEST_DEADLINE_MS.
+
+// Up to the helper's own REQUEST_DEADLINE_MS.
 const deadlines = fc.integer({ min: 1, max: 55_000 });
-// A PIN or passkey as a bad line could carry one; digits only, so a warn text made of words never holds one by chance.
+
+// A PIN or passkey a bad line carries, digits only so a warn text made of words never holds one by chance.
 const secrets = fc.stringMatching(/^[0-9]{4,8}$/);
-// Fields beside a message's own; on a shared name the message's value wins, so the line stays that message.
+
+// On a shared name the message's value wins, so the line stays that message.
 const extraFields = fc.dictionary(fc.string(), fc.jsonValue(), { maxKeys: 2 });
-// Each request kind without the field a boundary property varies; a shape below adds it.
+
+// The fields every request shares. Each kind's frame below lacks the field a boundary property varies.
 const requestFrame = { type: fc.constant("request" as const), req: ids, device: objectPaths, incoming: fc.boolean() };
+
 const requestPinFrame = { ...requestFrame, kind: fc.constant("request-pin" as const) };
 const displayPinFrame = { ...requestFrame, kind: fc.constant("display-pin" as const) };
 const requestPasskeyFrame = { ...requestFrame, kind: fc.constant("request-passkey" as const) };
@@ -205,8 +217,8 @@ const displayPasskeyFrame = { ...requestFrame, kind: fc.constant("display-passke
 const confirmFrame = { ...requestFrame, kind: fc.constant("confirm" as const) };
 const authorizeFrame = { ...requestFrame, kind: fc.constant("authorize" as const) };
 const authorizeServiceFrame = { ...requestFrame, kind: fc.constant("authorize-service" as const), uuid: fc.uuid() };
-// One arbitrary per shape the schema lists, keyed by the test's own names, so a shape left out fails to compile and
-// every run exercises every shape.
+
+// Keyed by the test's own names, so a shape left out fails to compile and every run exercises every shape.
 const shapes: Readonly<Record<Exclude<MessageType, "request"> | RequestKind, fc.Arbitrary<HelperMessage>>> = {
     ready: fc.record({
         type: fc.constant("ready" as const),
@@ -234,6 +246,7 @@ const shapes: Readonly<Record<Exclude<MessageType, "request"> | RequestKind, fc.
     authorize: fc.record({ ...authorizeFrame, deadline_ms: deadlines }),
     "authorize-service": fc.record({ ...authorizeServiceFrame, deadline_ms: deadlines }),
 };
+
 const replyFrame = { type: fc.constant("reply" as const), req: ids };
 const pageMessages: fc.Arbitrary<PageMessage> = fc.oneof(
     fc.record({ type: fc.constant("hello" as const), id: ids }),
@@ -247,9 +260,11 @@ const pageMessages: fc.Arbitrary<PageMessage> = fc.oneof(
     fc.record({ type: fc.constant("set-default" as const), id: ids, on: fc.boolean() }),
     fc.constant({ type: "shutdown" as const }),
 );
-// A line that could parse as a message: a JSON object whose `type` the schema lists, in the test's own vocabulary.
+
+// A line that could parse as a message, in the test's own vocabulary.
 const LISTED_TYPE_LINE = v.pipe(v.string(), v.parseJson(), v.object({ type: v.picklist([...MESSAGE_TYPES]) }));
-// The head of a line the page must refuse: a type the schema does not list, no string type, or an unlisted kind.
+
+// The head of a line the page must refuse.
 const strayHeads = fc.oneof(
     fc
         .string()
@@ -264,12 +279,13 @@ const strayHeads = fc.oneof(
         .filter((kind) => !(REQUEST_KINDS as readonly string[]).includes(kind))
         .map((kind) => ({ type: "request", kind })),
 );
-// Where a refused line could carry a secret: never a head's own key, which would take the secret's place.
+
+// Where a refused line carries a secret: never a head's own key, which would take the secret's place.
 const secretKeys = fc
     .oneof(fc.constantFrom("pin", "passkey", "text"), fc.string())
     .filter((key) => key !== "type" && key !== "kind");
-// A refused line carrying a secret under a key of its own; a type that holds the secret is named by right, so it
-// is out.
+
+// A type that holds the secret is named by right, so it is out.
 const strayLines = fc
     .tuple(strayHeads, secretKeys, secrets, extraFields)
     .filter(([head, , secret]) => typeof head.type !== "string" || !head.type.includes(secret))
@@ -277,29 +293,32 @@ const strayLines = fc
         const line = JSON.stringify({ ...extra, [key]: secret, ...head });
         return { line, type: typeof head.type === "string" ? head.type : undefined, secret };
     });
+
 // A JSON object with no type at all, the secret inside: the warning for it must not echo the line either.
 const typelessLines = fc
     .tuple(fc.jsonValue(), secrets)
     .map(([value, secret]): StrayLine => ({ line: JSON.stringify({ pin: secret, value }), type: undefined, secret }));
-// Any JSON value that is no listed message: a number, text, an array, an object with another type or none.
+
+// Any JSON value that is no listed message.
 const valueLines = fc
     .json()
     .filter((line) => !v.safeParse(LISTED_TYPE_LINE, line).success)
     .map((line): StrayLine => ({ line, type: undefined, secret: undefined }));
+
 // A valid display-pin line whose PIN is the secret, cut to a proper prefix past the PIN: not JSON, the secret inside.
 const brokenLines = fc.tuple(fc.record(displayPinFrame), secrets, fc.nat()).map(([frame, secret, at]): StrayLine => {
     const line = JSON.stringify({ ...frame, pin: secret });
     const end = line.indexOf('"pin":"') + '"pin":"'.length + secret.length;
     return { line: line.slice(0, end + (at % (line.length - end))), type: undefined, secret };
 });
+
 // Random text with the secret spliced in anywhere: almost never JSON, so the not-JSON warning must not echo it.
 const noisyLines = fc.tuple(fc.oneof(fc.string(), texts), secrets, fc.nat()).map(([noise, secret, at]): StrayLine => {
     const cut = at % (noise.length + 1);
     return { line: noise.slice(0, cut) + secret + noise.slice(cut), type: undefined, secret };
 });
+
 const refusedLines = fc.oneof(strayLines, typelessLines, valueLines, brokenLines, noisyLines);
-// Candidates for a passkey field: in range, any integer, a fraction, digits as text, a boolean, null; the edges are
-// plain tests beside the property.
 const passkeyValues = fc.oneof(
     passkeys,
     fc.integer(),
@@ -308,8 +327,6 @@ const passkeyValues = fc.oneof(
     fc.boolean(),
     fc.constant(null),
 );
-// Candidates for a deadline field: in range, any integer, a fraction, digits as text, a boolean, null; the edges are
-// plain tests beside the property.
 const deadlineValues = fc.oneof(
     deadlines,
     fc.integer(),
@@ -318,11 +335,12 @@ const deadlineValues = fc.oneof(
     fc.boolean(),
     fc.constant(null),
 );
-// Candidates for a pin field: the PIN shape, any text, a number, a boolean, null; the edges are plain tests beside
-// the property.
 const pinValues = fc.oneof(pins, fc.string(), texts, fc.integer(), fc.boolean(), fc.constant(null));
-// The request shapes that carry a passkey, and those that wait on the page under a deadline, without that field.
+
+// The request shapes that carry a passkey, without it.
 const passkeyFrames = fc.oneof(fc.record({ ...confirmFrame, deadline_ms: deadlines }), fc.record(displayPasskeyFrame));
+
+// The request shapes that wait on the page under a deadline, without it.
 const deadlineFrames = fc.oneof(
     fc.record(requestPinFrame),
     fc.record(requestPasskeyFrame),

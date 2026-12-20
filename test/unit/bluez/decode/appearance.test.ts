@@ -6,8 +6,9 @@ import fc from "fast-check";
 import { type AppearanceCategory, decodeAppearance } from "../../../../src/bluez/decode/appearance";
 import { fuzz } from "../../fuzz";
 
-const property = fuzz(import.meta.path);
 // Assigned Numbers section 2.6.2, hand-picked: the ends of the assigned runs, the gaps, and values with the top bits set.
+
+const property = fuzz(import.meta.path);
 const CATEGORIES: readonly (readonly [number, AppearanceCategory | null])[] = [
     [0x000, null],
     [0x001, "phone"],

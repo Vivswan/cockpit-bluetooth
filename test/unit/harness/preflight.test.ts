@@ -21,10 +21,10 @@ import {
 import { portFree, sweep } from "../../harness/preflight";
 import { failed, ok } from "../../harness/reading";
 
+// `onlyThisProcess` below judges liveness, so no real process with DEAD_PID is asked.
+
 const KNOBS = { port: 9090, extra: [] };
-/** A pid that is not this process's; liveness is `onlyThisProcess` below, so no real process is asked. */
 const DEAD_PID = process.pid + 1;
-/** A hand-authored id of another checkout on the same host. */
 const FOREIGN_ID = "0badc0de";
 
 /** A container the fake engine holds: its name, its labels as the engine stores them, and for an orphan the dead owner that replaces the emitted one. */

@@ -23,39 +23,48 @@ import {
 const ADAPTER = "hci0";
 const DEVICE_IFACE = "org.bluez.Device1";
 const BLUEZ_MOCK_IFACE = "org.bluez.Mock";
+
 // AddFixtureSet's devices, by what they are to the page
 const SPEAKER = "AA:BB:CC:DD:EE:01";
 const KEYBOARD = "CA:BB:CC:DD:EE:02";
 const PHONE = "AA:BB:CC:DD:EE:03";
 const WATCH = "CA:BB:CC:DD:EE:04";
 const GADGET = "AA:BB:CC:DD:EE:05";
+
 // A device bluetoothd knows by address alone, added where a test wants an unnamed one
 const NAMELESS = "AA:BB:CC:DD:EE:06";
-// A connected device for the details drawer, added after the row counts are done with: two services BlueZ connects
-// one at a time and one it connects with the device alone
+
+// A connected device for the details drawer, added after the row counts are done with
 const HEADSET = "AA:BB:CC:DD:EE:08";
+
 const UUID_AUDIO_SINK = "0000110b-0000-1000-8000-00805f9b34fb";
 const UUID_HANDS_FREE = "0000111e-0000-1000-8000-00805f9b34fb";
 const UUID_HID_OVER_GATT = "00001812-0000-1000-8000-00805f9b34fb";
+
 // The fixture set plus 00_adapter.py's Example Keyboard and Example Headset
 const FIXTURE_ROWS = 7;
+
 const NEARBY = 3;
-// The widest the list gets: a 60-character name (paired, so it shares the paired card's table with the Battery and
-// Signal readings), a name that is the device's own address, and the hidden count
 const LONG_NAMED = "AA:BB:CC:DD:EE:10";
+
 // An alias with a line break in it, longer than any name cell, as a device or a rename may send one
 const BROKEN_LINE = "AA:BB:CC:DD:EE:12";
+
 const BROKEN_LINE_ALIAS =
     "Kitchen speaker on the shelf by the window, the one that plays the morning news\nand the evening concert";
 const LONG_NAME = "Conference room ceiling speaker array with subwoofer unit 7A";
 const SELF_NAMED = "AA:BB:CC:DD:EE:11";
 const UNNAMED = Array.from({ length: 20 }, (_, i) => `AA:BB:CC:DD:F0:${(i + 1).toString(16).padStart(2, "0")}`);
+
 // The frame is narrower than PatternFly's md breakpoint: the panel takes the whole width and the table stacks
 const NARROW = { width: 900, height: 800 };
+
 // A wide frame: the panel takes a third of the drawer beside the table, which keeps its columns
 const WIDE = { width: 2000, height: 1000 };
+
 // A phone's width: the shell's navigation folds to a bottom bar and the stacked rows have the frame's whole width
 const PHONE_WIDTH = { width: 375, height: 800 };
+
 // PatternFly shows a tooltip 300 ms after the pointer enters its trigger; a wait past that proves one absent
 const TOOLTIP_SETTLE_MS = 500;
 
@@ -435,6 +444,8 @@ test("the details drawer, opened and reopened at two widths, scrolls nothing sid
     mock,
 }) => {
     const frame = pageFrame(page);
+    // The widest the list gets: a 60-character name (paired, so it shares the paired card's table with the Battery
+    // and Signal readings), a name that is the device's own address, and the hidden count.
     mock.harness("AddDeviceFull", "sssa{sv}", ADAPTER, LONG_NAMED, LONG_NAME, "1", "Paired", "b", "true");
     addDevice(mock, ADAPTER, SELF_NAMED, SELF_NAMED);
     for (const address of UNNAMED) addDevice(mock, ADAPTER, address, "");
@@ -544,13 +555,12 @@ function clippingSpan(box: Locator): Locator {
 }
 
 /**
- * How a row's name and kind badge lie: the name's lines, whether its text is cut, where the badge sits, and whether
- * the badge's own text is cut.
+ * How a row's name and kind badge lie: the name's lines, whether its text is cut, where the badge sits (right of the
+ * name on its line, under it, or astray: over it or past the cell), and whether the badge's own text is cut.
  */
 interface NameLayout {
     readonly lines: number;
     readonly cut: boolean;
-    /** right of the name on its line, under it, or neither (over it, or past the cell) */
     readonly badge: "beside" | "under" | "astray";
     readonly badgeCut: boolean;
 }
@@ -683,6 +693,7 @@ test("Details lists the services without a button; Advanced opens folded, then o
     mock,
 }) => {
     const frame = pageFrame(page);
+    // two services BlueZ connects one at a time and one it connects with the device alone
     mock.harness(
         "AddDeviceFull",
         "sssa{sv}",

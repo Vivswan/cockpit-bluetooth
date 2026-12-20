@@ -30,15 +30,13 @@ const INCOMING = { type: "request", req: "r1", device: DEVICE, incoming: true } 
 const DEADLINE = { deadline_ms: 55000 } as const;
 const IDENTITY_ROWS = ["Device address", "Adapter"];
 
-/** One prompt kind as bluetoothd raises it for an incoming request, and the footer and rows it must show. */
+/** One prompt kind as bluetoothd raises it for an incoming request, its footer by data-action (the affirmative answer first), and the rows it must show. */
 interface Prompt<K extends PairingRequest["kind"]> {
     readonly request: Extract<PairingRequest, { readonly kind: K }>;
-    /** The footer's buttons by data-action, the affirmative answer first. */
     readonly footer: readonly string[];
     readonly rows: readonly string[];
 }
 
-// one entry per kind the protocol knows, each request of its key's kind: the type holds the table to the seven
 const PROMPTS: { readonly [K in PairingRequest["kind"]]: Prompt<K> } = {
     "request-pin": { request: { ...INCOMING, kind: "request-pin", ...DEADLINE }, footer: ["submit", "cancel"], rows: IDENTITY_ROWS },
     "request-passkey": { request: { ...INCOMING, kind: "request-passkey", ...DEADLINE }, footer: ["submit", "cancel"], rows: IDENTITY_ROWS },
@@ -60,7 +58,6 @@ interface Shown {
     readonly footer: readonly (string | null)[];
     readonly firstIsPrimary: boolean;
     readonly rows: readonly string[];
-    /** every address in the rows, with whether it is set in the monospace face */
     readonly addresses: readonly (readonly [text: string, monospace: boolean])[];
 }
 

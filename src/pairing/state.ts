@@ -13,9 +13,10 @@ import type { ObjectPath } from "../bluez/types";
 import type { HelperExit } from "./agent";
 import type { HelperMessage } from "./protocol";
 
+// The Makefile's xgettext collects the strings passed to `_`.
 const _ = cockpit.gettext;
-// Why the opt-in, or the helper's own start, can fail: AgentManager1 and helper errors, which share names with
-// device outcomes but never their meaning.
+
+// Why the opt-in or the helper's own start can fail. A name shared with a device outcome can mean something else.
 const REGISTRATION_SENTENCES: ReadonlyMap<string, string> = new Map([
     ["org.bluez.Error.AlreadyExists", N_("A pairing agent is already registered for this session.")],
     ["org.bluez.Error.DoesNotExist", N_("Bluetooth no longer knows this session's pairing agent.")],
@@ -93,22 +94,11 @@ export interface PairInFlight {
 
 export interface State {
     readonly helper: HelperState;
-    /** The hello the running helper answers with `ready`, and with `error` when it cannot serve. */
     readonly helloId: string | null;
-    /** True from the hello until its first answer; a later error for the id is stale and changes nothing. */
     readonly helloPending: boolean;
     readonly answerHere: AnswerHere;
-    /**
-     * The page went out of sight while it held the opt-in, or while a claim was on its way: it owes a drop until
-     * one is sent, in sight again or not. A drop that failed stays as it is until the page hides again.
-     */
     readonly dropOwed: boolean;
-    /**
-     * The registration epoch: it advances on every `ready` and every `released`, the events that end whatever the
-     * page held. A set-default is bound to the epoch it was sent under.
-     */
     readonly epoch: number;
-    /** The helper granted a claim the page sent under an earlier epoch; the page gives it up as soon as it can. */
     readonly staleClaim: boolean;
     readonly pairs: ReadonlyMap<ObjectPath, PairInFlight>;
     readonly notices: readonly Notice[];
@@ -422,6 +412,7 @@ function onPaired(state: State, id: string, device: ObjectPath): State {
 }
 
 function onError(state: State, id: string, failure: Failure): State {
+    // An error answering the pending hello fails the helper. One for an answered hello is stale.
     if (id === state.helloId) {
         if (!state.helloPending) {
             return state;

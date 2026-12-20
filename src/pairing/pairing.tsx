@@ -50,20 +50,30 @@ function inPhase(pairs: ReadonlyMap<ObjectPath, PairInFlight>, phase: PairPhase)
 interface Pairing {
     /** Start pairing with the device through this session's agent; the outcome shows as a notice. */
     pair(devicePath: ObjectPath): void;
+
     /** Cancel our own pairing with the device; nothing happens once the device is bonded or a cancel is in flight. */
     cancel(devicePath: ObjectPath): void;
+
     /** Devices with a Pair of ours in flight. */
     readonly busy: ReadonlySet<ObjectPath>;
-    /** Devices whose bond exists while their Pair still finishes: there is nothing left to cancel. */
+
+    /** Devices bonded while their Pair still finishes: nothing is left to cancel. */
     readonly finishing: ReadonlySet<ObjectPath>;
-    /** Devices with a cancel on its way or done: bluetoothd ends the Pair, there is nothing to cancel twice. */
+
+    /** Devices with a cancel on its way or done, whose Pair bluetoothd ends: nothing is left to cancel. */
     readonly cancelling: ReadonlySet<ObjectPath>;
+
     /** Whether this session holds the opt-in that makes it the default agent, so incoming requests prompt here. */
     readonly answerHere: boolean;
+
     setAnswerHere(on: boolean): void;
+
     /** True while a setAnswerHere change waits on bluetoothd. */
     readonly answerHereBusy: boolean;
+
+    /** Where the helper stands. */
     readonly state: PairingState;
+
     /** Start the helper again after it failed. */
     retry(): void;
 }

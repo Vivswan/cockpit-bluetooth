@@ -26,13 +26,18 @@ export interface RunKnobs {
     readonly extra: readonly string[];
 }
 
+/** The knobs as this process's environment sets them. */
 export const RUN_KNOBS: RunKnobs = { port: PORT, extra: RUN_ARGS };
+
 // One id per checkout: two checkouts on one host would otherwise share image tags and sweep each other's containers.
 export const CHECKOUT_ID = createHash("sha256").update(ROOT).digest("hex").slice(0, 8);
+
 /** The label every harness container of the checkout carries, `cockpit-bluetooth-harness=<checkout id>`: a sweep of them all by hand lists by it. */
 export const CHECKOUT_LABEL = "cockpit-bluetooth-harness";
+
 /** The label a run adds, `cockpit-bluetooth-run=<checkout id>-<kind>-<port>` (`<checkout id>-make` for a build): its start-of-run sweep lists by it (preflight.ts). */
 export const RUN_LABEL = "cockpit-bluetooth-run";
+
 /** The label a runner's run adds beside its run label, `cockpit-bluetooth-owner=<pid>`: a sweep spares a container whose owner is alive. */
 export const OWNER_LABEL = "cockpit-bluetooth-owner";
 

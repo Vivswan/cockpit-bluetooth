@@ -6,9 +6,9 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 // happy-dom supplies the document and its DOM; the runtime stays Bun's. Registration also replaces these globals with
 // happy-dom's own: Bun checks AbortSignal and Response by identity (Bun.spawn refuses happy-dom's signal, Bun.serve
 // its Response), and happy-dom's clearTimeout ends its timer through a task manager that schedules one more 1 ms
-// timer, so under jest.useFakeTimers a cleared timer stays counted until the clock moves. Their descriptors are
-// taken before the registration and put back after it. Event, EventTarget, CustomEvent and navigator stay
-// happy-dom's, the document's own.
+// timer, so under jest.useFakeTimers a cleared timer stays counted until the clock moves. Event, EventTarget,
+// CustomEvent and navigator stay happy-dom's, the document's own.
+
 const RUNTIME = [
     "AbortController",
     "AbortSignal",

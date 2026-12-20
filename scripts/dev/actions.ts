@@ -9,20 +9,13 @@ import { type Exec, adaptersIn, busctlArgv, devicesIn, inventory, namesOnBus } f
 import type { PanelEvent } from "./panel";
 
 const BLUEZ = "org.bluez";
-// the harness scripts, as entrypoint.sh runs them at start; run again after a Reset so the world is the start-up one
 const WORLD_SCRIPTS = ["sh", "/world.sh"];
-// the signal the fake listens for once it released org.bluez (test/fake-bluez/00_adapter.py): the bus denies calls to a
-// mock that owns no allowed name, so the way back is a broadcast
 const CLAIM_NAME = ["busctl", "--system", "--", "emit", "/", "org.bluez.Mock", "ClaimName"];
 const CLAIM_WAIT_MS = [50, 100, 200, 400, 800];
-// org.bluez's activation file in the harness images (the bluez package's). Moved aside and the bus reloaded, the name is
-// no longer activatable, as on a host without the package; moved back, it is again. ReloadConfig re-reads the service
-// directories; the container's root may call it. The bus is then asked, so the reading is the bus's, never the move's.
 const ACTIVATION_FILE = "/usr/share/dbus-1/system-services/org.bluez.service";
 const ACTIVATION_ASIDE = "/run/org.bluez.service.not-installed";
 const RELOAD_BUS = "busctl --system call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig";
 const UNBLOCKED = { soft: false, hard: false } as const;
-/** The removal rows' answer while org.bluez is off the bus: nothing can be removed, and an empty picker is not an empty world. */
 const NAME_GONE = "org.bluez is not on the bus (released?): nothing can be removed; Reset world brings it back";
 
 /** A press the action refuses before it does anything: the route answers it with these words (409), the one place it is shown; nothing on the bus changed, so no event. */
@@ -38,9 +31,7 @@ export interface Actor {
     readonly exec: Exec;
     readonly harness: Pick<HarnessContainer, "stop" | "start">;
     readonly publish: (event: PanelEvent) => void;
-    /** the switch's directory on the host side of the session's sysfs tree, validated once where it was made */
     readonly rfkillSwitch: SwitchDirectory;
-    /** the switch's turns: one action writes it at a time, so a refused one restores the bits every press found, never another press's provisional ones */
     readonly switchTurns: Turns;
 }
 
@@ -77,7 +68,7 @@ export async function call(actor: Actor, busctl: BusctlCall, fill: Fill): Promis
 }
 
 /**
- * The world's scripts again, after a Reset.
+ * The world's scripts, as entrypoint.sh runs them at start, again after a Reset.
  *
  * @throws {Error} the first script that failed, as world.sh's `set -e` reports it
  */
@@ -95,6 +86,8 @@ async function rebuildWorld(actor: Actor): Promise<void> {
 
 /**
  * org.bluez back on the bus when a row released it: the calls that follow must reach the mock.
+ * The way back is a broadcast the fake listens for (test/fake-bluez/00_adapter.py): the bus denies calls to a mock
+ * that owns no allowed name.
  *
  * @throws {Error} the signal could not be sent, or the name did not come back
  */
@@ -123,7 +116,12 @@ async function claimName(actor: Actor): Promise<void> {
     throw new Error(`${BLUEZ} did not come back after ClaimName`);
 }
 
-/** The command that moves org.bluez's activation file aside or back and reloads the bus; a file already where it should be is left. */
+/**
+ * The command that moves org.bluez's activation file aside or back and reloads the bus; a file already where it
+ * should be is left.
+ * The file is the bluez package's in the harness images.
+ * The container's root may call ReloadConfig, which re-reads the service directories.
+ */
 function activationCommand(installed: boolean): string[] {
     const [from, to] = installed ? [ACTIVATION_ASIDE, ACTIVATION_FILE] : [ACTIVATION_FILE, ACTIVATION_ASIDE];
 

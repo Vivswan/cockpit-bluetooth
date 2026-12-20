@@ -28,11 +28,12 @@ export type RadioState =
 /** The one state `rfkill unblock` lifts; a hard block is a hardware switch no command clears, so the type excludes it. */
 export type SoftBlocked = Extract<RadioState, { kind: "soft-blocked" }>;
 
-/** The radio state plus a way to read it again after the user changed a switch. */
+/** The radio state plus a way to read it again. */
 export interface RadioReading {
     /** Null while unread, when there is no adapter, or when the last reading belongs to another adapter. */
     readonly radio: RadioState | null;
 
+    /** Read the switch again, after the user changed one. */
     readonly reload: () => void;
 }
 
@@ -134,16 +135,12 @@ export async function unblockRadio(radio: SoftBlocked): Promise<void> {
 }
 
 /**
- * Read the switch of `adapter` and hand each newest completed reading to `publish`. When the switch is read:
- *   the watch starts (the adapter changed, Powered flipped, Check again)   once
- *   the page comes back into view                                           once
- *   `powered` is false, whatever turned the adapter off                     every RECHECK_MS until the watch ends
- *   `powered` is true                                                       never on a timer
- * A flip while the adapter is already off is seen by reading again, since neither push mechanism serves:
- *   inotify        rfkill's sysfs attributes are never notified, so a file watch never fires
+ * Read the switch of `adapter` and hand each newest completed reading to `publish`.
+ * It reads at the start, on each return to view, and every RECHECK_MS while `powered` is false.
+ * A flip while the adapter is off is seen only by reading again, since neither push mechanism serves:
+ *   inotify        rfkill's sysfs attributes are never notified
  *   rfkill event   reads /dev/rfkill, which a container or a locked-down host lacks
- * A powered adapter needs no timer: the kernel powers a blocked adapter off and bluetoothd reports the Powered change,
- * and that flip starts a new watch.
+ * A powered adapter needs no timer: the kernel powers it off on a block, and that Powered flip starts a new watch.
  *
  * @returns ends the watch: its timer, its visibility listener, and the publish of a read still in flight
  */

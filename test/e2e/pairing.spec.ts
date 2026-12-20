@@ -38,20 +38,23 @@ const PHONE = { address: "00:11:22:33:44:03", alias: "Example Phone" };
 const SPEAKER = { address: "00:11:22:33:44:04", alias: "Example Speaker" };
 const TABLET = { address: "00:11:22:33:44:05", alias: "Example Tablet" };
 const DEVICE_IFACE = "org.bluez.Device1";
+
 // the input profile, the one bluetoothd connects by itself; audio and telephony need a media or telephony daemon the VM has not
 const HID_UUID = "00001124-0000-1000-8000-00805f9b34fb";
+
 const PROMPT = '[data-testid="pairing-dialog"]';
 const NEEDS_PEER = "needs the real-BlueZ VM's peer";
+
 // a pairing over btproxy takes its time; the peer tests' expectations wait up to a minute each
 const PEER_TEST_TIMEOUT = 120_000;
 
 // The helper's second line is this marker, visible in its command line.
 const HELPER_MARKER = "cockpit-bluetooth-agent";
-// The in-container kill exits with this when the container sees the host's /proc: pid numbers there are the
-// host's, so it must not kill by them, and the host route below takes over.
+
+// The in-container kill exits with this when /proc holds the host's pids, unsafe to kill by. The host route takes over.
 const HOST_PROC = 77;
-// Under the container's own /proc (its init is /proc/1), kill every process whose command line carries the marker,
-// this shell excepted; no procps needed, the images differ in what they ship.
+
+// Walks the container's own /proc (its init is /proc/1) by hand: the images differ in shipping procps
 const KILL_IN_CONTAINER = `
 if [ "$(readlink /proc/self/ns/pid)" != "$(readlink /proc/1/ns/pid)" ]; then exit ${HOST_PROC}; fi
 found=0

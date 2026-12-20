@@ -43,11 +43,9 @@ import { detailRows, type ProfileMethod, profileOutcome, profiles, type Service,
 
 const _ = cockpit.gettext;
 
-// The page's own bound on a profile connect, which waits on the remote device.
 const PROFILE_CALL_TIMEOUT_MS = 30000;
 const TITLE_ID = "device-details-title";
 const WAKE_SWITCH_ID = "device-details-wake";
-// How each profile method shows in a service row; the label and the name are formats over the service as shown.
 const PROFILE_METHODS: Readonly<Record<ProfileMethod, ProfileMethodView>> = {
     ConnectProfile: {
         text: N_("Connect"),
@@ -118,7 +116,6 @@ interface ProfileMethodView {
 interface ServicesSectionProps {
     readonly path: ObjectPath;
     readonly device: Device1;
-    /** Connect and Disconnect may run: the radio is on and the device is not pairing. */
     readonly actionable: boolean;
     readonly call: Bluez["call"];
 }
@@ -126,7 +123,6 @@ interface ServicesSectionProps {
 interface ProfileRowProps {
     readonly path: ObjectPath;
     readonly service: Service;
-    /** The device's own Connected: BlueZ keeps no state per service, so it picks which method the row's button leads with. */
     readonly connected: boolean;
     readonly actionable: boolean;
     readonly call: Bluez["call"];
@@ -171,6 +167,7 @@ function useProfileCall(path: ObjectPath, service: Service, call: Bluez["call"])
         setAttempt({ method, answer: null });
         action.run(async () => {
             try {
+                // The page's own bound on a profile connect, which waits on the remote device.
                 await call(path, DEVICE_IFACE, method, [service.uuid], PROFILE_CALL_TIMEOUT_MS);
             } catch (ex) {
                 const outcome = profileOutcome(method, ex);
@@ -191,6 +188,7 @@ function ProfileRow({ path, service, connected, actionable, call }: ProfileRowPr
     // be driven meanwhile: the list offers no action then, and nor does the drawer.
     const disabled = action.state.kind === "busy" || !actionable;
     const shown = service.name ?? service.uuid;
+    // BlueZ reports no state per service, so the device's Connected picks the lead.
     const lead: ProfileMethod = connected ? "DisconnectProfile" : "ConnectProfile";
     const other = PROFILE_METHODS[lead].other;
     const alertLabel = (method: ProfileMethod): string => cockpit.format(_(PROFILE_METHODS[method].label), shown);

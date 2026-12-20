@@ -51,22 +51,16 @@ export interface DeviceRowProps {
     readonly battery: Battery1 | undefined;
     readonly columns: RowColumns;
 
-    /** The adapter is powered and its radio on; otherwise the main button is Details, and the menu keeps its items. */
     readonly radioActions: boolean;
 
-    /** This page started pairing this device and it has not ended; the row offers Cancel pairing. */
     readonly pairingBusy: boolean;
-    /** The device is bonded and the pairing only finishes: the row says so and offers no cancel. */
     readonly pairingFinishing: boolean;
-    /** A cancel is on its way or done and bluetoothd ends the pairing: the row says so and offers no second cancel. */
     readonly pairingCancelling: boolean;
 
     readonly onPair: (path: ObjectPath) => void;
     readonly onCancelPairing: (path: ObjectPath) => void;
-    /** `opener` is the control that asked, where the focus returns once the details close. */
     readonly onDetails: (path: ObjectPath, opener: Element) => void;
 
-    /** The device's action as the list keeps it, and the way to run, repeat and dismiss one. */
     readonly action: DeviceActionState;
     readonly actions: Pick<DeviceActions, "run" | "retry" | "dismiss">;
 

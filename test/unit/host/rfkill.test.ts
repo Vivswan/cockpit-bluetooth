@@ -49,7 +49,6 @@ const SOFT_BLOCKED: RadioState = { kind: "soft-blocked", index: 3 };
 const NO_SWITCH: RadioState = { kind: "no-switch" };
 const RECHECK_MS = 3000;
 
-/** Lets every settled promise's continuation run. */
 const landed = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("radioState", () => {

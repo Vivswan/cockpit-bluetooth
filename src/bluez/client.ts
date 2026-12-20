@@ -24,13 +24,11 @@ const BUS_NAME = "org.bluez";
 const BUS_DAEMON_NAME = "org.freedesktop.DBus";
 const BUS_DAEMON_PATH = "/org/freedesktop/DBus";
 const ROOT_PATH = "/org/bluez";
-// BlueZ's ObjectManager sits at the root, and the bridge calls GetManagedObjects on the exact namespace it is given.
 const OBJECT_MANAGER_PATH = "/";
 const PROPERTIES_IFACE = "org.freedesktop.DBus.Properties";
 const PROPERTY_WRITE_TIMEOUT_MS = 15000;
 const ACCESS_DENIED_NAME = "org.freedesktop.DBus.Error.AccessDenied";
 const NO_OWNER_NAME = "org.freedesktop.DBus.Error.NameHasNoOwner";
-// The seed waits this long for the bus daemon; a silent bus is a dead stream, which Check again restarts.
 const SEED_TIMEOUT_MS = 30000;
 const NO_SERVICE_NAMES: ReadonlySet<string> = new Set([
     "org.freedesktop.DBus.Error.ServiceUnknown",
@@ -44,9 +42,9 @@ const EMPTY_SNAPSHOT: BluezSnapshot = {
 };
 
 export const ADAPTER_IFACE = "org.bluez.Adapter1";
-/** @public shared with the device views */
+/** @public */
 export const DEVICE_IFACE = "org.bluez.Device1";
-/** @public shared with the device views */
+/** @public */
 export const BATTERY_IFACE = "org.bluez.Battery1";
 
 let store: Store | null = null;
@@ -207,9 +205,12 @@ type ClientResult = "read" | ReadFailure;
 interface ClientHost {
     /** The next generation number; the earlier generations' callbacks are ignored from then on. */
     readonly nextGeneration: () => number;
+
     readonly isCurrent: (generation: number) => boolean;
+
     /** Objects read or changed; published while the generation's daemon owns the name, dropped otherwise. */
     readonly publishData: (patch: Partial<BluezSnapshot>) => void;
+
     /** The generation's first read ended, or its channel closed. */
     readonly settled: (generation: number, result: ClientResult) => void;
 }
@@ -242,6 +243,7 @@ function openClient(host: ClientHost): cockpit.DBusClient {
         if (live()) host.publishData({ batteries });
     });
 
+    // BlueZ's ObjectManager sits at the root, and the bridge calls GetManagedObjects on the exact namespace given.
     next.watch({ path_namespace: OBJECT_MANAGER_PATH }).then(
         () => {
             if (live()) host.settled(mine, "read");
@@ -262,8 +264,10 @@ function openClient(host: ClientHost): cockpit.DBusClient {
 interface OwnershipEvents {
     /** The seed answered: the data client may open under its generation. */
     readonly seeded: () => void;
+
     /** A signal after the seed moved the owner or the generation. */
     readonly moved: () => void;
+
     /** The stream is dead, and this is the connection state the page shows for it. */
     readonly failed: (connection: ReadFailure) => void;
 }
@@ -276,8 +280,11 @@ interface OwnershipEvents {
  */
 class Ownership {
     owner: string | null = null;
+
     generation = 0;
+
     state: "seeding" | "seeded" | "failed" | "closed" = "seeding";
+
     private readonly bus: cockpit.DBusClient;
 
     constructor(private readonly on: OwnershipEvents) {

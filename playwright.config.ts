@@ -2,8 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 import { laneOf } from "./test/harness/nixos-vm/knobs";
 
-// The VM lane (test/harness/nixos-vm) runs nixpkgs's full chromium, named by its channel, and writes each run's JSON
-// report beside the list reporter's output.
+// The VM lane (test/harness/nixos-vm) runs nixpkgs's full chromium, which Playwright names by its channel.
 const lane = laneOf(process.env);
 
 export default defineConfig({

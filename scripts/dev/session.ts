@@ -13,10 +13,13 @@ import type { Reading } from "../../test/harness/reading";
 import { type Cause, type CleanupOutcome, type ContainerEngine, HarnessContainer, type Leftover, type Shown } from "./container";
 
 const PROBE_TIMEOUT_MS = 1_000;
+
 // the e2e runner's bound on an engine command (run.mts STOP_TIMEOUT_MS), here the whole shutdown's
 export const SHUTDOWN_DEADLINE_MS = 30_000;
+
 const ENDING = "the session is ending";
-// the one courtesy refusal: the literal words; any other way of detaching is caught when the client leaves the container running
+
+// only the literal words: any other way of detaching is caught when the client leaves the container running
 const DETACH_WORDS = new Set(["-d", "--detach"]);
 
 /** What a probe of a panel port found: a panel (or anything else) answering, nothing listening, or no answer in time. */
@@ -54,9 +57,15 @@ export async function panelAnswers(port: number, { timeoutMs = PROBE_TIMEOUT_MS,
 
 /** The session's knobs as given. */
 export interface Preflight {
+    /** PODMAN_RUN_ARGS, word by word */
     readonly runArgs: readonly string[];
+
+    /** HARNESS_PORT, Cockpit's */
     readonly harnessPort: number;
+
+    /** PANEL_PORT, or HARNESS_PORT + 1 */
     readonly panelPort: number;
+
     /** PANEL_PORT as the environment gave it; undefined when the port is the computed default */
     readonly panelPortText: string | undefined;
 }
@@ -209,13 +218,24 @@ function causeLine(cause: { readonly exit: string } | { readonly abandoned: stri
 }
 
 export class Session implements AsyncDisposable {
+    /** The lifecycle driver the session owns and ends. */
     readonly harness: HarnessContainer;
+
+    /** behind `done`: settled once, by the shutdown or by a code decided before one began */
     private readonly outcome = Promise.withResolvers<number>();
+
+    /** the panel's commands still running, each with its name: the shutdown waits on them, the deadline names them */
     private readonly outstanding = new Map<Promise<unknown>, string>();
+
+    /** the shutdown in flight, which every later `begin` joins */
     private ending: Promise<number> | undefined;
+
+    /** the container's own end or its stranding was reported, so a start-up failure adds no line */
     private reported = false;
+
     /** an end that makes the session's code 1 whatever the shutdown says: abandoned by its client, or its exit unobservable */
     private fatal = false;
+
     /** the reason reported already (the start-up failure's, or the loss a stranding or an end named), so a later report of the same adds its disposition alone: one loss line per session */
     private named: string | undefined;
 

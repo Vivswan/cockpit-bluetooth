@@ -20,14 +20,14 @@ const { WithDialogs } = await import("dialogs");
 const { DeviceList, radioModeOf } = await import("../../../src/devices/device-list");
 type DeviceListProps = import("../../../src/devices/device-list").DeviceListProps;
 
+// Paired rows go connected first, then by name: the speaker sorts above the keyboard listed before it in DEVICES.
+// The phone is connected and trusted yet unpaired, so it stays with the other devices.
+
 const SPEAKER_ADDRESS = "00:11:22:33:44:01";
 const KEYBOARD_ADDRESS = "00:11:22:33:44:02";
 const PHONE_ADDRESS = "00:11:22:33:44:03";
-// a device whose alias is its own address
 const SELF_NAMED = "/org/bluez/hci0/dev_00_11_22_33_44_04" as ObjectPath;
 const SELF_NAMED_ADDRESS = "00:11:22:33:44:04";
-// two paired (connected first, then by name: the speaker leads the keyboard) and one other, connected and trusted
-// yet unpaired, so it stays with the other devices
 const DEVICES = new Map<ObjectPath, Device1>([
     [KEYBOARD, device(KEYBOARD_ADDRESS, "Desk keyboard", { Paired: true })],
     [SPEAKER, device(SPEAKER_ADDRESS, "Kitchen speaker", { Paired: true, Connected: true })],
@@ -51,9 +51,6 @@ const DEFAULTS: DeviceListProps = {
     onDetails: () => undefined,
 };
 const PLAIN_COLUMNS = ["Device", "Status", "Actions"];
-// The sentence under "No other devices" from the adapter's readings: with the adapter off, "put a device in pairing
-// mode" would send the reader to a step that cannot work yet, and a switched-off radio powers the adapter off too,
-// so the switch is what the sentence names then.
 const EMPTY_STATE_SENTENCES: readonly (readonly [powered: boolean, switchedOff: boolean, sentence: string])[] = [
     [true, false, "Put a device in pairing mode near this computer."],
     [false, false, "Turn Bluetooth on to find devices."],
@@ -207,13 +204,9 @@ function clearFilters(host: HTMLElement): HTMLButtonElement | null {
 /** One row's name cell as a reader sees it. */
 interface NameCell {
     readonly address: string;
-    /** the text of the name link */
     readonly name: string | null;
-    /** how many times the address appears in the row's text */
     readonly times: number;
-    /** the address element's face is the monospace one */
     readonly mono: boolean;
-    /** the address element sits inside the name link, not on a line under it */
     readonly inLink: boolean;
 }
 
@@ -350,6 +343,8 @@ describe("DeviceList", () => {
         });
     });
 
+    // With the adapter off, "put a device in pairing mode" would send the reader to a step that cannot work yet.
+    // A switched-off radio powers the adapter off too, so the switch is what the sentence names then.
     test.each(EMPTY_STATE_SENTENCES)(
         "with no devices, Powered %p and the radio switched off %p, the other card's empty state says: %s",
         async (powered, switchedOff, sentence) => {

@@ -29,9 +29,7 @@ const USAGE = "usage: bun run dev [--image ubuntu|debian|fedora]";
 const LOGIN = "demo:bluetooth-demo";
 const PANEL_PORT = Number(process.env.PANEL_PORT ?? PORT + 1);
 const CONTAINER = `cockpit-bluetooth-dev-${PORT}`;
-// build.js's notify-end line after every build, with esbuild's onEnd outcome
 const BUILD_OUTCOME = /: Build (finished|failed) in /;
-
 const BUILD_FAILED = "the build failed; esbuild's errors are in the terminal";
 
 /** A helper that ended before the session's end is worth a line, whatever the container is doing: the dev would otherwise wait for an event that never comes. */
@@ -49,8 +47,9 @@ async function bundlePanel(): Promise<string> {
 }
 
 /**
- * build.js in watch mode; its outcome line after every build tells `onBuild` whether the page was built. Detached
- * from the terminal's process group, like every helper, so a Ctrl-C ends it through the scope, not mid-build.
+ * build.js in watch mode; its notify-end plugin's line after every build, with esbuild's onEnd outcome, tells
+ * `onBuild` whether the page was built. Detached from the terminal's process group, like every helper, so a Ctrl-C
+ * ends it through the scope, not mid-build.
  */
 function startWatch(onBuild: (built: boolean) => void, signal: AbortSignal): Subprocess<"ignore", "pipe", "inherit"> {
     // under the shutdown's signal, like every child: refused once it fired, ended when it fires
@@ -133,8 +132,10 @@ function watchBuilds(events: Events, signal: AbortSignal): { watch: Subprocess<"
 export interface Preparation {
     /** the knobs alone, validated once: the line that refuses them, or the knobs the preflight takes */
     readonly knobs: () => ReturnType<typeof validKnobs>;
+
     /** the engine on PATH, probed under the signal */
     readonly engine: (signal: AbortSignal) => Promise<Engine>;
+
     /** the preflight's probes and removals over the validated knobs; the line that refuses, or the early stopping line */
     readonly clearance: (knobs: ValidPreflight, engine: Engine, signal: AbortSignal) => Promise<string | undefined>;
 }

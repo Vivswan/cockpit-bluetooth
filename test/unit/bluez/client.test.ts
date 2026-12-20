@@ -19,7 +19,6 @@ interface FakeClient {
     emitOwner(name: string | null): void;
     settleWatch(outcome: WatchOutcome): void;
     emitClose(options: { problem?: string }): void;
-    /** A proxy of `iface` changed, as cockpit's DBusProxies report it. */
     emitProxy(iface: string, path: string, data: Record<string, unknown>): void;
     addEventListener(name: string, listener: Listener): void;
     proxies(iface: string): { addEventListener: (name: string, listener: Listener) => void };
@@ -33,7 +32,6 @@ interface FakeClient {
 interface FakeBus {
     closed: boolean;
     seed(owner: string | null): void;
-    /** The seed's call failed for another reason than a missing owner. */
     refuse(error: unknown): void;
     nameOwnerChanged(name: string, oldOwner: string, newOwner: string): void;
     emitClose(options: { problem?: string }): void;
@@ -469,20 +467,24 @@ type Step =
     | "close-disconnected"
     | "stale-noise";
 
+/** A client the store opened. A close for another reason than a missing owner stands until the stream moves. */
 interface Generation {
     readonly client: FakeClient;
     settled: boolean;
     gone: boolean;
-    /** How its channel ended, when it did: a missing owner, or another reason, which stands until the stream moves. */
     closed: "not-found" | "other" | null;
 }
 
 /** The stream's truth as generated, whether the seed answered yet, and the generations the store opened. */
 class Model {
     owner: string | null;
+
     seeded = false;
+
     acquisitions = 0;
+
     names = 0;
+
     readonly generations: Generation[] = [];
 
     constructor(

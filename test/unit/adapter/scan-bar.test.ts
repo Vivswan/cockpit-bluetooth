@@ -24,7 +24,6 @@ type ScanState = import("../../../src/adapter/scan").ScanState;
 
 const HCI0 = "/org/bluez/hci0" as ObjectPath;
 const ERROR = { sentence: "x", tier: "try-again", detail: "x" } as const;
-/** BlueZ's Discovering as rendered, the stages' default: another program's scan, the page's own, or a held one of the page's. */
 const DISCOVERING = { discovering: true, powered: true };
 const noop = (): void => undefined;
 
@@ -39,12 +38,11 @@ interface BarShape {
     readonly spinners: readonly SpinnerPlace[];
 }
 
-/** One stage: the events since the last, the clock reading of the render, the calls those events sent, and the bar. */
+/** One stage: the events since the last, the clock reading of the render, BlueZ's Discovering as rendered, the calls those events sent, and the bar. */
 interface Stage {
     readonly name: string;
     readonly events: readonly ScanEvent[];
     readonly now: number;
-    /** BlueZ's Discovering as rendered; on at every stage but the one whose start is on the wire. */
     readonly seen?: typeof DISCOVERING;
     readonly calls: readonly CallKind[];
     readonly bar: BarShape;
@@ -63,7 +61,6 @@ const OWN: BarShape = {
     spinners: ["bar"],
 };
 const HELD: BarShape = { ours: "true", items: ["Scanning", "Scan for devices"], buttons: ["scan"], spinners: ["bar"] };
-// the transitions: PatternFly's loading button with its own spinner, nothing to press, none of the bar's own
 const STARTING: BarShape = { ours: null, items: ["Starting scan..."], buttons: [], spinners: ["button"] };
 const STOPPING: BarShape = { ours: null, items: ["Stopping scan..."], buttons: [], spinners: ["button"] };
 const NOT_DISCOVERING = { discovering: false, powered: true };
@@ -78,9 +75,7 @@ const seen = (discovering: boolean, now: number): ScanEvent => ({
 });
 const want = (desired: boolean, now: number): ScanEvent => ({ type: "desired-changed", adapter: HCI0, desired, now });
 
-/** The fourth stage's clock: after the third stage's deadline tick, so time runs forward through the table. */
 const HELD_AT = 2000 + SCAN_DURATION_MS;
-/** The fifth stage's clock: BlueZ has ended the held scan and the user presses Scan again. */
 const STARTING_AT = HELD_AT + 2000;
 
 const STAGES: readonly Stage[] = [
@@ -105,6 +100,7 @@ const STAGES: readonly Stage[] = [
         calls: [],
         bar: EXTERNAL,
     },
+    // HELD_AT is past the third stage's deadline tick, so time runs forward through the table.
     {
         name: "the page's own scan, its Stop refused by BlueZ: still ours, without the countdown",
         events: [

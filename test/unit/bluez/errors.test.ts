@@ -21,6 +21,7 @@ const { describeError, errorFields } = await import("../../../src/bluez/errors")
 type Expected = Pick<import("../../../src/bluez/errors").ErrorDescription, "tier" | "detail">;
 
 const property = fuzz(import.meta.path);
+
 // `satisfies` holds both lists equal to the unions in src, which the properties need at run time.
 const TIERS = Object.keys({
     "try-again": 0,
@@ -30,6 +31,7 @@ const TIERS = Object.keys({
     "nothing-to-do": 0,
     "report-bug": 0,
 } satisfies Record<RecoveryTier, 0>);
+
 const SUFFIXES = Object.keys({
     AgentNotAvailable: 0,
     AlreadyConnected: 0,
@@ -57,7 +59,8 @@ const SUFFIXES = Object.keys({
     Rejected: 0,
     Unsupported: 0,
 } satisfies Record<BluezErrorSuffix, 0>);
-// Connection reasons from BlueZ's src/error.h with the recovery tier the page gives each; random text stands for the rest.
+
+// Connection reasons from BlueZ's src/error.h.
 const REASON_TIERS: readonly (readonly [string, RecoveryTier])[] = [
     ["page-timeout", "fix-device"],
     ["timeout", "fix-device"],
@@ -68,6 +71,7 @@ const REASON_TIERS: readonly (readonly [string, RecoveryTier])[] = [
     ["sdp-search", "try-again"],
     ["gatt-browsing", "try-again"],
 ];
+
 // The same reasons as BlueZ spells them: error.h defines each under one transport prefix or both.
 const CONNECTION_MESSAGES = [
     "br-connection-page-timeout",
@@ -79,7 +83,8 @@ const CONNECTION_MESSAGES = [
     "br-connection-sdp-search",
     "le-connection-gatt-browsing",
 ];
-// BlueZ error names the example table leaves out, with the recovery tier the page gives each.
+
+// The BlueZ error names the example table leaves out.
 const NAME_TIERS: readonly (readonly [BluezErrorSuffix, RecoveryTier])[] = [
     ["Busy", "try-again"],
     ["NotReady", "try-again"],
@@ -88,6 +93,7 @@ const NAME_TIERS: readonly (readonly [BluezErrorSuffix, RecoveryTier])[] = [
     ["AgentNotAvailable", "fix-machine"],
     ["InvalidArguments", "report-bug"],
 ];
+
 const PROBLEMS = ["access-denied", "not-found", "disconnected", "timeout"];
 const errorName = fc.oneof(
     fc.constantFrom(...SUFFIXES).map((suffix) => `org.bluez.Error.${suffix}`),
@@ -96,18 +102,21 @@ const errorName = fc.oneof(
     fc.string().map((suffix) => `org.freedesktop.systemd1.${suffix}`),
     fc.string(),
 );
+
 // Messages BlueZ really sends beside random text: connection failures, and the Failed texts the page keys on.
 const message = fc.oneof(
     fc.string(),
     fc.constantFrom(...CONNECTION_MESSAGES),
     fc.constantFrom("Not Powered", "No discovery started", "Not paired", "Connect failed"),
 );
-// What a Cockpit call rejects with: a DBusError (name set, problem null), a BasicError (problem set, no name), any
-// mix of the three keys, a bare problem string, or anything at all.
+
+// name and problem each set, null or absent, message set or absent: Cockpit's DBusError and BasicError among them.
 const rejectionObject = fc.record(
     { name: fc.oneof(errorName, fc.constant(null)), problem: fc.oneof(fc.string(), fc.constant(null)), message },
     { requiredKeys: [] },
 );
+
+// describeError must take whatever a call throws, not only the shapes Cockpit builds.
 const rejection = fc.oneof(rejectionObject, fc.string(), fc.anything());
 
 type RecoveryTier = ErrorDescription["tier"];

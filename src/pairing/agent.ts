@@ -19,6 +19,7 @@ export type HelperExit = { readonly kind: "stopped" } | { readonly kind: "failed
 interface AgentEvents {
     /** One line from the helper, with the generation of the process that wrote it. */
     message(message: HelperMessage, generation: number): void;
+
     exit(exit: HelperExit): void;
 }
 
@@ -33,8 +34,11 @@ interface AgentEvents {
  */
 export class PairingAgent extends EventEmitter<AgentEvents> {
     #process: cockpit.Spawn<string> | null = null;
+
     #generation = 0;
+
     #nextId = 0;
+
     #stopping = false;
 
     /** True while a helper process runs and has not been asked to stop. */

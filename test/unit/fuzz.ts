@@ -18,20 +18,27 @@ import { dirname, join, relative, resolve } from "node:path";
 import { test } from "bun:test";
 import fc from "fast-check";
 
+// Replay commands run from the repository root and name the test file relative to it.
 const ROOT = join(import.meta.dir, "..", "..");
-// A sharded nightly merges every shard's and every attempt's artifacts into one directory. So a failure's directory
-// and its heading carry the shard and the attempt the workflow passes (FUZZ_SHARD, "<shard>.<attempt>").
+
+// A sharded nightly merges its artifacts into one directory, so a failure's directory and heading carry "<shard>.<attempt>".
 const SHARD = process.env.FUZZ_SHARD;
+
 // The replay command passes the name to `bun test -t`, a regex, inside single quotes.
 const PLAIN_NAME = /^[A-Za-z0-9 ,:/-]+$/;
-// A failure's directory, `<target>-<slug>-<sha256>`, stays under NAME_MAX (255 bytes) with the longest shard suffix.
-// The whole digest keeps any two names apart; a prefix of it is cheap to collide by hand.
+
+// Keeps a failure's directory, `<target>-<slug>-<sha256>`, under NAME_MAX (255 bytes) with the longest shard suffix.
 const SLUG_LENGTH = 60;
-// The error line's readings when nothing renders: a thrown null or undefined, or a value no step turns into a string.
+
+// The error line's reading for a thrown null or undefined.
 const NO_ERROR_VALUE = "(no error value)";
+
+// The error line's reading for a value no step turns into a string.
 const UNPRINTABLE = "(unprintable value)";
+
 // The counterexample's reading when fast-check's own stringify throws on it, or hands back no string.
 const UNPRINTABLE_COUNTEREXAMPLE = "(unprintable counterexample)";
+
 // A fact's reading when its rendering throws or is no string; the closing report line then names the fact.
 const UNRENDERABLE = "(unrenderable)";
 
@@ -106,7 +113,7 @@ function replayCommand<Ts>(file: string, name: string, details: fc.RunDetails<Ts
  * The directory a failing property of `target` gets under the report root, one per failure as the fuzz-issue action
  * lists them: `<target>-<slug>-<sha256>`. The slug is the property's name with every run of characters other than
  * letters and digits as one dash, cut to SLUG_LENGTH characters, a dash left at the cut dropped. The digest is the
- * name's SHA-256 in hex, whole.
+ * name's SHA-256 in hex, whole: it keeps any two names apart, and a prefix of it is cheap to collide by hand.
  */
 export function reportDirectory(target: string, name: string): string {
     const slug = name.replace(/[^A-Za-z0-9]+/g, "-").slice(0, SLUG_LENGTH).replace(/-$/, "");

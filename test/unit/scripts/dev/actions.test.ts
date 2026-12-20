@@ -14,9 +14,10 @@ import { busctlArgv } from "../../../../scripts/dev/fake";
 import type { Outcome } from "../../../../scripts/dev/util";
 import { scratchSwitch } from "./switch";
 
+// ACTIVATION is in the bus's system services directory: a service file there makes its name activatable once the bus reads the directory.
+
 const BLUEZ = "org.bluez";
 const SYSTEMD = "org.freedesktop.systemd1";
-/** The bus's system services directory: a service file there makes its name activatable once the bus (re)reads the directory. */
 const ACTIVATION = "/usr/share/dbus-1/system-services/org.bluez.service";
 
 function rowOf(id: string): ActionRow {
@@ -35,16 +36,19 @@ function inventoryOf(adapters: readonly string[]): string {
     return JSON.stringify({ data: [Object.fromEntries(adapters.map((name) => [`/org/bluez/${name}`, { "org.bluez.Adapter1": {} }]))] });
 }
 
-/** What the world holds, moved by the commands the actions make: the activation file and the bus's view of it, the name, the unit, the adapters and the switch. */
+/**
+ * What the world holds, moved by the commands the actions make: the activation file and the bus's view of it, the name, the unit, the adapters and the switch.
+ *
+ * file           -> where org.bluez's activation file sits now
+ * activatable    -> the bus's view of it, as of its last reload
+ * unitAtRelease  -> the unit's properties as ReleaseName found them
+ */
 interface Sim {
-    /** where org.bluez's activation file sits now */
     file: string;
-    /** the bus's view of it, as of its last reload */
     activatable: boolean;
     owned: boolean;
     claimWorks: boolean;
     unit: Record<string, string>;
-    /** the unit's properties as ReleaseName found them */
     unitAtRelease: Record<string, string> | undefined;
     adapters: string[];
     powered: Record<string, boolean>;
@@ -61,7 +65,6 @@ const has = (word: string) => (argv: readonly string[]) => argv.includes(word);
 
 const namesListed = (names: readonly string[]): Outcome => ok(JSON.stringify(names.map((name) => ({ name }))));
 
-/** The container's commands the actions make, as the world moves under them; anything else is answered with an empty reply. */
 const STEPS: readonly Step[] = [
     {
         // a shell script: `mv FROM TO` moves the file when it is at FROM, and ReloadConfig makes the bus read the directory again
@@ -182,12 +185,13 @@ function recordedCalls(commands: string[][]): string[] {
     return commands.filter((argv) => argv[2] === "--" && argv[3] === "call").map((argv) => argv.slice(4).join(" "));
 }
 
+// hci0's PowerState is never written: its switch tells its block (the page's Unblock clears that soft bit alone).
+// hci1 has no switch.
+
 const STATES = ["ready-again", "service-stopped", "not-installed", "radio-off"] as const;
 const UNBLOCKED = { soft: false, hard: false };
 const RUNNING = { LoadState: "loaded", ActiveState: "active" };
-// hci0's PowerState is never written: its switch tells its block (the page's Unblock clears that soft bit alone); hci1 has no switch
 const ALL_ON = { powered: { hci0: true, hci1: true }, powerState: { hci1: "on" } };
-// The world each state row leaves, whatever state the world was in: what the page reads of it, and the switch.
 const ENDS = {
     "ready-again": { activatable: true, owned: true, unit: RUNNING, ...ALL_ON, switch: UNBLOCKED },
     "service-stopped": { activatable: true, owned: false, unit: { LoadState: "loaded", ActiveState: "inactive" }, ...ALL_ON, switch: UNBLOCKED },

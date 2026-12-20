@@ -10,26 +10,29 @@ import fc from "fast-check";
 
 import { counterexampleLine, errorLine, failureReportPlugin, fuzz, renderFacts, reportDirectory, reportFailure } from "./fuzz";
 
+// Why the fixtures below hold what they do:
+//   NAME_MAX     ext4's 255-byte name limit, in characters since a report's directory name is ASCII
+//   LONG_NAME    representative of the suite's longest property names
+//   PROBE        the child spec's mirror path, so its target is fuzz-probe
+//   PROBE_KNOBS  this process's SEED, replay paths and shard stay out, and each child test adds its own report root
+//   details      a real run's, with every field fast-check provides
+//   READS        a field outside it feeds no fact, so poisoning that field leaves the report whole
+//   *ToString    fast-check's stringify honours a custom toString uncoerced, String() coerces it or throws
+//   thrown       the shapes drawn flat beside anything, so each has equal weight
+//   poisoned     fast-check's own stringify throws on its getter, so a report reads it unprintable
+
 const property = fuzz(import.meta.path);
 
 const ROOT = join(import.meta.dir, "..", "..");
-// the suite's filename budget (ext4's 255-byte name limit); a report's directory name is ASCII, so its characters are its bytes
 const NAME_MAX = 255;
-// 240 characters, representative of the suite's longest property names
 const LONG_NAME = "a long property name, ".repeat(11).slice(0, -2);
-// one line of printable ASCII, what the error line is whatever was thrown
 const PRINTABLE_LINE = /^[\x20-\x7e]*$/;
-// the test file a fabricated run names in its replay command
 const FILE = "test/unit/probe.test.ts";
-// the child spec's mirror path: its target is fuzz-probe, its replay command names it
 const PROBE = join(ROOT, "test", "unit", "fuzz-probe.test.ts");
-// the child's knobs: this process's SEED, replay paths and shard stay out; each child test adds its own report root
 const PROBE_KNOBS = { SEED: "1", ITERATIONS: "5", FUZZ_PATH: "", FUZZ_REPLAY_PATH: "", FUZZ_SHARD: "" };
-// the child's `throws null` report directory, the one both child tests read
 const THROWS_NULL = "fuzz-probe-throws-null-3a05969d76ac65a448f6ec121471aa371e1f9199fe00a9b7ce659b56610dacc6";
-// a real run's details, every field fast-check provides: a property over nat that returns false, under seed 1
+
 const details = fc.check(fc.property(fc.nat(), () => false), { seed: 1, numRuns: 5 });
-// the facts each field of the run feeds; a field outside this table feeds none, so poisoning it leaves the report whole
 const READS: Record<string, readonly string[]> = {
     seed: ["replay", "seed"],
     counterexamplePath: ["replay", "path"],
@@ -37,7 +40,7 @@ const READS: Record<string, readonly string[]> = {
     errorInstance: ["error"],
     runConfiguration: ["replay"],
 };
-// every shape fast-check's anything offers, null prototypes and boxed values among them
+
 const anything = fc.anything({
     withNullPrototype: true,
     withBoxedValues: true,
@@ -50,8 +53,6 @@ const anything = fc.anything({
     withSparseArray: true,
     withUnicodeString: true,
 });
-// a custom toString handing back a number, any value, a symbol or a throw: fast-check's stringify honours it uncoerced,
-// String() coerces it or throws; drawn flat beside anything, so each shape has equal weight
 const numberToString = fc.nat().map((n) => ({ toString: () => n }));
 const valueToString = anything.map((value) => ({ toString: () => value }));
 const symbolToString = fc.constant({ toString: () => Symbol("s") });
@@ -61,7 +62,7 @@ const throwingToString = fc.constant({
     },
 });
 const thrown = fc.oneof(anything, numberToString, valueToString, symbolToString, throwingToString);
-// a generated value with a throwing getter: fast-check's own stringify throws on it, so a report reads it unprintable
+
 const poisoned = fc.anything().map((value) =>
     Object.defineProperty({ value }, "boom", {
         enumerable: true,
@@ -70,7 +71,6 @@ const poisoned = fc.anything().map((value) =>
         },
     }),
 );
-// a thrown value String() cannot render: the error line reads it unprintable
 const unprintable = {
     toString: () => {
         throw new Error("toString");

@@ -23,16 +23,25 @@ const ADAPTER_IFACE = "org.bluez.Adapter1";
 const TEMPLATE_PATH = "/";
 const TEMPLATE_IFACE = "org.bluez.Mock";
 const SYSTEM_NAME = "Test box";
-// a second adapter, which brings the picker in place of the name, and a third, which arrives and leaves under it
+
+// a second adapter, which brings the picker in place of the name
 const SECOND_ADAPTER = { name: "hci1", alias: "Second box" };
+
+// a third adapter, which arrives and leaves under the picker
 const THIRD_ADAPTER = { name: "hci2", alias: "Third box" };
+
 const COUNTDOWN = /^(\d+):(\d\d) left$/;
+
 // The least the countdown reads right after Scan: the page's five minutes less its own latency, "4:50 left"
 const FIRST_READING_S = 290;
+
 const EXTERNAL_LABEL = "Scanning, started by another program";
+
 // A start the page sent on its own would show well within this: its call and BlueZ's answer take under a second
 const SETTLE_MS = 2000;
+
 const SAMPLE_MS = 250;
+
 // The settings with a timeout of their own, and a timeout value the page offers for each
 const TIMED_SETTINGS = [
     { setting: "Discoverable", timeout: "300" },

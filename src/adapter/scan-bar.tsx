@@ -15,7 +15,9 @@ import { ErrorAlert } from "../ui/action-alert";
 import { type AdapterScan, minutesAndSeconds, type ScanDisplay, type ScanEvent, scanDisplay } from "./scan";
 import { pageScanStore } from "./scan-store";
 
+// The Makefile's xgettext collects the strings passed to `_`.
 const _ = cockpit.gettext;
+
 // BlueZ answered every start ok, yet Discovering never followed: the intent ended without a last word to show
 const NO_EFFECT = {
     sentence: N_("The scan did not start."),

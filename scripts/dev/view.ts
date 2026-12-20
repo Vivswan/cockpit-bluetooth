@@ -7,11 +7,12 @@ import { isAction, type Row, sessionBlocker } from "./controls";
 import type { Control, Device } from "./fake";
 import type { PanelState } from "./panel";
 
-// the bus reads the panel and the page make themselves (the state fetch's GetManagedObjects, the page's property
-// reads, introspection): a mock-log line naming one changed nothing, so it is no reason to fetch the state again
+// Mock-log lines that are no reason to fetch the state again: they change nothing the panel shows.
+
+// the bus reads the panel and the page make themselves
 const READS = new Set(["GetManagedObjects", "Get", "GetAll", "Introspect", "Ping", "GetMachineId"]);
-// the fake's own bookkeeping on /org/bluez (20_pairing.py), changed by every bus event and agent answer and shown by
-// nothing in the panel: a refresh on each would chase the panel's own reads
+
+// 20_pairing.py's bookkeeping, changed by every bus event and agent answer: refreshing on it chases the panel's own reads
 const BOOKKEEPING = /PropertiesChanged "org\.bluez\.Mock" \{"(?:OwnerChangesSeen|AgentCalls|LastAgentReply)": /;
 
 /** A mock-log line as dbusmock writes it, `<seconds>.<ms> <method><args>`, parsed once for the display and the classifier: its seconds (none on a line without the stamp) and the text after them. */

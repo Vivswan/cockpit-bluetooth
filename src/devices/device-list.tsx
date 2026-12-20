@@ -27,7 +27,6 @@ const _ = cockpit.gettext;
 const NO_PATHS: ReadonlySet<ObjectPath> = new Set();
 const ignore = (): void => undefined;
 const SEARCH_WIDTH = "17rem";
-// Under "No other devices", what finds one, by the adapter's radio: a scan needs it on.
 const NO_OTHER_DEVICES: Readonly<Record<RadioMode, string>> = {
     on: N_("Put a device in pairing mode near this computer."),
     "powered-off": N_("Turn Bluetooth on to find devices."),
@@ -39,11 +38,8 @@ export type RadioMode = "on" | "powered-off" | "switched-off";
 
 /** What a row asks the page for; the page wires each one, and until it does, the request does nothing. */
 interface RowRequests {
-    /** Devices pairing from this page right now: their row shows Cancel pairing instead of Pair. */
     readonly pairingBusy: ReadonlySet<ObjectPath>;
-    /** Those of them already bonded, whose pairing only finishes: their row offers no cancel. */
     readonly pairingFinishing: ReadonlySet<ObjectPath>;
-    /** Those with a cancel on its way or done, which bluetoothd ends: their row offers no second cancel. */
     readonly pairingCancelling: ReadonlySet<ObjectPath>;
     readonly onPair: (path: ObjectPath) => void;
     readonly onCancelPairing: (path: ObjectPath) => void;
@@ -51,20 +47,12 @@ interface RowRequests {
 
 export interface DeviceListProps extends Partial<RowRequests> {
     readonly devices: ReadonlyMap<ObjectPath, Device1>;
-    /** Opens the device's details; `opener` is the control that asked, where the focus returns after. */
     readonly onDetails: (path: ObjectPath, opener: Element) => void;
     readonly batteries: ReadonlyMap<ObjectPath, Battery1>;
     readonly adapter: ObjectPath;
-
-    /** Rows offer their actions while the radio is on; else the Other card's empty state names what turns it on. */
     readonly radio: RadioMode;
-
-    /** The page's own scan is running: a card's Signal column shows while its rows have readings. */
     readonly scanning: boolean;
-
-    /** The scan bar, placed in the Other card's header. */
     readonly scanBar: ReactNode;
-
     readonly bluez: Pick<Bluez, "call" | "setProperty">;
 }
 
@@ -76,12 +64,9 @@ interface RowShared extends RowRequests, Pick<DeviceListProps, "batteries" | "bl
 
 interface DeviceCardProps extends RowShared {
     readonly group: "paired" | "unpaired";
-    /** The card's title, before its count. */
     readonly title: string;
     readonly entries: readonly DeviceEntry[];
-    /** What the card shows with no row in it. */
     readonly empty: ReactNode;
-    /** The header's actions: the scan bar, on the Other card. */
     readonly headerActions?: ReactNode;
 }
 
@@ -96,9 +81,7 @@ interface DeviceToolbarProps {
     readonly onSearch: (value: string) => void;
     readonly hideUnnamed: boolean;
     readonly onHideUnnamed: (checked: boolean) => void;
-    /** How many unnamed devices the checkbox hides; its label says so. */
     readonly hiddenUnnamed: number;
-    /** A filter is active: Clear filters shows. */
     readonly filtering: boolean;
     readonly onClear: () => void;
 }

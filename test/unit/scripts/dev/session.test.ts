@@ -337,10 +337,9 @@ test("a client that leaves during a stop does not fulfil the stop: the container
     expect([session.harness.phase, record.exists, reports, Bun.peek.status(session.done)]).toEqual(["absent", false, [], "pending"]);
 });
 
-// The preflight as one cancellable unit: a signal anywhere in it (the listing, a removal, right after the last one)
-// is the one stopping line, never an engine failure; without one the removals happen and the session may begin, and
-// an engine failure is the caller's.
 const FREE: Probe = "free";
+
+// The preflight is one cancellable unit: a signal anywhere in it is the one stopping line, never an engine failure.
 test.each<[string, (abort: AbortController) => Promise<Leftover[]>, (abort: AbortController, id: string) => Promise<void>, string[], string | undefined]>([
     ["nothing to remove", async () => [], async () => undefined, [], undefined],
     ["leftovers removed under the signal", async () => [B, A], async () => undefined, ["bbbb", "aaaa"], undefined],

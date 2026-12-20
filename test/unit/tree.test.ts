@@ -11,18 +11,18 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
+// WHOLE_PAGE_SPECS cover the whole page, not one src/ folder: dev drives it through the dev panel (scripts/dev.mts).
+// IGNORED is what a pytest, ruff or uv run leaves and git ignores: counted, it fails the cap and the mirror for whoever ran the tool last (src/pairing/__pycache__ did).
+// The pre-commit hook checks a scratch copy that is no git repository, so IGNORED lists the names instead of asking git.
+// The harness has no components, so a .tsx there mirrors nothing.
+
 const ROOT = join(import.meta.dir, "..", "..");
 
-// e2e specs that cover the whole page rather than one src/ folder; dev drives the whole page through the developer session's panel (scripts/dev.mts), which no src/ folder owns
 const WHOLE_PAGE_SPECS = new Set(["smoke", "a11y", "gallery", "dev"]);
-// What a pytest, ruff or uv run leaves in the tree and git ignores. Counted, it fails the cap and the mirror for
-// whoever ran the tool last (src/pairing/__pycache__ did). The pre-commit hook checks a scratch copy that is no git
-// repository, so the names are listed here rather than asked of git.
 const IGNORED = new Set(["__pycache__", ".pytest_cache", ".hypothesis", ".ruff_cache", ".venv"]);
 
 const MAX_CHILDREN = 8;
 const SOURCE_EXTENSIONS = [".ts", ".tsx"];
-// the harness has no components, so a .tsx there mirrors nothing
 const HARNESS_EXTENSIONS = [".ts"];
 const SCRIPT_EXTENSIONS = [".ts", ".mts"];
 const PACKAGING_EXTENSIONS = [".mk"];

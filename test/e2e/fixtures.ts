@@ -20,6 +20,7 @@ import { type Lane, laneOf, type Login } from "../harness/nixos-vm/knobs";
 import { sshCommand } from "../harness/nixos-vm/ssh";
 
 // Cockpit names each page frame cockpit1:<host>/<package>; the shell keeps other frames mounted beside it.
+
 const FRAME_NAME = "cockpit1:localhost/bluetooth";
 const PAGE_FRAME = `iframe[name="${FRAME_NAME}"]`;
 
@@ -29,14 +30,16 @@ const BLUEZ_MOCK_IFACE = "org.bluez.Mock";
 const DBUSMOCK_IFACE = "org.freedesktop.DBus.Mock";
 const ADAPTER_IFACE = "org.bluez.Adapter1";
 const BLUETOOTH_UNIT = "bluetooth.service";
-/** The fake unit's object and interface, for the specs that read it back. */
+
+/** The fake unit's object, for the specs that read it back. */
 export const UNIT_PATH = "/org/freedesktop/systemd1/unit/bluetooth_service";
+
+/** The fake unit's interface, for the specs that read it back. */
 export const UNIT_IFACE = "org.freedesktop.systemd1.Unit";
-// The template's own helpers (AddAdapter, AddDevice, ...) sit on /; test/fake-bluez's files put theirs (AddFixtureSet,
-// FailNext, ...) on /org/bluez.
+
+// harness() calls test/fake-bluez's helpers (AddFixtureSet, FailNext, ...) here. The template's own sit on /.
 const HARNESS_PATH = "/org/bluez";
-// The VM lane (test/harness/nixos-vm): real bluetoothd behind Cockpit's login page, and ssh to the server for what
-// the page does not do itself (busctl, systemctl, rfkill).
+
 /** The lane the suite runs in; the pairing spec reads the peer from it. */
 export const lane: Lane = laneOf(process.env);
 
@@ -50,8 +53,8 @@ const RfkillList = v.object({
         }),
     ),
 });
-// what busctl's short JSON prints for dbusmock's GetMethodCalls: `data` holds the reply's one argument, an a(tav), which
-// is one entry per call with its timestamp and its arguments as variants
+
+// what busctl's short JSON prints for dbusmock's GetMethodCalls: one a(tav), a time and arguments per call
 const MethodCalls = v.object({
     data: v.tuple([v.array(v.tuple([v.number(), v.array(v.object({ data: v.unknown() }))]))]),
 });
@@ -59,8 +62,10 @@ const MethodCalls = v.object({
 /** One D-Bus service on the host under test, through busctl against its well-known name. */
 interface BusService {
     call(path: string, iface: string, method: string, signature: string, ...args: string[]): string;
+
     /** One property as busctl prints it, such as `b true`, `u 300` or `s "Test box"`; throws when the object lacks it. */
     property(path: string, iface: string, name: string): string;
+
     /** One property's value as busctl's JSON gives it: a string, a number, a boolean, an array; the caller parses its shape. */
     value(path: string, iface: string, name: string): unknown;
 }
@@ -74,8 +79,11 @@ type AdapterSwitch = "Powered" | "Discoverable" | "Pairable";
  */
 interface Bluez extends BusService {
     setAdapterProperty(adapter: string, property: AdapterSwitch, value: boolean): void;
+
     releaseName(): void;
+
     claimName(): void;
+
     /** Every object bluetoothd exports, by path: the read-back of a device added or removed. */
     inventory(): Inventory;
 }
@@ -84,6 +92,7 @@ interface Bluez extends BusService {
 export interface BluezMock extends Bluez {
     /** A method test/fake-bluez's files add on org.bluez.Mock at /org/bluez. */
     harness(method: string, signature: string, ...args: string[]): string;
+
     /** The arguments of every call of `method` the fake saw on the object at `path`, oldest first: dbusmock's GetMethodCalls. */
     methodCalls(path: string, method: string): readonly (readonly unknown[])[];
 }
@@ -206,8 +215,7 @@ export function centreY(element: Locator): Promise<number> {
 /** The two styles Cockpit's shell and the page frame take from the browser's prefers-color-scheme while the shell's style setting is auto, as a fresh session's is. */
 export type Theme = "light" | "dark";
 
-// The class each document carries in the dark theme: the shell's, under either PatternFly version cockpit ships, and
-// the page's own (pkg/lib/cockpit-dark-theme.ts).
+// The shell's theme class under either PatternFly version cockpit ships, the page's from pkg/lib/cockpit-dark-theme.ts
 const THEME_MARKS = {
     shell: {
         dark: "html.pf-v5-theme-dark, html.pf-v6-theme-dark",

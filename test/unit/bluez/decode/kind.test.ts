@@ -13,6 +13,10 @@ import {
 } from "../../../../src/bluez/decode/uuids";
 import { fuzz } from "../../fuzz";
 
+// The *_KINDS tables pair hand-picked evidence with the kind it names on its own, so a precedence property expects a
+// kind without asking deviceKind. Classes and appearances are SIG numbers. Icons are the names the page's table reads:
+// BlueZ's class_to_icon names, and watch, which the design added for LE watches.
+
 const AUDIO_SINK = "0000110b-0000-1000-8000-00805f9b34fb";
 const AUDIO_SOURCE = "0000110a-0000-1000-8000-00805f9b34fb";
 const HID = "00001124-0000-1000-8000-00805f9b34fb";
@@ -21,9 +25,6 @@ const HID_OVER_GATT_UPPERCASE = "00001812-0000-1000-8000-00805F9B34FB";
 const property = fuzz(import.meta.path);
 const IDENTITY_KINDS: ReadonlySet<DeviceKind> = new Set(["phone", "computer", "wearable"]);
 const DECIDING_UUIDS: ReadonlySet<string> = new Set([UUID_HID, UUID_HID_OVER_GATT, UUID_AUDIO_SINK, UUID_AUDIO_SOURCE]);
-// Hand-picked evidence with the kind each piece names on its own, so a precedence property expects a kind without
-// asking deviceKind; null is a piece that names no kind. Classes and appearances are SIG numbers; the icons are the
-// names the page's table reads: BlueZ's class_to_icon names, and watch, which the design added for LE watches.
 const CLASS_KINDS: readonly (readonly [number, DeviceKind | null])[] = [
     [0x240414, "audio"],
     [0x5a020c, "phone"],
@@ -71,7 +72,6 @@ const appearancePiece = fc.constantFrom(
     ...APPEARANCE_KINDS.map(([Appearance, kind]): Piece => ({ evidence: { Appearance }, kind })),
 );
 const pieces = fc.tuple(classPiece, iconPiece, appearancePiece);
-// Random evidence, for the two rules that hold whatever the class, icon and appearance say.
 const anyEvidence = fc.record(
     {
         Class: fc.oneof(fc.constantFrom(...CLASS_KINDS.map(([Class]) => Class)), fc.integer({ min: 0, max: 0xffffff })),
@@ -80,7 +80,6 @@ const anyEvidence = fc.record(
     },
     { requiredKeys: [] },
 );
-// A UUID that takes no part in the decision: a vendor UUID, or text that is no UUID at all.
 const bystander = fc.oneof(fc.uuid(), fc.string()).filter((text) => {
     const uuid = normalizeUuid(text);
     return uuid === null || !DECIDING_UUIDS.has(uuid);
@@ -102,7 +101,6 @@ function among(uuid: fc.Arbitrary<string>, pool: fc.Arbitrary<string>): fc.Arbit
     });
 }
 
-// The deciding UUIDs in every spelling; declared after `spellings`, which builds them.
 const hid = fc.oneof(spellings(UUID_HID), spellings(UUID_HID_OVER_GATT));
 const sink = spellings(UUID_AUDIO_SINK);
 const source = spellings(UUID_AUDIO_SOURCE);

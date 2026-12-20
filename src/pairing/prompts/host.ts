@@ -23,16 +23,22 @@ interface PromptSlot {
 export interface PromptHostDeps {
     /** Send the answer to a request; the helper forgets the request after it. */
     readonly reply: (req: string, reply: Reply) => void;
+
     /** Cancel our own Pair with a device. */
     readonly cancelPairing: (device: string) => void;
+
     /** Whether a request about the device is declined unseen: our Pair with it is being cancelled. */
     readonly declines: (device: string) => boolean;
+
     /** The current Dialogs slot (WithDialogs hands out a new object per render). */
     readonly slot: () => PromptSlot;
+
     /** Who the device and its adapter are, read once per prompt. */
     readonly identityFor: (device: string) => Promise<DeviceIdentity>;
+
     /** The element to show for a session. */
     readonly render: (session: PromptSession) => unknown;
+
     /** bluetoothd ended an open prompt about an incoming request before an answer; the page tells the user. */
     readonly ended: () => void;
 }
@@ -48,8 +54,11 @@ interface SessionEvents {
  */
 export class PromptSession extends EventEmitter<SessionEvents> {
     request: PairingRequest;
+
     readonly identity: DeviceIdentity;
+
     readonly actions: PromptActions;
+
     /** Counts updates, so useSyncExternalStore sees a new snapshot per update. */
     version = 0;
 
@@ -108,8 +117,10 @@ export class PromptSession extends EventEmitter<SessionEvents> {
  */
 export class PromptHost {
     #active: PromptSession | null = null;
+
     /** The request whose identity is being read, kept at its latest update; null when nothing is opening. */
     #opening: PairingRequest | null = null;
+
     /** The generation whose requests are current; null after a reset, until the next message sets it. */
     #generation: number | null = null;
 

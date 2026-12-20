@@ -19,14 +19,7 @@ export const PYINVOKE = 'exec $(command -v /usr/libexec/platform-python || comma
 /** A program for PYINVOKE that prints the interpreter's version line, "Python 3.9.25". */
 export const PYTHON_VERSION = 'import platform; print("Python", platform.python_version())';
 
-/**
- * A program for PYINVOKE, `<helper> <seconds> <hello line>`: it runs the helper as python.ts does, `-c <source>` under
- * the same interpreter, writes the hello, and waits up to <seconds> for the helper's first stdout line or its end with
- * stdin still open, since the helper exits silently at EOF. stderr is not watched: PyGObject warns there before any
- * protocol line (Fedora 42). Then stdin closes, and the program prints the helper's exit status, that line (empty
- * when none) and its stderr. The dbus-run-session bus stands in for the system bus; PYTHON_COLORS keeps a traceback
- * plain for the frame pattern below.
- */
+/** A program for PYINVOKE, `<helper> <seconds> <hello line>`, that runs the helper as python.ts does: `-c <source>`. */
 const HELPER_PROBE = String.raw`import os
 import select
 import subprocess
@@ -57,20 +50,22 @@ with tempfile.TemporaryFile() as stderr:
     sys.stdout.write(stderr.read().decode(errors="replace"))
 `;
 
-// Python's own report of its death names a frame, under a Traceback header (an exception) or alone (a SyntaxError
-// at compile time, which is how new syntax fails on an old python); the helper's own stderr lines name none.
+// A frame line of Python's death report, which HELPER_PROBE's PYTHON_COLORS keeps plain.
 const FRAME = /^\s+File "(.+)", line (\d+)/;
+
 /** The message types that answer a hello: the registration's outcome, or the bus telling the helper who owns org.bluez. */
 const ANSWERS = new Set(["ready", "error", "bluez"]);
-// What agent.py exits with once it has answered and stdin hits EOF: shutdown() has nothing to unregister after a
-// failed registration, the loop quits, main returns exit_status, 0. The only non-zero exit of its own after an
-// answer is the bus closing under it: on_bus_closed sets exit_status 1.
+
+// agent.py's exit once it answered and stdin hit EOF; only the bus closing under it (on_bus_closed) exits 1 instead.
 const ANSWERED_EXIT = "0";
 
 /**
  * The probe as a command and its arguments, for `run`: python.ts's launcher running the program on `helper` with the
  * wait and the hello. A caller puts its own prefix before them (`podman exec <container> dbus-run-session --`), or
  * runs them as they are for a local child.
+ *
+ * The program waits for the helper's first stdout line with stdin open, since the helper exits silently at EOF.
+ * It leaves stderr unwatched: PyGObject warns there before any protocol line (Fedora 42).
  */
 export function probeCommand(helper: string, waitS: number): [string, string[]] {
     return ["sh", ["-ec", PYINVOKE, "--", HELPER_PROBE, helper, String(waitS), HELLO]];
@@ -79,8 +74,11 @@ export function probeCommand(helper: string, waitS: number): [string, string[]] 
 interface ProbeOutput {
     /** The helper's exit status as Python's returncode prints it: negative for a signal. */
     status: string;
+
     /** The first line the helper wrote to stdout, "" when none. */
     first: string;
+
+    /** The helper's stderr, its trailing whitespace trimmed with the rest of the output. */
     stderr: string;
 }
 
@@ -90,7 +88,12 @@ function probeOutput(stdout: string): ProbeOutput {
     return { status, first, stderr: rest.join("\n") };
 }
 
-/** The exception line of python's report and the innermost frame it names, "TypeError: ... at <string> line 116"; "" when stderr names no frame. */
+/**
+ * The exception line of python's report and the innermost frame it names, "TypeError: ... at <string> line 116"; ""
+ * when stderr names no frame.
+ * A report names a frame under a Traceback header (an exception) or alone (a SyntaxError at compile time, which is how
+ * new syntax fails on an old python); the helper's own stderr lines name none.
+ */
 function pythonException(lines: string[]): string {
     const frame = lines.filter((line) => FRAME.test(line)).at(-1);
     if (frame === undefined) return "";
