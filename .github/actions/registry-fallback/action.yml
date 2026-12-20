@@ -1,0 +1,16 @@
+name: Registry Fallback
+description: |
+  Lets podman pull every public.ecr.aws/docker/library image from AWS's mirror, then Google's
+  (mirror.gcr.io), then Docker Hub, whichever answers first.
+
+  AWS caps anonymous pulls per source IP address, and a GitHub runner shares its address with other
+  users. On a night they used the cap, AWS refuses the pull with HTTP 429 (toomanyrequests).
+
+  Docker builds and runs ignore podman's configuration.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the fallback as a podman registries drop-in
+      shell: bash
+      run: sudo install -D -m 0644 "$GITHUB_ACTION_PATH/registries.conf" /etc/containers/registries.conf.d/50-registry-fallback.conf

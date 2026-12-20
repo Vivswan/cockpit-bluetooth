@@ -3,3 +3,9 @@
 # so add this repository's own settings freely: its self-hosted runner
 # labels under `self-hosted-runner.labels`, its own ignores under
 # `paths.<glob>.ignore`.
+
+paths:
+  .github/workflows/**/*.{yml,yaml}:
+    ignore:
+      # actionlint's `uses:` grammar lacks GitHub's `$/` self-repository path as of v1.7.12 (rhysd/actionlint#711); drop when it knows it.
+      - 'specifying action "\$/.+" in invalid format because ref is missing'
