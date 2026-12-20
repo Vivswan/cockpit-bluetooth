@@ -2,8 +2,8 @@
 // Guards the layout nothing else enforces. Without it, a unit test with no source behind it, an e2e spec named
 // after no src/ folder, and a src/ subfolder past eight children would all pass CI silently.
 // A unit test under test/unit/harness/ mirrors test/harness/, the test tooling; one under test/unit/scripts/ mirrors
-// scripts/, the developer tooling; one under test/unit/packaging/ mirrors packaging/, the make fragments; every other
-// one mirrors src/.
+// scripts/, the developer tooling; one under test/unit/packaging/ mirrors packaging/, the make fragments; one under
+// test/unit/github/ mirrors .github/, the workflows and actions; every other one mirrors src/.
 
 import { expect, test } from "bun:test";
 import { type Dirent, existsSync, mkdirSync, mkdtempDisposableSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -46,7 +46,7 @@ function sourceFolders(root: string): Set<string> {
     return new Set(folders.map((entry) => entry.name).filter((name) => !IGNORED.has(name)));
 }
 
-/** The source a unit test's stem mirrors: test/harness/ under harness/, scripts/ under scripts/, packaging/ under packaging/, src/ otherwise. */
+/** The source a unit test's stem mirrors: test/harness/ under harness/, scripts/ under scripts/, packaging/ under packaging/, .github/ under github/, src/ otherwise. */
 function hasSource(root: string, stem: string): boolean {
     if (stem.startsWith("harness/")) {
         return HARNESS_EXTENSIONS.some((extension) => existsSync(join(root, "test", `${stem}${extension}`)));
@@ -54,6 +54,11 @@ function hasSource(root: string, stem: string): boolean {
 
     if (stem.startsWith("packaging/")) {
         return PACKAGING_EXTENSIONS.some((extension) => existsSync(join(root, `${stem}${extension}`)));
+    }
+
+    if (stem.startsWith("github/")) {
+        // a workflow is a .yml file, an action a folder around its action.yml
+        return [".yml", "/action.yml"].some((suffix) => existsSync(join(root, `.${stem}${suffix}`)));
     }
 
     if (stem.startsWith("scripts/")) {
@@ -87,7 +92,7 @@ function wideFolders(root: string): { folder: string; children: number }[] {
         .filter(({ children }) => children > MAX_CHILDREN);
 }
 
-test("every test/unit/<path>.test.ts mirrors src/<path>.ts or .tsx; harness/ mirrors test/harness/, scripts/ mirrors scripts/, packaging/ mirrors packaging/", () => {
+test("every test/unit/<path>.test.ts mirrors src/<path>.ts or .tsx; harness/ mirrors test/harness/, scripts/ mirrors scripts/, packaging/ mirrors packaging/, github/ mirrors .github/", () => {
     expect(orphanTests(ROOT)).toEqual([]);
 });
 
