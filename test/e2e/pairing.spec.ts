@@ -51,7 +51,7 @@ const PEER_TEST_TIMEOUT = 120_000;
 // The helper's second line is this marker, visible in its command line.
 const HELPER_MARKER = "cockpit-bluetooth-agent";
 
-// The in-container kill exits with this under the host's /proc, whose pid numbers it must not kill by
+// The in-container kill exits with this when /proc holds the host's pids, unsafe to kill by. The host route takes over.
 const HOST_PROC = 77;
 
 // Walks the container's own /proc (its init is /proc/1) by hand: the images differ in shipping procps
