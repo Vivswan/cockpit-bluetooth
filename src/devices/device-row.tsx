@@ -57,7 +57,7 @@ export interface DeviceRowProps {
     readonly pairingFinishing: boolean;
     readonly pairingCancelling: boolean;
 
-    readonly onPair: (path: ObjectPath) => void;
+    readonly onPair: (path: ObjectPath, name: string) => void;
     readonly onCancelPairing: (path: ObjectPath) => void;
     readonly onDetails: (path: ObjectPath, opener: Element) => void;
 
@@ -448,7 +448,7 @@ export function DeviceRow(props: DeviceRowProps): JSX.Element {
     const mainHandlers: Readonly<Record<MainAction, () => unknown>> = {
         details: () => detailsFrom(row.current?.querySelector('[data-action="details"]') ?? null),
         "cancel-pairing": () => onCancelPairing(path),
-        pair: () => onPair(path),
+        pair: () => onPair(path, name),
         unblock: () => calls.setFlag(_("Unblock"), "Blocked", false),
         connect: () => calls.callDevice(_("Connect"), "Connect"),
         disconnect: () => calls.callDevice(_("Disconnect"), "Disconnect"),

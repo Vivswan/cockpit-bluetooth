@@ -185,7 +185,8 @@ in
 
     def run(spec, capability):
         """One playwright run of a spec file against the server; the run, and its JSON report, carry the capability
-        past the first.
+        past the first. A red run also prints the context playwright wrote for each failure, the page snapshot
+        included when it took one: a red build leaves no result link, so the artifact holds this log alone.
         """
         name = spec if capability == ${builtins.toJSON (lib.head peerCapabilities)} else f"{spec}-{capability}"
         # playwright reads the positional argument as a regular expression over file paths
@@ -194,7 +195,11 @@ in
         playwright = f"bun node_modules/.bin/playwright test {spec_file} --output /tmp/e2e/results/{name}"
         status, output = client.execute(f"cd ${suite} && {environment} {playwright} 2>&1")
         print(output)
-        return [name] if status != 0 else []
+        if status == 0:
+            return []
+
+        print(client.execute(f"tail -n +1 /tmp/e2e/results/{name}/*/error-context.md 2>&1")[1])
+        return [name]
 
 
     start_all()

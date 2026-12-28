@@ -28,7 +28,6 @@ import {
     type PairInFlight,
     type PairPhase,
     type PairingState,
-    pairName,
     pairPhase,
     reduce,
     type Sent,
@@ -48,8 +47,8 @@ function inPhase(pairs: ReadonlyMap<ObjectPath, PairInFlight>, phase: PairPhase)
 
 /** What the device list gets from usePairing(). */
 interface Pairing {
-    /** Start pairing with the device through this session's agent; the outcome shows as a notice. */
-    pair(devicePath: ObjectPath): void;
+    /** Pair with the device through this session's agent. Its notices call the device `name`, as its row does. */
+    pair(devicePath: ObjectPath, name: string): void;
 
     /** Cancel our own pairing with the device; nothing happens once the device is bonded or a cancel is in flight. */
     cancel(devicePath: ObjectPath): void;
@@ -186,7 +185,6 @@ function StatusNotice({ state, onRetry }: StatusProps): JSX.Element | null {
 
 /** One Pair of ours: cancellable while it plainly runs; once the device is bonded, only the finish is left. */
 function ProgressNotice({ device, pair, onCancel }: ProgressProps): JSX.Element {
-    const name = pairName(pair, device);
     const phase = pairPhase(pair);
     const body = {
         pairing: null,
@@ -197,7 +195,7 @@ function ProgressNotice({ device, pair, onCancel }: ProgressProps): JSX.Element 
     return (
         <Alert
             variant="info"
-            title={cockpit.format(_("Pairing with $0..."), name)}
+            title={cockpit.format(_("Pairing with $0..."), pair.name)}
             data-testid="pairing-progress"
             data-device={device}
             data-phase={phase}
@@ -298,7 +296,7 @@ function useVisibility(dispatch: (action: Action) => void): void {
 
 interface Actions {
     readonly launch: () => void;
-    readonly pair: (device: ObjectPath) => void;
+    readonly pair: (device: ObjectPath, name: string) => void;
     readonly cancel: (device: ObjectPath) => void;
     readonly setAnswerHere: (on: boolean, automatic?: boolean) => void;
 }
@@ -307,12 +305,7 @@ interface Actions {
  * The page's actions on the helper. Each acts as the state decides: send the message and record it, say why
  * nothing was sent, or do nothing. The record is what the row's busy state and the switch's phase come from.
  */
-function usePairingActions(
-    agent: PairingAgent,
-    state: State,
-    dispatch: (action: Action) => void,
-    identityFor: (device: string) => Promise<DeviceIdentity>,
-): Actions {
+function usePairingActions(agent: PairingAgent, state: State, dispatch: (action: Action) => void): Actions {
     /** Start the helper and say hello; the hello id is what `ready` and `error` answer. Nothing while it runs. */
     const launch = useCallback(() => {
         if (agent.running) {
@@ -327,34 +320,28 @@ function usePairingActions(
     }, [agent, dispatch]);
 
     const act = useCallback(
-        (intent: Intent, send: () => string | null, request: Sent): string | null => {
+        (intent: Intent, send: () => string | null, request: Sent): void => {
             const decision = decide(state, intent);
             if (decision === "ignore") {
-                return null;
+                return;
             }
 
             const id = decision === "send" ? send() : null;
             if (id === null) {
                 dispatch({ type: "refused" });
-                return null;
+                return;
             }
 
             dispatch({ type: "sent", id, request });
-            return id;
         },
         [state, dispatch],
     );
 
     const pair = useCallback(
-        (device: ObjectPath) => {
-            const id = act({ kind: "pair", device }, () => agent.pair(device), { kind: "pair", device });
-            if (id !== null) {
-                void identityFor(device).then((identity) =>
-                    dispatch({ type: "alias", id, device, alias: identity.alias }),
-                );
-            }
+        (device: ObjectPath, name: string) => {
+            act({ kind: "pair", device }, () => agent.pair(device), { kind: "pair", device, name });
         },
-        [act, agent, dispatch, identityFor],
+        [act, agent],
     );
 
     const cancel = useCallback(
@@ -383,7 +370,7 @@ function usePairingRuntime(): Runtime {
     const identityFor = useIdentityReader();
     const ended = useCallback(() => dispatch({ type: "notice", variant: "info", title: _("Request ended") }), []);
     const dismiss = useCallback((id: number) => dispatch({ type: "dismiss", id }), []);
-    const { launch, pair, cancel, setAnswerHere } = usePairingActions(agent, state, dispatch, identityFor);
+    const { launch, pair, cancel, setAnswerHere } = usePairingActions(agent, state, dispatch);
 
     useHelperLink(agent, dispatch, launch);
     useVisibility(dispatch);
