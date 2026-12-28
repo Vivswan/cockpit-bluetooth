@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/Vivswan/cockpit-bluetooth/compare/v1.1.0...v1.1.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **pairing:** the notices name the device as its row does ([#24](https://github.com/Vivswan/cockpit-bluetooth/issues/24)) ([3bba2d7](https://github.com/Vivswan/cockpit-bluetooth/commit/3bba2d7779cbc299b186c7a3c793bc36dfbecbd9))
+
 ## [1.1.0](https://github.com/Vivswan/cockpit-bluetooth/compare/v1.0.0...v1.1.0) (2026-12-18)
 
 
