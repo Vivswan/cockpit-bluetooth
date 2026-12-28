@@ -41,7 +41,7 @@ interface RowRequests {
     readonly pairingBusy: ReadonlySet<ObjectPath>;
     readonly pairingFinishing: ReadonlySet<ObjectPath>;
     readonly pairingCancelling: ReadonlySet<ObjectPath>;
-    readonly onPair: (path: ObjectPath) => void;
+    readonly onPair: (path: ObjectPath, name: string) => void;
     readonly onCancelPairing: (path: ObjectPath) => void;
 }
 

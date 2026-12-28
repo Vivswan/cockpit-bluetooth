@@ -67,6 +67,15 @@ function cancelOf(pairId: string, device: ObjectPath = DEVICE): Sent {
     return { kind: "cancel", device, pairId };
 }
 
+/** What a device's row showed when Pair was clicked: the name its Pair's notices call it. */
+function rowName(device: ObjectPath): string {
+    return device === DEVICE ? "Test phone" : "Test speaker";
+}
+
+function pairOf(device: ObjectPath = DEVICE): Sent {
+    return { kind: "pair", device, name: rowName(device) };
+}
+
 function visibility(hidden: boolean): Action {
     return { type: "visibility", hidden };
 }
@@ -107,7 +116,7 @@ const READY = run([{ type: "hello-sent", id: "m1" }, ready("m1")]);
 const CLAIMED = run([sent("m2", claim()), result("m2")], READY);
 
 /** Pairing DEVICE through m3. */
-const PAIRING = run([sent("m3", { kind: "pair", device: DEVICE })], READY);
+const PAIRING = run([sent("m3", pairOf())], READY);
 
 /** Cancelling that Pair through m4. */
 const CANCELLING = run([sent("m4", cancelOf("m3"))], PAIRING);
@@ -149,13 +158,16 @@ describe("the helper's standing", () => {
 
     // The registration sentence translates when the failure is reduced, not when the module loads.
     test("a registration failure's sentence goes through gettext when it is reduced", async () => {
-        await gettext.withImplementation((text) => `[${text}]`, async () => {
-            const refused = run([{ type: "hello-sent", id: "m1" }, error("m1", "org.bluez.Error.AlreadyExists")]);
-            expect(refused.helper).toEqual({
-                kind: "failed",
-                message: "[A pairing agent is already registered for this session.]",
-            });
-        });
+        await gettext.withImplementation(
+            (text) => `[${text}]`,
+            async () => {
+                const refused = run([{ type: "hello-sent", id: "m1" }, error("m1", "org.bluez.Error.AlreadyExists")]);
+                expect(refused.helper).toEqual({
+                    kind: "failed",
+                    message: "[A pairing agent is already registered for this session.]",
+                });
+            },
+        );
     });
 
     test("an error for a hello that ready already answered is stale and changes nothing", () => {
@@ -397,10 +409,10 @@ describe("the opt-in and what ends it", () => {
 });
 
 describe("pairs in flight", () => {
-    test("pairing, then finishing once the helper saw the device bonded; a paired for another id is ignored", () => {
+    test("a Pair is pairing, finishing once the helper saw the device bonded, and done with a notice naming the device as its row did", () => {
         expect(PAIRING.pairs.get(DEVICE)).toEqual({
             id: "m3",
-            alias: "",
+            name: "Test phone",
             bonded: false,
             cancel: null,
             cancelled: false,
@@ -413,13 +425,8 @@ describe("pairs in flight", () => {
         expect(run([paired("m8")], PAIRING)).toBe(PAIRING);
         expect(run([paired("m3", OTHER)], PAIRING)).toBe(PAIRING);
 
-        const done = run([{ type: "alias", id: "m3", device: DEVICE, alias: "Test phone" }, result("m3")], bonded);
+        const done = run([result("m3")], bonded);
         expect([done.pairs.size, titles(done)]).toEqual([0, ["success: Test phone paired."]]);
-    });
-
-    test("a Pair finishing before its alias read names the device by the address its path carries", () => {
-        const done = run([paired("m3"), result("m3")], PAIRING);
-        expect(titles(done)).toEqual(["success: 00:11:22:33:44:03 paired."]);
     });
 
     test("a cancel names its Pair: cancelling until it settles, the device busy until both have", () => {
@@ -479,14 +486,14 @@ describe("pairs that replace one another", () => {
                 { type: "exit", exit: { kind: "failed", message: "The pairing helper exited" } },
                 { type: "hello-sent", id: "m5" },
                 ready("m5"),
-                sent("m6", { kind: "pair", device: DEVICE }),
+                sent("m6", pairOf()),
                 sent("m7", cancelOf("m3")),
             ],
             CANCELLING,
         );
         expect(replaced.pairs.get(DEVICE)).toEqual({
             id: "m6",
-            alias: "",
+            name: "Test phone",
             bonded: false,
             cancel: null,
             cancelled: false,
@@ -496,32 +503,12 @@ describe("pairs that replace one another", () => {
     });
 
     test("a second Pair for a busy device never displaces the first; only the first's outcome frees the row", () => {
-        const twice = run(
-            [sent("m4", { kind: "pair", device: DEVICE }), error("m4", "org.bluez.Error.InProgress")],
-            PAIRING,
-        );
+        const twice = run([sent("m4", pairOf()), error("m4", "org.bluez.Error.InProgress")], PAIRING);
 
         expect([...twice.pairs.keys()]).toEqual([DEVICE]);
         expect(twice.pairs.get(DEVICE)?.id).toBe("m3");
         expect(titles(twice)).toEqual([]);
         expect(run([result("m3")], twice).pairs.size).toBe(0);
-    });
-
-    test("an alias read for an earlier Pair never labels the replacement Pair for the same device", () => {
-        const replaced = run(
-            [
-                { type: "exit", exit: { kind: "failed", message: "The pairing helper exited" } },
-                { type: "hello-sent", id: "m4" },
-                ready("m4"),
-                sent("m5", { kind: "pair", device: DEVICE }),
-                { type: "alias", id: "m3", device: DEVICE, alias: "Old phone" },
-            ],
-            PAIRING,
-        );
-        expect(replaced.pairs.get(DEVICE)?.alias).toBe("");
-
-        const named = run([{ type: "alias", id: "m5", device: DEVICE, alias: "Test phone" }], replaced);
-        expect(named.pairs.get(DEVICE)?.alias).toBe("Test phone");
     });
 
     test("a failed Pair ends with a danger notice naming the error", () => {
@@ -537,9 +524,9 @@ describe("the helper's exit", () => {
     // two notices on the board (a failed Pair, a failed drop), another Pair out, the page hidden
     const BUSY = run(
         [
-            sent("m3", { kind: "pair", device: OTHER }),
+            sent("m3", pairOf(OTHER)),
             error("m3", "org.bluez.Error.AuthenticationFailed"),
-            sent("m4", { kind: "pair", device: DEVICE }),
+            sent("m4", pairOf()),
             sent("m5", drop()),
             error("m5", "org.bluez.Error.NotReady"),
             visibility(true),
@@ -639,16 +626,10 @@ const LATE = "late";
 type Notice = readonly [variant: Variant, title: string, detail: string];
 type Board = State["notices"][number];
 
-/** The address each generated device's path carries: the name a success notice uses while the alias read is pending. */
-const ADDRESSES: Readonly<Record<string, string>> = {
-    [DEVICE]: "00:11:22:33:44:03",
-    [OTHER]: "00:11:22:33:44:04",
-};
-
 /** A Pair's outcome: its success, or its failure's sentence, with the raw error behind an alarm. */
 function pairNotice(d: ObjectPath, ok: boolean, name: (typeof ERROR_NAMES)[number]): Notice {
     if (ok) {
-        return ["success", `${ADDRESSES[d]} paired.`, ""];
+        return ["success", `${rowName(d)} paired.`, ""];
     }
     const [variant, sentence] = OUTCOME_NOTICES[name];
 
@@ -1003,7 +984,7 @@ class Model {
                     cancelled: false,
                     bonded: false,
                 });
-                return { kind: "pair", device: wanted.device };
+                return pairOf(wanted.device);
             case "cancel": {
                 const entry = this.ledger.get(wanted.device);
                 if (entry === undefined) {

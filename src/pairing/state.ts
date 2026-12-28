@@ -8,7 +8,6 @@ import cockpit from "cockpit";
 
 import { N_ } from "../bluez/decode/util";
 import { describeError } from "../bluez/errors";
-import { deviceAddress } from "../bluez/object-path";
 import type { ObjectPath } from "../bluez/types";
 import type { HelperExit } from "./agent";
 import type { HelperMessage } from "./protocol";
@@ -50,12 +49,13 @@ type AnswerHere = "off" | "claiming" | "on" | "dropping";
 export type PairPhase = "pairing" | "finishing" | "cancelling";
 
 /**
- * A page message the helper has not answered yet, by what the answer means; a cancel names the Pair it cancels, a
- * set-default says whether the page itself gave the opt-in up because it went out of sight, and which registration
- * epoch it was sent under (a claim granted under an earlier one is stale: the page gives it up).
+ * A page message the helper has not answered yet, by what the answer means. A pair carries the name its row showed,
+ * a cancel names the Pair it cancels, and a set-default says whether the page itself gave the opt-in up because it
+ * went out of sight, and which registration epoch it was sent under (a claim granted under an earlier one is stale:
+ * the page gives it up).
  */
 export type Sent =
-    | { readonly kind: "pair"; readonly device: ObjectPath }
+    | { readonly kind: "pair"; readonly device: ObjectPath; readonly name: string }
     | { readonly kind: "cancel"; readonly device: ObjectPath; readonly pairId: string }
     | { readonly kind: "set-default"; readonly on: boolean; readonly automatic?: boolean; readonly epoch: number };
 
@@ -78,14 +78,14 @@ interface Notice {
 }
 
 /**
- * A Pair of ours the row stays busy for: the message id its outcome carries, the alias once read ("" until
- * then), whether the device is bonded, the cancel in flight for it (its message id), whether a cancel succeeded
- * (bluetoothd ends the Pair; no second one goes out) and whether the Pair's own outcome already arrived while a
- * cancel was still out. The entry goes when both have settled.
+ * A Pair of ours the row stays busy for: the message id its outcome carries, the name its row showed when Pair was
+ * clicked (its notices call it that), whether the device is bonded, the cancel in flight for it (its message id),
+ * whether a cancel succeeded (bluetoothd ends the Pair; no second one goes out) and whether the Pair's own outcome
+ * already arrived while a cancel was still out. The entry goes when both have settled.
  */
 export interface PairInFlight {
     readonly id: string;
-    readonly alias: string;
+    readonly name: string;
     readonly bonded: boolean;
     readonly cancel: string | null;
     readonly cancelled: boolean;
@@ -110,7 +110,6 @@ export type Action =
     | { readonly type: "hello-sent"; readonly id: string }
     | { readonly type: "sent"; readonly id: string; readonly request: Sent }
     | { readonly type: "refused" }
-    | { readonly type: "alias"; readonly id: string; readonly device: ObjectPath; readonly alias: string }
     | { readonly type: "visibility"; readonly hidden: boolean }
     | { readonly type: "helper"; readonly message: HelperMessage }
     | { readonly type: "exit"; readonly exit: HelperExit }
@@ -257,11 +256,6 @@ function withoutPair(state: State, device: ObjectPath): State {
     return { ...state, pairs };
 }
 
-/** What a notice calls the device of a Pair: its alias once read, else the address its path carries. */
-export function pairName(pair: Pick<PairInFlight, "alias">, device: ObjectPath): string {
-    return pair.alias === "" ? deviceAddress(device) : pair.alias;
-}
-
 /** The outcome of one Pair; the row stays busy while a cancel for it is still out. */
 function pairOutcome(state: State, id: string, device: ObjectPath, failure: Failure | null): State {
     const pair = state.pairs.get(device);
@@ -270,10 +264,9 @@ function pairOutcome(state: State, id: string, device: ObjectPath, failure: Fail
     }
 
     const next = pair.cancel === null ? withoutPair(state, device) : withPair(state, device, { ...pair, ended: true });
-    const name = pairName(pair, device);
 
     if (failure === null) {
-        return withNotice(next, "success", cockpit.format(_("$0 paired."), name));
+        return withNotice(next, "success", cockpit.format(_("$0 paired."), pair.name));
     }
 
     // An outcome the user caused or expects (cancelled, already paired, gone) is plain news, never an alarm.
@@ -463,7 +456,7 @@ function sent(state: State, id: string, request: Sent): State {
 
             return withPair(next, request.device, {
                 id,
-                alias: "",
+                name: request.name,
                 bonded: false,
                 cancel: null,
                 cancelled: false,
@@ -493,16 +486,6 @@ function sent(state: State, id: string, request: Sent): State {
     }
 }
 
-/** The alias read for one Pair; a read started for an earlier Pair of the same device labels nothing. */
-function withAlias(state: State, id: string, device: ObjectPath, alias: string): State {
-    const pair = state.pairs.get(device);
-    if (pair === undefined || pair.id !== id) {
-        return state;
-    }
-
-    return withPair(state, device, { ...pair, alias });
-}
-
 /** The page went out of sight: with the opt-in held or on its way, a drop is owed; coming back owes nothing. */
 function onVisibility(state: State, hidden: boolean): State {
     const held = state.answerHere === "on" || state.answerHere === "claiming";
@@ -521,8 +504,6 @@ export function reduce(state: State, action: Action): State {
             return sent(state, action.id, action.request);
         case "refused":
             return withNotice(state, "warning", refusalSentence(state.helper));
-        case "alias":
-            return withAlias(state, action.id, action.device, action.alias);
         case "visibility":
             return onVisibility(state, action.hidden);
         case "helper":
