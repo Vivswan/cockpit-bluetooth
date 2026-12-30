@@ -9,10 +9,10 @@
 
 let
   pin = {
-    playwright = "1.66.0";
-    revision = "1259";
-    browserVersion = "160.0.8195.19";
-    hash = "sha256-UkDj6U5nbAOSaN0iJ8IvoiiyPoAKSdMZEldeOa72d2U=";
+    playwright = "1.66.1";
+    revision = "1260";
+    browserVersion = "161.0.8219.4";
+    hash = "sha256-+WvEvuHW0N4mLBj6W4S/aOpHYQKZelA6hAMvm0H5nq8=";
   };
   declared = (lib.importJSON ../../../package.json).devDependencies."@playwright/test";
 

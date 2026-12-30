@@ -2,7 +2,7 @@
 // page cannot hear that owner arrive on its own channel; the page follows the bus daemon's own word instead, in the
 // daemon's order, and reads through a client opened once that word arrived.
 import { expect, mock, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { fuzz } from "../fuzz";
 import { gettext } from "../gettext";

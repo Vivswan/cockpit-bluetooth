@@ -5,8 +5,8 @@
 import { existsSync, mkdtempDisposableSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "bun:test";
-import fc from "fast-check";
+import { afterEach, expect, test, vi } from "bun:test";
+import * as fc from "fast-check";
 
 import { counterexampleLine, errorLine, failureReportPlugin, fuzz, renderFacts, reportDirectory, reportFailure } from "./fuzz";
 
@@ -15,8 +15,7 @@ import { counterexampleLine, errorLine, failureReportPlugin, fuzz, renderFacts, 
 //   LONG_NAME    representative of the suite's longest property names
 //   PROBE        the child spec's mirror path, so its target is fuzz-probe
 //   PROBE_KNOBS  this process's SEED, replay paths and shard stay out, and each child test adds its own report root
-//   details      a real run's, with every field fast-check provides
-//   READS        a field outside it feeds no fact, so poisoning that field leaves the report whole
+//   READS        the facts each field of a real run feeds; a field outside it feeds none, so poisoning it leaves the report whole
 //   *ToString    fast-check's stringify honours a custom toString uncoerced, String() coerces it or throws
 //   thrown       the shapes drawn flat beside anything, so each has equal weight
 //   poisoned     fast-check's own stringify throws on its getter, so a report reads it unprintable
@@ -32,7 +31,6 @@ const PROBE = join(ROOT, "test", "unit", "fuzz-probe.test.ts");
 const PROBE_KNOBS = { SEED: "1", ITERATIONS: "5", FUZZ_PATH: "", FUZZ_REPLAY_PATH: "", FUZZ_SHARD: "" };
 const THROWS_NULL = "fuzz-probe-throws-null-3a05969d76ac65a448f6ec121471aa371e1f9199fe00a9b7ce659b56610dacc6";
 
-const details = fc.check(fc.property(fc.nat(), () => false), { seed: 1, numRuns: 5 });
 const READS: Record<string, readonly string[]> = {
     seed: ["replay", "seed"],
     counterexamplePath: ["replay", "path"],
@@ -51,7 +49,7 @@ const anything = fc.anything({
     withSet: true,
     withTypedArray: true,
     withSparseArray: true,
-    withUnicodeString: true,
+    stringUnit: "binary",
 });
 const numberToString = fc.nat().map((n) => ({ toString: () => n }));
 const valueToString = anything.map((value) => ({ toString: () => value }));
@@ -85,7 +83,7 @@ function writeProbeSpec(dir: string): string {
     writeFileSync(
         spec,
         [
-            `import fc from "fast-check";`,
+            `import * as fc from "fast-check";`,
             `import { fuzz } from ${JSON.stringify(join(ROOT, "test", "unit", "fuzz.ts"))};`,
             `const property = fuzz(${JSON.stringify(PROBE)});`,
             // a tab and a second line in the message: the report keeps the first line alone, the tab escaped
@@ -125,9 +123,9 @@ function probeReport(name: string, error: string, counterexample = "[0]"): strin
     ];
 }
 
-// The real run's report for a property called `name`, read back from its file: the named facts unrenderable and the
-// closing line that names them.
-function reportWith(name: string, unrenderable: readonly string[]): string[] {
+// The report of `details`, a real failing run, for a property called `name`, read back from its file: the named facts
+// unrenderable and the closing line that names them.
+function reportWith(details: fc.RunDetails<[number]>, name: string, unrenderable: readonly string[]): string[] {
     const fact = (named: string, text: string): string => (unrenderable.includes(named) ? "(unrenderable)" : text);
     const lines = [
         `# t: ${name}`,
@@ -147,21 +145,31 @@ function reportWith(name: string, unrenderable: readonly string[]): string[] {
     return lines;
 }
 
-// Points the report root at `dir` for `run`, and puts the knob back as it was, unset included.
-function underReportRoot(dir: string, run: () => void): void {
-    const previous = process.env.FUZZ_REPORT_DIR;
-    process.env.FUZZ_REPORT_DIR = dir;
+// fast-check has no check runner: a run's details reach a completion hook, which `runDetails` collects with the default
+// reporter's throw left out.
+async function runDetails<Ts>(property: fc.Property<Ts>, params: fc.Parameters<Ts>): Promise<fc.RunDetails<Ts>> {
+    let collected: fc.RunDetails<Ts> | undefined;
+    await fc.assert(property, {
+        ...params,
+        noDefaultPlugins: true,
+        plugins: [
+            ...(params.plugins ?? []),
+            () => ({
+                onAllRunsComplete: (run) => {
+                    collected = run;
+                },
+            }),
+        ],
+    });
+    if (collected === undefined) throw new Error("fast-check finished the run without calling the completion hook");
 
-    try {
-        run();
-    } finally {
-        if (previous === undefined) {
-            delete process.env.FUZZ_REPORT_DIR;
-        } else {
-            process.env.FUZZ_REPORT_DIR = previous;
-        }
-    }
+    return collected;
 }
+
+// A test that writes reports stubs FUZZ_REPORT_DIR to its scratch; the stub is lifted after it, unset included.
+afterEach(() => {
+    vi.unstubAllEnvs();
+});
 
 test("failing properties of one file leave one report each, with its heading, replay fence and error line", () => {
     using scratch = mkdtempDisposableSync(join(tmpdir(), "fuzz-report-"));
@@ -197,63 +205,62 @@ test("with no FUZZ_REPORT_DIR the reports land under .fuzz-failures of the worki
 
 // The whole path from fast-check's completion callback to the file: fast-check itself runs the plugin the registrar
 // installs, for a property that throws a value String() cannot render over a counterexample stringify cannot render.
-test("fast-check's own completion callback writes the report of a failure whose error and counterexample both refuse to render", () => {
+test("fast-check's own completion callback writes the report of a failure whose error and counterexample both refuse to render", async () => {
     using scratch = mkdtempDisposableSync(join(tmpdir(), "fuzz-callback-"));
     const report = join(scratch.path, reportDirectory("t", "callback"), "report.md");
+    vi.stubEnv("FUZZ_REPORT_DIR", scratch.path);
 
-    underReportRoot(scratch.path, () => {
-        const run = fc.check(
-            fc.property(poisoned, () => {
-                throw unprintable;
-            }),
-            { seed: 1, numRuns: 5, plugins: [failureReportPlugin("t", FILE, "callback")] },
-        );
+    const run = await runDetails(
+        fc.property(poisoned, () => {
+            throw unprintable;
+        }),
+        { seed: 1, numRuns: 5, plugins: [failureReportPlugin("t", FILE, "callback")] },
+    );
 
-        expect(run.failed).toBe(true);
-        expect(probeLines(report)).toEqual([
-            "# t: callback",
-            "",
-            "```sh",
-            `SEED=1 ITERATIONS=5 FUZZ_PATH=<path> bun test ${FILE} -t '^callback$'`,
-            "```",
-            "",
-            "- seed: 1",
-            "- path: <path>",
-            "- counterexample: (unprintable counterexample)",
-            "- error: (unprintable value)",
-            "",
-        ]);
-    });
+    expect(run.failed).toBe(true);
+    expect(probeLines(report)).toEqual([
+        "# t: callback",
+        "",
+        "```sh",
+        `SEED=1 ITERATIONS=5 FUZZ_PATH=<path> bun test ${FILE} -t '^callback$'`,
+        "```",
+        "",
+        "- seed: 1",
+        "- path: <path>",
+        "- counterexample: (unprintable counterexample)",
+        "- error: (unprintable value)",
+        "",
+    ]);
 });
 
 // Field coverage: a real run's every own field in turn given a throwing getter, the hook's entry driven directly, the
 // file read back whole. A read of the run outside the facts table loses the file here.
-test("the hook writes a run's report whichever of its fields throws, that field's facts unrenderable and named", () => {
+test("the hook writes a run's report whichever of its fields throws, that field's facts unrenderable and named", async () => {
     using scratch = mkdtempDisposableSync(join(tmpdir(), "fuzz-poison-"));
     const report = (name: string): string[] => {
         const path = join(scratch.path, reportDirectory("t", name), "report.md");
 
         return existsSync(path) ? readFileSync(path, "utf8").split("\n") : [`no report at ${path}`];
     };
+    const details = await runDetails(fc.property(fc.nat(), () => false), { seed: 1, numRuns: 5 });
     const keys = Object.keys(details);
+    vi.stubEnv("FUZZ_REPORT_DIR", scratch.path);
 
-    underReportRoot(scratch.path, () => {
-        reportFailure("t", FILE, "whole", details);
-        const reports = keys.map((key) => {
-            const poisonedRun: typeof details = Object.defineProperty({ ...details }, key, {
-                get() {
-                    throw new Error("poison");
-                },
-            });
-            reportFailure("t", FILE, key, poisonedRun);
-
-            return [key, report(key)];
+    reportFailure("t", FILE, "whole", details);
+    const reports = keys.map((key) => {
+        const poisonedRun: typeof details = Object.defineProperty({ ...details }, key, {
+            get() {
+                throw new Error("poison");
+            },
         });
+        reportFailure("t", FILE, key, poisonedRun);
 
-        expect(keys).toEqual(expect.arrayContaining(Object.keys(READS)));
-        expect(report("whole")).toEqual(reportWith("whole", []));
-        expect(reports).toEqual(keys.map((key) => [key, reportWith(key, READS[key] ?? [])]));
+        return [key, report(key)];
     });
+
+    expect(keys).toEqual(expect.arrayContaining(Object.keys(READS)));
+    expect(report("whole")).toEqual(reportWith(details, "whole", []));
+    expect(reports).toEqual(keys.map((key) => [key, reportWith(details, key, READS[key] ?? [])]));
 });
 
 // The guard takes a rendering that throws and one that is no string the same way.

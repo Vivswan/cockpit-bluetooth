@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, rmSync, sym
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { dequal } from "dequal/lite";
 
 import {
@@ -1608,7 +1608,7 @@ test("a failing model run fails its test and writes the runner's report, whose r
     writeFileSync(
         spec,
         [
-            `import fc from "fast-check";`,
+            `import * as fc from "fast-check";`,
             `import { commandsKnobs, fuzz } from ${JSON.stringify(join(root, "test", "unit", "fuzz.ts"))};`,
             // the third step fails and an idle command dilutes the sequences, so the counterexample is shrunk to three
             // steps through a path with steps of its own, which only the replay path reproduces

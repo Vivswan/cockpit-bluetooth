@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 // Replay commands run from the repository root and name the test file relative to it.
 const ROOT = join(import.meta.dir, "..", "..");
@@ -288,27 +288,20 @@ export function fuzz(testFile: string): PropertyTest & { readonly asyncProperty:
     const file = relative(ROOT, testFile);
     const target = stem.slice(0, -".test.ts".length).replaceAll("/", "-") + (SHARD ? `-shard${SHARD}` : "");
 
-    const property: PropertyTest = (name, arbitrary, predicate) => {
-        plainName(name);
-
-        test(name, () => {
-            fc.assert(fc.property(arbitrary, predicate), {
-                ...nightlyKnobs(),
-                plugins: [failureReportPlugin(target, file, name)],
-            });
-        });
-    };
-
-    const asyncProperty: AsyncPropertyTest = (name, arbitrary, predicate) => {
+    // One fast-check property takes a predicate that returns or one that awaits, and its assert is awaited either way.
+    const register = <T>(name: string, arbitrary: fc.Arbitrary<T>, predicate: (value: T) => void | Promise<void>): void => {
         plainName(name);
 
         test(name, async () => {
-            await fc.assert(fc.asyncProperty(arbitrary, predicate), {
+            await fc.assert(fc.property(arbitrary, predicate), {
                 ...nightlyKnobs(),
                 plugins: [failureReportPlugin(target, file, name)],
             });
         });
     };
+
+    const property: PropertyTest = register;
+    const asyncProperty: AsyncPropertyTest = register;
 
     return Object.assign(property, { asyncProperty });
 }

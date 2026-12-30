@@ -4,7 +4,7 @@
 // schema's shapes, never read from protocol.ts, so a schema that drops a kind or moves a bound fails here.
 
 import { describe, expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import * as v from "valibot";
 
 import { encode, type HelperMessage, type PageMessage, parseLine } from "../../../src/pairing/protocol";

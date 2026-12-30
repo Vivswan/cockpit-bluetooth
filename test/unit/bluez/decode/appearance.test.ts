@@ -1,7 +1,7 @@
 // What drifts silently: the LE Appearance split (category in the upper ten bits, subcategory in the lower six)
 // is a Bluetooth SIG fact; a wrong shift reads a watch (0x00C0) as a phone and a keyboard as a mouse.
 import { describe, expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { type AppearanceCategory, decodeAppearance } from "../../../../src/bluez/decode/appearance";
 import { fuzz } from "../../fuzz";
