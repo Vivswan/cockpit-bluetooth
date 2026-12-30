@@ -1,7 +1,7 @@
 // What drifts silently: the badge order is a design decision no BlueZ property enforces. A phone that also
 // offers Audio Source must still read Phone, and a speaker with no UUIDs yet must read Audio from its class alone.
 import { describe, expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { type DeviceKind, type KindEvidence, deviceKind } from "../../../../src/bluez/decode/kind";
 import {

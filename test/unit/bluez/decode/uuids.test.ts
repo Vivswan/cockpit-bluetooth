@@ -1,7 +1,7 @@
 // What drifts silently: BlueZ hands UUIDs out as lowercase 128-bit strings while the design's fixtures and the
 // pairing helper use the 16-bit form, and only a UUID inside the Bluetooth base range may carry a 16-bit label.
 import { describe, expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import {
     UUID_AUDIO_SINK,

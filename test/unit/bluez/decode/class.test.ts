@@ -1,7 +1,7 @@
 // What drifts silently: the Class of Device bit layout is a Bluetooth SIG fact nothing in this repository
 // enforces; a shifted mask turns the Kitchen speaker (0x240414) into a video device and hides its Audio badge.
 import { describe, expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { type DeviceClass, decodeClass } from "../../../../src/bluez/decode/class";
 import { fuzz } from "../../fuzz";

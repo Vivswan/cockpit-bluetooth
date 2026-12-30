@@ -9,7 +9,7 @@
 // and every sent message settles once, late or repeated answers changing nothing.
 
 import { describe, expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { ObjectPath } from "../../../src/bluez/types";
 import type { HelperMessage, PairingRequest } from "../../../src/pairing/protocol";
 import type { Action, Decision, Intent, Sent, State } from "../../../src/pairing/state";

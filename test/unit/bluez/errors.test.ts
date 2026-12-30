@@ -3,7 +3,7 @@
 // The sentences themselves are this repository's wording and are not pinned, but for the three the gettext row
 // reads bracketed.
 import { describe, expect, mock, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import type { ErrorDescription } from "../../../src/bluez/errors";
 import type { BluezErrorSuffix } from "../../../src/bluez/types";
