@@ -64,19 +64,93 @@ Then reload Cockpit and open "Bluetooth" in the menu.
 
 ## Troubleshooting
 
-| The page says | What it means | What to do |
-|---|---|---|
-| Bluetooth service is stopped | bluetoothd is installed and not running; Cockpit requests D-Bus activation when the page opens with no service owner | Start Bluetooth service; this usually needs administrative access |
-| Bluetooth support is not installed | the `bluez` package is missing | Install Bluetooth support, when Cockpit's package dialog offers it, or install `bluez` yourself |
-| Bluetooth service is disabled by system policy | `bluetooth.service` is masked | `systemctl unmask bluetooth.service` |
-| Bluetooth service could not be checked | systemd did not answer about `bluetooth.service` | Check again; View logs if it repeats |
-| Bluetooth service cannot load | the unit has an error | View logs |
-| Bluetooth service is unavailable | the unit reports running, but nothing answers on the bus | View logs; restart the service |
-| You don't have permission to manage Bluetooth. | access to the Bluetooth service was denied, by this host's D-Bus policy or by BlueZ | turn on administrative access, which retries through the privileged bridge; Check again retries as you are |
-| Connection to this computer was lost. | Cockpit lost contact with Bluetooth, or the system bus did not reply | Check again, or reconnect the session |
-| No Bluetooth adapter found | no adapter is present | connect one and Check again |
-| Radio switched off by a hardware or software switch. | an rfkill block | Unblock lifts a software block and needs administrative access; a hardware switch is the machine's own; the page reads the switch again every few seconds while the adapter is off |
-| Limited access in the top bar | the session has no administrative access | scanning, pairing and connecting work without it where the host's BlueZ policy allows them (the tested distributions do); starting the service usually needs it; unblocking the radio always does |
+<details>
+<summary>Why does the page say "Bluetooth service is stopped"?</summary>
+
+- **What it means:** bluetoothd is installed and not running. Cockpit requests D-Bus activation when the page opens with no service owner.
+- **What to do:** Start Bluetooth service. This usually needs administrative access.
+
+</details>
+
+<details>
+<summary>Why does the page say "Bluetooth support is not installed"?</summary>
+
+- **What it means:** the `bluez` package is missing.
+- **What to do:** Install Bluetooth support, when Cockpit's package dialog offers it, or install `bluez` yourself.
+
+</details>
+
+<details>
+<summary>Why does the page say "Bluetooth service is disabled by system policy"?</summary>
+
+- **What it means:** `bluetooth.service` is masked.
+- **What to do:** `systemctl unmask bluetooth.service`
+
+</details>
+
+<details>
+<summary>Why does the page say "Bluetooth service could not be checked"?</summary>
+
+- **What it means:** systemd did not answer about `bluetooth.service`.
+- **What to do:** Check again. View logs if it repeats.
+
+</details>
+
+<details>
+<summary>Why does the page say "Bluetooth service cannot load"?</summary>
+
+- **What it means:** the unit has an error.
+- **What to do:** View logs.
+
+</details>
+
+<details>
+<summary>Why does the page say "Bluetooth service is unavailable"?</summary>
+
+- **What it means:** the unit reports running, but nothing answers on the bus.
+- **What to do:** View logs, then restart the service.
+
+</details>
+
+<details>
+<summary>Why does the page say "You don't have permission to manage Bluetooth."?</summary>
+
+- **What it means:** access to the Bluetooth service was denied, by this host's D-Bus policy or by BlueZ.
+- **What to do:** turn on administrative access, which retries through the privileged bridge. Check again retries as you are.
+
+</details>
+
+<details>
+<summary>Why does the page say "Connection to this computer was lost."?</summary>
+
+- **What it means:** Cockpit lost contact with Bluetooth, or the system bus did not reply.
+- **What to do:** Check again, or reconnect the session.
+
+</details>
+
+<details>
+<summary>Why does the page say "No Bluetooth adapter found"?</summary>
+
+- **What it means:** no adapter is present.
+- **What to do:** connect one and Check again.
+
+</details>
+
+<details>
+<summary>Why does the page say "Radio switched off by a hardware or software switch."?</summary>
+
+- **What it means:** an rfkill block.
+- **What to do:** Unblock lifts a software block and needs administrative access. A hardware switch is the machine's own. The page reads the switch again every few seconds while the adapter is off.
+
+</details>
+
+<details>
+<summary>Why does the top bar say "Limited access"?</summary>
+
+- **What it means:** the session has no administrative access.
+- **What to do:** scanning, pairing and connecting work without it where the host's BlueZ policy allows them (the tested distributions do). Starting the service usually needs it. Unblocking the radio always does.
+
+</details>
 
 ## Licence
 
