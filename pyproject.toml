@@ -18,7 +18,7 @@ dev = [
     "python-dbusmock==0.39.0",
     "dbus-python==1.5.1",
     "PyGObject==3.58.1",
-    "hypothesis==6.177.3",
+    "hypothesis==6.179.0",
     "ruff==0.17.8",
 ]
 
